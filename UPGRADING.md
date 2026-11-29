@@ -10,6 +10,45 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Role suffixes and clearer names
+
+Every public type now ends with its role suffix. Nothing else changed: config
+keys, stored values (enum backing values), events and behaviour are the same.
+There are no aliases: update imports, bindings, type hints and route
+middleware with the table below (a search and replace on the short name is
+enough), then clear the config and route caches.
+
+| Previous class | Current class |
+| --- | --- |
+| `Contracts\ActiveUsers` | `Contracts\ActiveUsersContract` |
+| `Contracts\ActorResolver` | `Contracts\ActorResolverContract` |
+| `Contracts\ApiActorScopeCheck` | `Contracts\ApiActorScopeCheckContract` |
+| `Contracts\AuthorizationResponder` | `Contracts\AuthorizationResponderContract` |
+| `Contracts\GroupRoleSource` | `Contracts\GroupRoleSourceContract` |
+| `Contracts\LegacyGateBefore` | `Contracts\LegacyGateBeforeContract` |
+| `Contracts\ListsAllGroupRoles` | `Contracts\ListsAllGroupRolesContract` |
+| `Contracts\PermissionVocabulary` | `Contracts\PermissionVocabularyContract` |
+| `Contracts\RoleCatalog` | `Contracts\RoleCatalogContract` |
+| `Contracts\TeamContext` | `Contracts\TeamContextContract` |
+| `Contracts\TwoFactorPolicy` | `Contracts\TwoFactorPolicyContract` |
+| `Contracts\TwoFactorResponder` | `Contracts\TwoFactorResponderContract` |
+| `Contracts\ActorContext` | `Data\ActorContextData` |
+| `Contracts\ActorKind` | `Enums\ActorKindEnum` |
+| `Principals\DeactivationReason` | `Enums\DeactivationReasonEnum` |
+| `Http\EnsureTwoFactorIsEnabled` | `Http\Middleware\EnsureTwoFactorIsEnabledMiddleware` |
+| `Http\EnsureUserHasPermission` | `Http\Middleware\EnsureUserHasPermissionMiddleware` |
+| `Http\Concerns\AuthorizesWithPermission` | `Http\Concerns\AuthorizesWithPermissionTrait` |
+| `Console\CheckAccessCommand` | `Console\Commands\CheckAccessCommand` |
+
+All names are under `Qiick\Access\`. Re-register the middleware aliases
+(`permission`, the 2FA gate) with the new class names. Two named arguments
+changed: `EffectivePermissionResolver::hasPermission()`,
+`hasAssignedPermission()` and `isWithinOwnerCeiling()` take
+`shouldBypassCache:` instead of `fresh:`, and
+`AccessContext::beginJob()` / `endJob()` take `isAsyncConnection:` instead
+of `async:`. Positional calls need no change. Drain queued jobs that
+serialise an `ActorContext` before deploying.
+
 The group-table create migration now includes a nullable
 `user_group_user.starts_at` dateTime column. Fresh databases get it when
 they migrate. To preserve an existing beta database or upgrade product-owned
