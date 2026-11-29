@@ -178,6 +178,7 @@ final class AccessBootChecks
      * The instance types, the permission enum and the principal model.
      *
      * @throws RuntimeException when one of them names no usable class
+     * @throws InvalidArgumentException from the instance type and permission enum rules the migration and the vocabulary apply
      */
     private function assertClassSettings(ConfigRepository $config): void
     {
