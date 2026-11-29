@@ -7,15 +7,15 @@ namespace Qiick\Access;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\PermissionVocabulary;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
 
 /**
- * The package's single Gate::before callback (design §3.1). Never returns false;
+ * The package's single Gate::before callback. Never returns false;
  * denials come from definitions, Policies and middleware. API actors never reach
  * the super-admin or permission grants (steps 4–5). Dependencies are resolved
  * from the current container on each invoke so a singleton GateBefore cannot
- * pin a scoped EffectivePermissionResolver / ActorResolver across requests (B1),
+ * pin a scoped EffectivePermissionResolver / ActorResolverContract across requests,
  * nor read the boot container's under Octane, where each request runs in a
  * clone of it (#69).
  *
@@ -32,12 +32,12 @@ final class GateBefore
             return null;
         }
 
-        $actors = Container::getInstance()->make(ActorResolver::class);
+        $actors = Container::getInstance()->make(ActorResolverContract::class);
         $context = $actors->current();
 
         $resolver = Container::getInstance()->make(EffectivePermissionResolver::class);
 
-        // Design §3.3: bound context user must be the Gate user, else abstain.
+        // The bound context belongs to one user: for any other Gate user it says nothing, so abstain.
         $boundUser = $context->user;
 
         if ($boundUser !== null && ! $resolver->isSamePrincipal($boundUser, $user)) {
@@ -59,7 +59,7 @@ final class GateBefore
             return true;
         }
 
-        $vocabulary = Container::getInstance()->make(PermissionVocabulary::class);
+        $vocabulary = Container::getInstance()->make(PermissionVocabularyContract::class);
 
         if ($arguments === [] && $vocabulary->isPermission($ability) && $resolver->hasPermission($user, $ability)) {
             return true;

@@ -9,17 +9,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\SuperAdminGuard;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Minimal Eloquent user for the concurrent demotion race (B1). Roles live in a
+ * Minimal Eloquent user for the concurrent demotion race. Roles live in a
  * side table so demotion is a real DELETE visible across connections.
  */
 final class GuardRaceUser extends Model implements Authenticatable
@@ -88,7 +88,7 @@ final class GuardRaceRole extends Model
     protected $guarded = [];
 }
 
-final class GuardRaceActiveUsers implements ActiveUsers
+final class GuardRaceActiveUsers implements ActiveUsersContract
 {
     public function query(): Builder
     {
@@ -126,18 +126,18 @@ function seedTwoSuperAdmins(): array
 
 function makeConcurrencyGuard(): SuperAdminGuard
 {
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
 
-    $vocabulary = Mockery::mock(PermissionVocabulary::class);
+    $vocabulary = Mockery::mock(PermissionVocabularyContract::class);
     $vocabulary->shouldReceive('all')->andReturn([]);
     $vocabulary->shouldReceive('isPermission')->andReturn(false);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn(null);
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
@@ -165,10 +165,10 @@ function countGuardRaceSuperAdmins(): int
 }
 
 /**
- * B1: two concurrent demotions of different super-admins must not both commit
+ * Two concurrent demotions of different super-admins must not both commit
  * when that would leave zero. Requires real row locks (MySQL / PostgreSQL).
  */
-it('serializes concurrent demotions so at least one active super-admin remains (B1)', function (): void {
+it('serializes concurrent demotions so at least one active super-admin remains', function (): void {
     if (! function_exists('pcntl_fork') || ! function_exists('pcntl_waitpid')) {
         $this->markTestSkipped('pcntl is required for the concurrent demotion race');
     }
@@ -176,7 +176,7 @@ it('serializes concurrent demotions so at least one active super-admin remains (
     $driver = DB::connection()->getDriverName();
 
     if (! in_array($driver, ['mysql', 'mariadb', 'pgsql'], true)) {
-        $this->markTestSkipped('B1 race needs MySQL or PostgreSQL row locks');
+        $this->markTestSkipped('The concurrent demotion race needs MySQL or PostgreSQL row locks');
     }
 
     createGuardRaceSchema();
@@ -184,7 +184,7 @@ it('serializes concurrent demotions so at least one active super-admin remains (
     expect(countGuardRaceSuperAdmins())->toBe(2);
 
     // Mid-barrier inside $change(): both TXs finish the pre-count, then both
-    // demote — the classic write-skew window B1 describes.
+    // demote — the classic write-skew window.
     $readyDir = sys_get_temp_dir().'/qiick-access-sa-ready-'.getmypid();
     @mkdir($readyDir, 0777, true);
     $goPath = $readyDir.'/go';
@@ -202,6 +202,7 @@ it('serializes concurrent demotions so at least one active super-admin remains (
 
             if ($readyCount >= 2) {
                 file_put_contents($goPath, 'go');
+
                 break;
             }
 

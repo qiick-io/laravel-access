@@ -14,7 +14,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SubjectErasedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
@@ -41,7 +41,7 @@ final class AccessEraser
         private readonly DatabaseManager $database,
         private readonly EffectivePermissionResolver $permissions,
         private readonly Dispatcher $events,
-        private readonly RoleCatalog $roleCatalog,
+        private readonly RoleCatalogContract $roleCatalog,
         private readonly PermissionRegistrar $registrar,
     ) {}
 

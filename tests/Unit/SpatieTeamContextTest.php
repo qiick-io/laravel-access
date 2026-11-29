@@ -5,8 +5,8 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Guard;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\SpatieTeamContext;
 use Spatie\Permission\PermissionRegistrar;
@@ -184,7 +184,7 @@ it('unsets relations on the AccessContext actor even when the default guard has 
         }
     };
 
-    $boundActor = new ActorContext(ActorKind::ApiKey, $boundUser, 'cred');
+    $boundActor = new ActorContextData(ActorKindEnum::ApiKey, $boundUser, 'cred');
     AccessContext::enter($boundActor);
 
     $registrar = Mockery::mock(PermissionRegistrar::class);

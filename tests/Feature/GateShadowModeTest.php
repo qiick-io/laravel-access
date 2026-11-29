@@ -8,11 +8,11 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Psr\Log\LoggerInterface;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\LegacyGateBefore;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\LegacyGateBeforeContract;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\GateBefore;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\AccessContext;
@@ -22,7 +22,7 @@ use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\PermissionedFakeUser;
 
 /*
- * Design §9.2 step 6 and §9.4, for externa only and removed in v2:
+ * The externa compatibility switches, removed in v2:
  * access.use_package_gate chooses which single Gate::before decides, and
  * access.gate_shadow runs the other one too and logs every disagreement
  * (ability, actor kind, credential UUID, both decisions; no secrets).
@@ -31,7 +31,7 @@ use Qiick\Access\Tests\Support\PermissionedFakeUser;
 /**
  * The product's legacy callback, with a fixed answer.
  */
-final class FixedLegacyGateBefore implements LegacyGateBefore
+final class FixedLegacyGateBefore implements LegacyGateBeforeContract
 {
     public int $calls = 0;
 
@@ -64,10 +64,10 @@ final class ShadowPostPolicy
 }
 
 beforeEach(function (): void {
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetScopedInstances();
 });
 
@@ -84,7 +84,7 @@ function gateCallback(): Closure
 
 it('decides with GateBefore by default, alone and without the legacy callback', function (): void {
     $legacy = new FixedLegacyGateBefore(false);
-    app()->instance(LegacyGateBefore::class, $legacy);
+    app()->instance(LegacyGateBeforeContract::class, $legacy);
     $superAdmin = new PermissionedFakeUser(1, ['super-admin']);
 
     expect(gateCallback()($superAdmin, 'any-ability'))->toBeTrue()
@@ -95,7 +95,7 @@ it('decides with GateBefore by default, alone and without the legacy callback', 
 it('decides with the legacy callback when the package gate is off', function (): void {
     config()->set('access.use_package_gate', false);
     $legacy = new FixedLegacyGateBefore(null);
-    app()->instance(LegacyGateBefore::class, $legacy);
+    app()->instance(LegacyGateBeforeContract::class, $legacy);
 
     expect(gateCallback()(new PermissionedFakeUser(1, ['super-admin']), 'any-ability'))->toBeNull()
         ->and($legacy->calls)->toBe(1);
@@ -104,8 +104,8 @@ it('decides with the legacy callback when the package gate is off', function ():
 it('logs a disagreement in shadow mode and keeps the deciding answer', function (bool $isPackageGate, ?bool $expected): void {
     config()->set('access.use_package_gate', $isPackageGate);
     config()->set('access.gate_shadow', true);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(null));
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $superAdmin = new PermissionedFakeUser(1, ['super-admin'])));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(null));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $superAdmin = new PermissionedFakeUser(1, ['super-admin'])));
     Log::spy();
 
     expect(gateCallback()($superAdmin, FakePermissionEnum::CanShowUsers->value))->toBe($expected);
@@ -125,15 +125,15 @@ it('logs a disagreement in shadow mode and keeps the deciding answer', function 
 
 it('logs nothing when both callbacks agree, and names the API credential when they do not', function (): void {
     config()->set('access.gate_shadow', true);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(null));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(null));
     $member = new PermissionedFakeUser(2, ['member']);
     Log::spy();
 
     expect(gateCallback()($member, 'any-ability'))->toBeNull();
     Log::shouldNotHaveReceived('warning');
 
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(true));
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, $member, 'key-uuid'));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(true));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, $member, 'key-uuid'));
 
     expect(gateCallback()($member, 'any-ability', [new stdClass]))->toBeNull();
     Log::shouldHaveReceived('warning')->once()->with('access.gate_shadow_mismatch', Mockery::on(
@@ -146,7 +146,7 @@ it('logs nothing when both callbacks agree, and names the API credential when th
 
 it('never lets the shadowed callback fail the deciding one', function (): void {
     config()->set('access.gate_shadow', true);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(null, new RuntimeException('legacy broke')));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(null, new RuntimeException('legacy broke')));
     Log::spy();
 
     expect(gateCallback()(new PermissionedFakeUser(1, ['super-admin']), 'any-ability'))->toBeTrue();
@@ -158,7 +158,7 @@ it('never lets the shadowed callback fail the deciding one', function (): void {
 it('hands the legacy callback the Gate arguments untouched, and the log a list of their types', function (bool $isShadow): void {
     config()->set('access.use_package_gate', false);
     config()->set('access.gate_shadow', $isShadow);
-    app()->instance(LegacyGateBefore::class, $legacy = new FixedLegacyGateBefore(true));
+    app()->instance(LegacyGateBeforeContract::class, $legacy = new FixedLegacyGateBefore(true));
     $post = new stdClass;
     Log::spy();
 
@@ -175,9 +175,9 @@ it('hands the legacy callback the Gate arguments untouched, and the log a list o
 
 it('decides through the Gate exactly as without shadow mode, Policies and named arguments included', function (array $arguments, bool $expected): void {
     Gate::policy(ShadowPost::class, ShadowPostPolicy::class);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(null));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(null));
     $superAdmin = new PermissionedFakeUser(1, ['super-admin']);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $superAdmin));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $superAdmin));
     Log::spy();
     $gate = app(GateContract::class);
     $register = (new ReflectionMethod(AccessServiceProvider::class, 'registerGateBefore'))->getClosure(new AccessServiceProvider(app()));
@@ -199,7 +199,7 @@ it('decides through the Gate exactly as without shadow mode, Policies and named 
 
 it('keeps the decision when the shadow log or the actor lookup throws', function (string $failingService): void {
     config()->set('access.gate_shadow', true);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(null));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(null));
 
     if ($failingService === 'log') {
         Log::shouldReceive('warning')->andThrow(new RuntimeException('disk full'));
@@ -207,10 +207,10 @@ it('keeps the decision when the shadow log or the actor lookup throws', function
         // GateBefore reads the actor too, so here it is the shadowed one:
         // its failure and then the log context of that failure both throw.
         config()->set('access.use_package_gate', false);
-        app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(true));
-        $actors = Mockery::mock(ActorResolver::class);
+        app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(true));
+        $actors = Mockery::mock(ActorResolverContract::class);
         $actors->shouldReceive('current')->andThrow(new RuntimeException('no actor'));
-        app()->instance(ActorResolver::class, $actors);
+        app()->instance(ActorResolverContract::class, $actors);
     }
 
     expect(gateCallback()(new PermissionedFakeUser(1, ['super-admin']), 'any-ability'))->toBeTrue();
@@ -219,7 +219,7 @@ it('keeps the decision when the shadow log or the actor lookup throws', function
 it('compares guest decisions too', function (): void {
     config()->set('access.use_package_gate', false);
     config()->set('access.gate_shadow', true);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(true));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(true));
     Log::spy();
 
     expect(gateCallback()(null, 'any-ability'))->toBeTrue();
@@ -230,7 +230,7 @@ it('compares guest decisions too', function (): void {
 
 it('registers the legacy callback at boot when the package gate is off', function (): void {
     config()->set('access.use_package_gate', false);
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(true));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(true));
     $gate = app(GateContract::class);
     (new ReflectionClass($gate))->getProperty('beforeCallbacks')->setValue($gate, []);
 
@@ -242,7 +242,7 @@ it('registers the legacy callback at boot when the package gate is off', functio
 it('uses the default channel when the shadow channel is empty', function (): void {
     config()->set('access.gate_shadow', true);
     config()->set('access.gate_shadow_log_channel', '');
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(false));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(false));
     Log::spy();
 
     gateCallback()(new PermissionedFakeUser(2, ['member']), 'any-ability');
@@ -255,7 +255,7 @@ it('uses the default channel when the shadow channel is empty', function (): voi
 it('writes shadow logs to the configured channel', function (): void {
     config()->set('access.gate_shadow', true);
     config()->set('access.gate_shadow_log_channel', 'access-shadow');
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(false));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(false));
     $channel = Mockery::mock(LoggerInterface::class);
     $channel->shouldReceive('warning')->once()->with('access.gate_shadow_mismatch', Mockery::type('array'));
     Log::shouldReceive('channel')->once()->with('access-shadow')->andReturn($channel);
@@ -273,14 +273,14 @@ it('fails at boot when the legacy callback is needed but not bound, or a switch 
     config()->set('access.use_package_gate', false);
     expect(fn () => $checks->assertGateSelection($config))->toThrow(
         RuntimeException::class,
-        'access.use_package_gate = false or access.gate_shadow = true requires ['.LegacyGateBefore::class.'] to be bound before boot.',
+        'access.use_package_gate = false or access.gate_shadow = true requires ['.LegacyGateBeforeContract::class.'] to be bound before boot.',
     );
 
     config()->set('access.use_package_gate', true);
     config()->set('access.gate_shadow', true);
-    expect(fn () => $checks->assertGateSelection($config))->toThrow(RuntimeException::class, LegacyGateBefore::class);
+    expect(fn () => $checks->assertGateSelection($config))->toThrow(RuntimeException::class, LegacyGateBeforeContract::class);
 
-    app()->instance(LegacyGateBefore::class, new FixedLegacyGateBefore(null));
+    app()->instance(LegacyGateBeforeContract::class, new FixedLegacyGateBefore(null));
     $checks->assertGateSelection($config);
 
     foreach (['access.use_package_gate', 'access.gate_shadow'] as $key) {

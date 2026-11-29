@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Principals;
+namespace Qiick\Access\Enums;
 
 /**
- * Why a principal was deactivated (design §15.2). `Erased` is a GDPR
+ * Why a principal was deactivated. `Erased` is a GDPR
  * tombstone: such a principal is never reactivated.
  *
  * @api
  */
-enum DeactivationReason: string
+enum DeactivationReasonEnum: string
 {
     case Offboarded = 'offboarded';
     case Erased = 'erased';

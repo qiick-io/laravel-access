@@ -6,10 +6,10 @@ namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Foundation\Application;
 use Orchestra\Testbench\TestCase;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Laravel\AccessServiceProvider;
 use Spatie\Permission\PermissionServiceProvider;
 
@@ -41,10 +41,10 @@ abstract class PackageTestCase extends TestCase
         $app['config']->set('permission.register_permission_check_method', false);
         $app['config']->set('permission.events_enabled', true);
 
-        $app->instance(RoleCatalog::class, new FakeRoleCatalog);
-        $app->instance(TwoFactorPolicy::class, new FakeTwoFactorPolicy);
-        $app->instance(TwoFactorResponder::class, new FakeTwoFactorResponder);
-        $app->instance(AuthorizationResponder::class, new FakeAuthorizationResponder);
+        $app->instance(RoleCatalogContract::class, new FakeRoleCatalog);
+        $app->instance(TwoFactorPolicyContract::class, new FakeTwoFactorPolicy);
+        $app->instance(TwoFactorResponderContract::class, new FakeTwoFactorResponder);
+        $app->instance(AuthorizationResponderContract::class, new FakeAuthorizationResponder);
 
         $connection = getenv('DB_CONNECTION') ?: 'testing';
         $app['config']->set('database.default', $connection);

@@ -12,7 +12,7 @@ use Qiick\Access\Laravel\MigrationSettings;
 use RuntimeException;
 
 /**
- * Conformance helper for the principals table (design §15.6): run it on a
+ * Conformance helper for the principals table: run it on a
  * freshly migrated database so config and schema cannot drift silently (P9).
  *
  * assertShape() checks the columns. assertConstraints() proves with
@@ -60,7 +60,7 @@ final class AssertsPrincipalsSchema
         $schema = $this->connection->getSchemaBuilder();
 
         if (! $schema->hasTable('principals')) {
-            throw new RuntimeException('§15.6: expected table [principals] to exist.');
+            throw new RuntimeException('Principals schema: expected table [principals] to exist.');
         }
 
         foreach ([
@@ -68,7 +68,7 @@ final class AssertsPrincipalsSchema
             'deactivated_at', 'deactivation_reason', 'metadata', 'created_at', 'updated_at', 'organisation_key', 'instance_type',
         ] as $column) {
             if (! $schema->hasColumn('principals', $column)) {
-                throw new RuntimeException("§15.6: expected column [principals.{$column}].");
+                throw new RuntimeException("Principals schema: expected column [principals.{$column}].");
             }
         }
     }
@@ -146,7 +146,7 @@ final class AssertsPrincipalsSchema
      * Runs $setUp, then the forbidden write it returns, inside a transaction
      * that is always rolled back. Only an integrity refusal counts: a
      * failure of the set-up or any other database error propagates, so a
-     * broken probe can never pass (review N12).
+     * broken probe can never pass.
      *
      * @param  Closure(): (Closure(): mixed)  $setUp  prepares the rows and returns the forbidden write
      */
@@ -167,7 +167,7 @@ final class AssertsPrincipalsSchema
                 throw $exception;
             }
 
-            throw new RuntimeException("§15.6 {$failure}");
+            throw new RuntimeException("Principals schema: {$failure}");
         } finally {
             $this->connection->rollBack();
         }
@@ -194,7 +194,7 @@ final class AssertsPrincipalsSchema
         $this->connection->table('principals')->insert([
             'id' => Str::uuid7()->toString(),
             'type' => 'user',
-            'name' => '§15.6 probe',
+            'name' => 'principals schema probe',
             ...$attributes,
         ]);
     }

@@ -43,25 +43,25 @@ case "${MUTATE_SCOPE:-all}" in
 esac
 
 DECLARATION_ONLY_FILES=(
-  src/Contracts/ActiveUsers.php
-  src/Contracts/ActorKind.php
-  src/Contracts/ActorResolver.php
-  src/Contracts/ApiActorScopeCheck.php
-  src/Contracts/AuthorizationResponder.php
-  src/Contracts/GroupRoleSource.php
-  src/Contracts/LegacyGateBefore.php
-  src/Contracts/ListsAllGroupRoles.php
-  src/Contracts/PermissionVocabulary.php
-  src/Contracts/RoleCatalog.php
-  src/Contracts/TeamContext.php
-  src/Contracts/TwoFactorPolicy.php
-  src/Contracts/TwoFactorResponder.php
+  src/Contracts/ActiveUsersContract.php
+  src/Enums/ActorKindEnum.php
+  src/Contracts/ActorResolverContract.php
+  src/Contracts/ApiActorScopeCheckContract.php
+  src/Contracts/AuthorizationResponderContract.php
+  src/Contracts/GroupRoleSourceContract.php
+  src/Contracts/LegacyGateBeforeContract.php
+  src/Contracts/ListsAllGroupRolesContract.php
+  src/Contracts/PermissionVocabularyContract.php
+  src/Contracts/RoleCatalogContract.php
+  src/Contracts/TeamContextContract.php
+  src/Contracts/TwoFactorPolicyContract.php
+  src/Contracts/TwoFactorResponderContract.php
   src/Events/PrincipalCreatedEvent.php
   src/Events/PrincipalDeactivatedEvent.php
   src/Events/SubjectErasedEvent.php
   src/Events/SuperAdminBypassWithheldEvent.php
   src/Laravel/NoTeamContext.php
-  src/Principals/DeactivationReason.php
+  src/Enums/DeactivationReasonEnum.php
   src/Principals/PrincipalDirectory.php
   src/Principals/UserHasPrincipalsException.php
 )

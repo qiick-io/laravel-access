@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Laravel\SpatieTeamContext;
 use Qiick\Access\Tests\Support\Jobs\CaptureTeamIdJob;
 use Qiick\Access\Tests\Support\Jobs\SwitchTeamJob;
@@ -40,7 +40,7 @@ beforeEach(function (): void {
     });
 
     $this->app->register(PermissionServiceProvider::class);
-    $this->app->singleton(TeamContext::class, SpatieTeamContext::class);
+    $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
 });
 
 afterEach(function (): void {
@@ -76,11 +76,11 @@ it('restores the request Spatie team after a sync-connection nested job', functi
     config()->set('queue.default', 'sync');
     config()->set('queue.connections.sync', ['driver' => 'sync']);
 
-    app(TeamContext::class)->switchTo('org-A');
-    expect(app(TeamContext::class)->currentId())->toBe('org-A');
+    app(TeamContextContract::class)->switchTo('org-A');
+    expect(app(TeamContextContract::class)->currentId())->toBe('org-A');
 
     SwitchTeamJob::dispatch('org-B');
 
-    expect(app(TeamContext::class)->currentId())->toBe('org-A')
+    expect(app(TeamContextContract::class)->currentId())->toBe('org-A')
         ->and(app(PermissionRegistrar::class)->getPermissionsTeamId())->toBe('org-A');
 });

@@ -14,18 +14,19 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use LogicException;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /**
- * PrincipalDirectory over the package principals table (design §15.4).
+ * PrincipalDirectory over the package principals table.
  *
  * Race safety: creation goes through createOrFirst(), so a concurrent insert
  * that wins the unique index (membership or instance singleton) is returned
  * instead of failing. Owner chains are walked at most eight principals deep
  * (the principal and its owners): a deeper or cyclic chain is refused on
- * creation and inactive at use time (P8).
+ * creation and inactive at use time.
  *
  * @api
  */
@@ -47,15 +48,15 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             ['name' => $this->displayName($user)],
         ));
 
-        if ($principal->deactivation_reason === DeactivationReason::Erased) {
+        if ($principal->deactivation_reason === DeactivationReasonEnum::Erased) {
             throw new LogicException('The principal was erased and cannot be reactivated; a new principal needs a new decision (C17).');
         }
 
         // Only an offboarding is undone by a new membership: an admin, owner
-        // or expiry deactivation outlives the next login (review N7). The
+        // or expiry deactivation outlives the next login. The
         // conditional update cannot undo an erasure committed meanwhile.
         $this->query()->whereKey($principal->id)
-            ->where('deactivation_reason', DeactivationReason::Offboarded->value)
+            ->where('deactivation_reason', DeactivationReasonEnum::Offboarded->value)
             ->update(['deactivated_at' => null, 'deactivation_reason' => null]);
 
         return $this->announceIfCreated($principal->refresh());
@@ -102,17 +103,17 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     public function instance(string $type, string $name): Principal
     {
         // Instance types exist only with required organisations, so the
-        // singleton index always backs this (review B5).
+        // singleton index always backs this.
         if (! in_array($type, MigrationSettings::instanceTypes(), true)) {
             throw new InvalidArgumentException("Principal type [{$type}] is not listed in access.principals.instance_types.");
         }
 
         if ($this->query()->where('type', $type)->whereNull('organisation_id')->whereNotNull('user_id')->exists()) {
-            throw new LogicException("An instance-level [{$type}] principal has a user; the organisation rule is missing from the schema (review B6).");
+            throw new LogicException("An instance-level [{$type}] principal has a user; the organisation rule is missing from the schema.");
         }
 
         // Read first so repeated calls do not hit the unique index (logged
-        // violations on PostgreSQL, review N17); the singleton index makes the
+        // violations on PostgreSQL); the singleton index makes the
         // insert idempotent under concurrency, returning a winning insert.
         $principal = $this->query()->where('type', $type)->whereNull('organisation_id')->first()
             ?? Principal::unguarded(fn (): Principal => $this->query()->createOrFirst(['type' => $type], ['name' => $name]));
@@ -122,16 +123,16 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     public function markErased(Principal $principal): void
     {
-        $this->deactivatePrincipal($principal, DeactivationReason::Erased, shouldMarkErased: true);
+        $this->deactivatePrincipal($principal, DeactivationReasonEnum::Erased, shouldMarkErased: true);
     }
 
-    public function deactivate(Principal $principal, DeactivationReason $reason): void
+    public function deactivate(Principal $principal, DeactivationReasonEnum $reason): void
     {
         $this->deactivatePrincipal($principal, $reason, shouldMarkErased: false);
     }
 
     /** Apply the state transition and ownership cascade on the same connection. */
-    private function deactivatePrincipal(Principal $principal, DeactivationReason $reason, bool $shouldMarkErased): void
+    private function deactivatePrincipal(Principal $principal, DeactivationReasonEnum $reason, bool $shouldMarkErased): void
     {
         // On the principal model's connection, so the cascade is atomic where
         // the rows live, not on the default connection.
@@ -149,7 +150,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
                 $deactivatedAt = $storedPrincipal->deactivated_at;
                 $principalQuery->where(function (Builder $query): void {
-                    $query->whereNull('deactivation_reason')->orWhere('deactivation_reason', '!=', DeactivationReason::Erased->value);
+                    $query->whereNull('deactivation_reason')->orWhere('deactivation_reason', '!=', DeactivationReasonEnum::Erased->value);
                 });
             } else {
                 $principalQuery->whereNull('deactivated_at');
@@ -173,7 +174,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         // The user delete waits on the principal rows this transaction locks:
-        // on a second connection it would wait for itself (review R5).
+        // on a second connection it would wait for itself.
         if ($this->database->connection((new (MigrationSettings::userModel()))->getConnectionName())->getName() !== $connection->getName()) {
             throw new LogicException('eraseUser() needs the users model and the principal model on one database connection.');
         }
@@ -199,7 +200,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         });
 
         foreach ($erased as [$principal, $ownedIds]) {
-            $this->events->dispatch(new PrincipalDeactivatedEvent($principal, DeactivationReason::Erased, $ownedIds));
+            $this->events->dispatch(new PrincipalDeactivatedEvent($principal, DeactivationReasonEnum::Erased, $ownedIds));
         }
     }
 
@@ -235,7 +236,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         foreach ($principals as $principal) {
-            if (! $this->scrubPrincipal($principal, $userId, DeactivationReason::Erased, $isDryRun)) {
+            if (! $this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
                 continue;
             }
 
@@ -253,7 +254,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             ->orderBy('id')->lockForUpdate()->get();
 
         foreach ($ownedPrincipals as $principal) {
-            if ($this->scrubPrincipal($principal, $userId, DeactivationReason::OwnerDeactivated, $isDryRun)) {
+            if ($this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::OwnerDeactivated, $isDryRun)) {
                 $anonymised++;
             }
         }
@@ -269,9 +270,9 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     }
 
     /** Writes a tombstone without model events that could expose the original fields. */
-    private function scrubPrincipal(Principal $principal, int|string $userId, DeactivationReason $reason, bool $isDryRun): bool
+    private function scrubPrincipal(Principal $principal, int|string $userId, DeactivationReasonEnum $reason, bool $isDryRun): bool
     {
-        $isSubject = $reason === DeactivationReason::Erased;
+        $isSubject = $reason === DeactivationReasonEnum::Erased;
         $principal->forceFill([
             'owner_principal_id' => null,
             'name' => $isSubject ? 'Erased user' : 'Erased owner',
@@ -334,7 +335,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * Fails closed on an instance-level row the organisation rule forbids,
-     * even if the schema lost the rule (review B6).
+     * even if the schema lost the rule.
      */
     private function isAllowedAtItsLevel(Principal $principal): bool
     {
@@ -356,7 +357,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
         $this->query()->whereIn('id', $ownedIds)->whereNull('deactivated_at')->update([
             'deactivated_at' => now(),
-            'deactivation_reason' => DeactivationReason::OwnerDeactivated->value,
+            'deactivation_reason' => DeactivationReasonEnum::OwnerDeactivated->value,
         ]);
 
         return $ownedIds;
@@ -368,8 +369,8 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
      */
     private function assertUsableOwner(Principal $owner, ?string $organisationId): void
     {
-        // Ownership never crosses tenants (API1 / BOLA, review B4). The stored
-        // organisation counts, never the in-memory model (review N16).
+        // Ownership never crosses tenants (API1, BOLA). The stored
+        // organisation counts, never the in-memory model.
         if ($this->query()->whereKey($owner->id)->value('organisation_id') !== $organisationId) {
             throw new InvalidArgumentException('A principal can only be owned by a principal of the same organisation.');
         }
@@ -385,7 +386,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * UUIDs compare case-insensitively on PostgreSQL and MySQL but not on
-     * SQLite, so one membership must never split by letter case (review N5).
+     * SQLite, so one membership must never split by letter case.
      *
      * @throws InvalidArgumentException when organisations are required and none is given
      */
@@ -399,7 +400,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     }
 
     /**
-     * The principal and its owners (design §15.7 P8).
+     * The principal and its owners.
      */
     private function maxOwnerChain(): int
     {

@@ -5,9 +5,9 @@ declare(strict_types=1);
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\ActorResolver;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\ContainerActorResolver;
 
@@ -19,8 +19,8 @@ afterEach(function (): void {
     AccessContext::clear();
 });
 
-it('binds ContainerActorResolver as the ActorResolver', function (): void {
-    expect(app(ActorResolver::class))->toBeInstanceOf(ContainerActorResolver::class);
+it('binds ContainerActorResolver as the ActorResolverContract', function (): void {
+    expect(app(ActorResolverContract::class))->toBeInstanceOf(ContainerActorResolver::class);
 });
 
 it('binds AccessContext as a scoped instance', function (): void {
@@ -33,7 +33,7 @@ it('keeps the API actor through terminating and defer callbacks', function (): v
     $seenInDefer = null;
 
     Route::get('/actor-terminate', function () use (&$seenInDefer, &$seenInTerminate) {
-        AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'term-cred'));
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'term-cred'));
         defer(function () use (&$seenInDefer): void {
             $seenInDefer = AccessContext::current();
         });
@@ -46,15 +46,15 @@ it('keeps the API actor through terminating and defer callbacks', function (): v
 
     $this->get('/actor-terminate')->assertOk();
 
-    expect($seenInTerminate?->kind)->toBe(ActorKind::ApiKey)
+    expect($seenInTerminate?->kind)->toBe(ActorKindEnum::ApiKey)
         ->and($seenInTerminate?->credentialUuid)->toBe('term-cred')
-        ->and($seenInDefer?->kind)->toBe(ActorKind::ApiKey)
+        ->and($seenInDefer?->kind)->toBe(ActorKindEnum::ApiKey)
         ->and($seenInDefer?->credentialUuid)->toBe('term-cred');
 });
 
 it('clears the actor when scoped instances are flushed between requests', function (): void {
     Route::get('/first', function () {
-        AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'first'));
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'first'));
 
         return response('1');
     });
@@ -71,7 +71,7 @@ it('clears the actor when scoped instances are flushed between requests', functi
 
 it('keeps the API actor after an internal sub-request so Gate still abstains', function (): void {
     Gate::before(function () {
-        if (app(ActorResolver::class)->current()->isApiActor()) {
+        if (app(ActorResolverContract::class)->current()->isApiActor()) {
             return null;
         }
 
@@ -81,12 +81,12 @@ it('keeps the API actor after an internal sub-request so Gate still abstains', f
 
     Route::get('/inner', fn () => response('inner'));
     Route::get('/outer', function () {
-        AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'outer-cred'));
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'outer-cred'));
 
         $subResponse = app()->handle(Request::create('/inner', 'GET'));
         expect($subResponse->getContent())->toBe('inner');
 
-        $stillApi = app(ActorResolver::class)->current()->isApiActor();
+        $stillApi = app(ActorResolverContract::class)->current()->isApiActor();
         $gateSeesApi = Gate::allows('sub-request-probe') === false;
 
         return response($stillApi && $gateSeesApi ? 'api' : 'lost');

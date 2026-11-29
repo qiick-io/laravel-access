@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Laravel;
 
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Stamps the current API actor onto queued job payloads and rebinds it when
- * the worker starts the job (design §3.3 / AC5). Lives outside the service
+ * the worker starts the job. Lives outside the service
  * provider so mutation testing can cover sync vs async framing.
  *
  * @api
@@ -26,6 +26,7 @@ final class ActorPayloadStamper
     public function stamp(): array
     {
         $context = AccessContext::current();
+
         if ($context === null || ! $context->isApiActor()) {
             return [];
         }
@@ -59,26 +60,29 @@ final class ActorPayloadStamper
     /**
      * @param  array<array-key, mixed>  $payload
      */
-    public function actorFromPayload(array $payload): ?ActorContext
+    public function actorFromPayload(array $payload): ?ActorContextData
     {
         $actor = $payload[self::PAYLOAD_KEY] ?? null;
+
         if (! is_array($actor)) {
             $actor = [];
         }
 
         $kindValue = $actor['kind'] ?? null;
+
         if (! is_string($kindValue)) {
             return null;
         }
 
-        $kind = ActorKind::tryFrom($kindValue);
-        if ($kind === null || ! (new ActorContext($kind, null))->isApiActor()) {
+        $kind = ActorKindEnum::tryFrom($kindValue);
+
+        if ($kind === null || ! (new ActorContextData($kind, null))->isApiActor()) {
             return null;
         }
 
         $uuid = $actor['credential_uuid'] ?? null;
 
-        return new ActorContext(
+        return new ActorContextData(
             $kind,
             null,
             is_string($uuid) ? $uuid : null,

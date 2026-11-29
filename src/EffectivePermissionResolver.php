@@ -9,19 +9,19 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Resolves effective roles and permissions from direct Spatie assignments and
- * active group roles (design §4). Process-local cache keyed by user type,
+ * active group roles. Process-local cache keyed by user type,
  * identifier and team; scoped per request/job so a missed clear cannot outlive
  * one unit of work.
  *
@@ -64,10 +64,10 @@ final class EffectivePermissionResolver
     private array $withheldReported = [];
 
     public function __construct(
-        private readonly RoleCatalog $roleCatalog,
-        private readonly GroupRoleSource $groupRoles,
-        private readonly PermissionVocabulary $vocabulary,
-        private readonly TeamContext $teamContext,
+        private readonly RoleCatalogContract $roleCatalog,
+        private readonly GroupRoleSourceContract $groupRoles,
+        private readonly PermissionVocabularyContract $vocabulary,
+        private readonly TeamContextContract $teamContext,
         private readonly PermissionRegistrar $registrar,
     ) {}
 
@@ -100,7 +100,7 @@ final class EffectivePermissionResolver
             return false;
         }
 
-        $context = app(ActorResolver::class)->current();
+        $context = app(ActorResolverContract::class)->current();
 
         return ! $context->isApiActor()
             && ($context->user === null || $this->isSamePrincipal($context->user, $actor))
@@ -137,7 +137,7 @@ final class EffectivePermissionResolver
 
         if ($isWithheld && ! ($this->withheldReported[$principalType][$identifier][$user::class] ?? false)) {
             $this->withheldReported[$principalType][$identifier][$user::class] = true;
-            // No user id in the log line (design §9.4); access:check lists them.
+            // No user id in the log line; access:check lists them.
             Container::getInstance()->make('log')->warning('qiick/laravel-access: a super-admin also holds other roles, so the super-admin bypass is withheld; run access:check.');
             Container::getInstance()->make('events')->dispatch(new SuperAdminBypassWithheldEvent($user));
         }
@@ -160,9 +160,9 @@ final class EffectivePermissionResolver
 
     /**
      * Direct Spatie assignment of the super-admin role only (no group path),
-     * with the team filter off (C30 / P6). Break-glass policies in products use
-     * this with TwoFactorPolicy::hasUsableFactor(); group-only super-admins are
-     * not break-glass eligible (Q3).
+     * with the team filter off (C30). Break-glass policies in products use
+     * this with TwoFactorPolicyContract::hasUsableFactor(); group-only super-admins are
+     * not break-glass eligible.
      */
     public function isDirectSuperAdmin(Authenticatable $user): bool
     {
@@ -192,9 +192,9 @@ final class EffectivePermissionResolver
         return $this->resolve($user)['permissions'];
     }
 
-    public function hasPermission(Authenticatable $user, string $name, bool $fresh = false): bool
+    public function hasPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($user);
         }
 
@@ -209,11 +209,11 @@ final class EffectivePermissionResolver
      * Whether the permission is actually assigned to the user (directly,
      * through a direct role or through an active group role), ignoring the
      * super-admin grant. Use isWithinOwnerCeiling() for what an API key may
-     * reach; pass `fresh` for use-time checks behind a credential (§4.2).
+     * reach; pass `shouldBypassCache` for use-time checks behind a credential.
      */
-    public function hasAssignedPermission(Authenticatable $user, string $name, bool $fresh = false): bool
+    public function hasAssignedPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($user);
         }
 
@@ -225,16 +225,16 @@ final class EffectivePermissionResolver
      * user may reach at most, before the credential's own scopes narrow it.
      * Assigned permissions, or, for an instance super-admin, every permission
      * of the vocabulary and nothing else (decision 2026-11-26): a super-admin
-     * alone can then issue a working key. Never the Gate bypass itself
-     * (design §3.1 step 2): a name outside the vocabulary stays out for a
+     * alone can then issue a working key. Never the Gate bypass itself:
+     * a name outside the vocabulary stays out for a
      * super-admin, even when assigned to them or to the super-admin role row.
      * It applies to every API actor with an owner (keys, OAuth and public API
      * credentials alike); their scopes narrow it. Pass `fresh` for use-time checks, so a demoted
-     * owner's keys lose the grant on the next request (§4.2).
+     * owner's keys lose the grant on the next request.
      */
-    public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $fresh = false): bool
+    public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($owner);
         }
 
@@ -376,7 +376,7 @@ final class EffectivePermissionResolver
      */
     private function holdsOtherRoles(Authenticatable $user, bool $shouldIncludeScheduledRoles = false): bool
     {
-        if (! $this->groupRoles instanceof ListsAllGroupRoles && $this->registrar->teams) {
+        if (! $this->groupRoles instanceof ListsAllGroupRolesContract && $this->registrar->teams) {
             // Organisation groups the source cannot list may hold other
             // roles, so the user cannot be proved alone: fail closed.
             return true;
@@ -387,7 +387,7 @@ final class EffectivePermissionResolver
         $scheduledRoleIds = $shouldIncludeScheduledRoles && $this->groupRoles instanceof EloquentGroupRoleSource
             ? $this->groupRoles->scheduledRoleIdsFor($user)
             : [];
-        $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRoles
+        $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRolesContract
             ? $this->groupRoles->allRoleIdsFor($user)
             // Without teams there are no organisation groups: the current
             // context already includes the instance ones.
@@ -594,7 +594,7 @@ final class EffectivePermissionResolver
      * Direct permissions and those of direct roles, except the super-admin
      * role's own: a super-admin's web grant is the whole vocabulary anyway,
      * and an API actor's owner ceiling must never include anything that comes
-     * from the super-admin role (design §6).
+     * from the super-admin role.
      *
      * @return list<string>
      */
@@ -692,7 +692,7 @@ final class EffectivePermissionResolver
             return [];
         }
 
-        // The super-admin role's own permissions never count (§6). Compared
+        // The super-admin role's own permissions never count. Compared
         // in PHP, exactly like direct roles: a SQL `!=` would follow the
         // column collation and also drop look-alikes such as `Super-Admin`
         // on case-insensitive MySQL / MariaDB.

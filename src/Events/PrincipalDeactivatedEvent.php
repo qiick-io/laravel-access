@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Qiick\Access\Events;
 
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
-use Qiick\Access\Principals\DeactivationReason;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Principals\Principal;
 
 /**
  * Dispatched after PrincipalDirectory::deactivate(), markErased() or eraseUser() commits,
- * including any transaction the caller wraps them in (design §15.4).
+ * including any transaction the caller wraps them in.
  * Products revoke the API keys of the principal and of every owned principal
  * in a listener (qiick/laravel-api-keys reason `owner`); the two packages stay
  * independent.
@@ -24,7 +24,7 @@ final class PrincipalDeactivatedEvent implements ShouldDispatchAfterCommit
      */
     public function __construct(
         public readonly Principal $principal,
-        public readonly DeactivationReason $reason,
+        public readonly DeactivationReasonEnum $reason,
         public readonly array $ownedIds,
     ) {}
 }

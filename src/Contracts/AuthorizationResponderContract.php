@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * @api
  */
-interface AuthorizationResponder
+interface AuthorizationResponderContract
 {
     public function forbidden(Request $request, string $permission): Response;
 }

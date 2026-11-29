@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\Access\Contracts\TwoFactorPolicy;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
 
 /**
- * TwoFactorPolicy stub so AccessServiceProvider boot checks pass in Testbench.
+ * TwoFactorPolicyContract stub so AccessServiceProvider boot checks pass in Testbench.
  */
-final class FakeTwoFactorPolicy implements TwoFactorPolicy
+final class FakeTwoFactorPolicy implements TwoFactorPolicyContract
 {
     public function isRequired(Authenticatable $user): bool
     {

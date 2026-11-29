@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Tests\Support;
 
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 
 /**
- * RoleCatalog stub for package Testbench boots (design §3.3 required binding).
+ * RoleCatalogContract stub for package Testbench boots (design required binding).
  */
-final class FakeRoleCatalog implements RoleCatalog
+final class FakeRoleCatalog implements RoleCatalogContract
 {
     public function superAdminRoleName(): string
     {

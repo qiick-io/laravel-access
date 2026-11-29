@@ -104,7 +104,7 @@ it('creates the package group tables with membership windows, leaving Spatie tab
 
     expect($connection->table('user_group_role')->count())->toBe(1);
 
-    // Instance group with organisation_id set must violate the XOR CHECK (AC17/C75).
+    // Instance group with organisation_id set must violate the XOR CHECK (C75).
     expect(fn () => $connection->table('user_groups')->insert([
         'public_id' => (string) Str::uuid(),
         'name' => 'bad-instance',
@@ -170,7 +170,7 @@ it('points the membership user_id foreign key at access.users_table when set', f
     config()->set('access.users_table', null);
 })->group('engines');
 
-it('restores the instance-group rule after a product rebuilds the table (review B2)', function (): void {
+it('restores the instance-group rule after a product rebuilds the table', function (): void {
     /** @var Migration $migration */
     $migration = require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php';
     $migration->up();
@@ -237,7 +237,7 @@ it('keys identity-provider groups by source and external id within an organisati
     $insertGroup('oidc', 'engineering', $organisationA);
     $insertGroup('scim', 'engineering', (string) Str::uuid());
     $insertGroup('scim', 'engineering', null);
-    // RFC 7643 §3.1: externalId is case-exact.
+    // RFC 7643 externalId is case-exact.
     $insertGroup('scim', 'Engineering', $organisationA);
     // Trailing spaces count on every engine: MySQL's utf8mb4_bin would pad them away.
     $insertGroup('scim', 'engineering ', $organisationA);

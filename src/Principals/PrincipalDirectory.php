@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace Qiick\Access\Principals;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 
 /**
- * Creates, finds and deactivates principals (design §15.4). Products call it
+ * Creates, finds and deactivates principals. Products call it
  * from their own membership, service-account and offboarding flows; it never
  * reacts to product events itself.
  *
@@ -73,7 +74,7 @@ interface PrincipalDirectory
      * owned principal (one transaction), then dispatches PrincipalDeactivatedEvent
      * after the surrounding transaction commits.
      */
-    public function deactivate(Principal $principal, DeactivationReason $reason): void;
+    public function deactivate(Principal $principal, DeactivationReasonEnum $reason): void;
 
     /**
      * GDPR erasure of a user, in one transaction: every principal of the user

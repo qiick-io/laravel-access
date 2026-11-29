@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Contracts;
+namespace Qiick\Access\Data;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Typed actor bound by the product authenticator after a credential verifies.
- * Never built from request input (design §3.3 / AC4).
+ * Never built from request input.
  *
  * @api
  */
-// @pest-arch-ignore-next-line — design §2.2: readonly DTO under Contracts/, not an interface
-final readonly class ActorContext
+final readonly class ActorContextData
 {
     public function __construct(
-        public ActorKind $kind,
+        public ActorKindEnum $kind,
         public ?Authenticatable $user,
         public ?string $credentialUuid = null,
     ) {}
@@ -27,8 +27,8 @@ final readonly class ActorContext
     public function isApiActor(): bool
     {
         return match ($this->kind) {
-            ActorKind::ApiKey, ActorKind::OAuthGrant, ActorKind::PublicApi => true,
-            ActorKind::WebSession, ActorKind::Unattended => false,
+            ActorKindEnum::ApiKey, ActorKindEnum::OAuthGrant, ActorKindEnum::PublicApi => true,
+            ActorKindEnum::WebSession, ActorKindEnum::Unattended => false,
         };
     }
 }

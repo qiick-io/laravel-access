@@ -4,8 +4,7 @@ The package owns and migrates `user_groups`, `user_group_user`,
 `user_group_role` and `principals` (see `docs/public-api.md`,
 Migrations). It never creates or edits Spatie's tables: Spatie's migration is
 published into each product and becomes the product's own file. This page is
-the normative shape of those product-owned tables (standards review A4,
-design §2.1–§2.3). Products assert it with `Testing\AssertsRolesSchema`
+the normative shape of those product-owned tables. Products assert it with `Testing\AssertsRolesSchema`
 (the `roles` columns) and `Testing\AssertsSpatieTeamSchema` (the team
 columns, A3).
 
@@ -48,12 +47,12 @@ dateTime columns `user_group_user.starts_at` (inclusive) and `expires_at`
 membership records its grantor in `user_group_user.granted_by` (null on
 delete).
 
-## Audit property shape (A5)
+## Audit property shape
 
 The package writes no audit entries. The product action that changes roles,
 permissions, groups or memberships writes one activity entry (Spatie events
 do not cover group tables), with **public identifiers only**: no bigint id
-in `properties` (conformance AC16).
+in `properties`.
 
 | Event | Subject | Properties |
 | --- | --- | --- |

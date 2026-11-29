@@ -8,7 +8,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 
 /**
  * A product's own pre-package Gate::before decision, kept for the
- * compatibility period of design §9.2 step 6 / §9.5 (externa only).
+ * compatibility period while a product moves to GateBefore (externa only).
  *
  * Bind it when access.use_package_gate is false (it then decides instead of
  * GateBefore) or when access.gate_shadow is true (it then runs next to the
@@ -19,7 +19,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @deprecated 2.0 the legacy callback and its switches are removed in v2
  */
-interface LegacyGateBefore
+interface LegacyGateBeforeContract
 {
     /**
      * Same contract as a Gate::before callback: true grants, false denies,

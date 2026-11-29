@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** every public type carries its role suffix. The twelve
+  contracts end with `Contract`, `ActorContext` becomes
+  `Data\ActorContextData`, `ActorKind` and `DeactivationReason` move to
+  `Enums\*Enum`, the two middleware move to `Http\Middleware\*Middleware`,
+  `AuthorizesWithPermission` takes the `Trait` suffix and the check command
+  moves to `Console\Commands`. The named arguments `fresh:` and `async:`
+  become `shouldBypassCache:` and `isAsyncConnection:`. Stored values and
+  behaviour are unchanged; UPGRADING.md maps every name (#94).
+- The provider's `register()`, the config boot checks and the
+  direct-check scanner are split into named steps, and comments and
+  exception messages give the reason instead of a private design id. No
+  behaviour changes (#94).
+- Pint now requires a blank line before control-flow statements (#94).
+- The migrations publish under the fleet tag `access-migrations`. The two
+  migration switches stay, as a written exception to the fleet's single
+  `migrations.load` (docs/decisions/2026-11-29-migration-switches.md) (#94).
+
 ### Added
 
 - Group memberships can schedule access with a nullable `starts_at`.

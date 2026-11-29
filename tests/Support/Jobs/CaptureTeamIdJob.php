@@ -8,7 +8,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 
 /**
  * Records the Spatie team id visible at the start of handle().
@@ -22,7 +22,7 @@ final class CaptureTeamIdJob implements ShouldQueue
     /** @var list<string|int|null> */
     public static array $teamIds = [];
 
-    public function handle(TeamContext $teamContext): void
+    public function handle(TeamContextContract $teamContext): void
     {
         self::$teamIds[] = $teamContext->currentId();
     }

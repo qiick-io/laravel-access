@@ -9,7 +9,7 @@ namespace Qiick\Access\Contracts;
  *
  * @api
  */
-interface PermissionVocabulary
+interface PermissionVocabularyContract
 {
     public function isPermission(string $ability): bool;
 

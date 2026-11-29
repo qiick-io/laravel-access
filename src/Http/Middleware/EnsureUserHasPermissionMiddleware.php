@@ -2,44 +2,44 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Http;
+namespace Qiick\Access\Http\Middleware;
 
 use Closure;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\ApiActorScopeCheck;
-use Qiick\Access\Contracts\AuthorizationResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\ApiActorScopeCheckContract;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Route middleware `permission:<PermissionEnum value>[,<value>...]` (design
- * §6): every listed permission is required. Products register the alias.
+ * Route middleware `permission:<PermissionEnum value>[,<value>...]`: every
+ * listed permission is required. Products register the alias.
  *
  * A web actor needs the permission from the resolver (super-admin included),
  * and only when the request's guard is listed in `access.web_guards` and its
  * user is the bound actor's user, if one is bound. A user authenticated by any
  * other guard (a token guard missing from `access.api_guards`) is denied, so
  * it never reaches the web super-admin grant.
- * An API actor needs both the credential's scopes (ApiActorScopeCheck) and the
+ * An API actor needs both the credential's scopes (ApiActorScopeCheckContract) and the
  * owner ceiling, read fresh (EffectivePermissionResolver::isWithinOwnerCeiling):
  * the owner's assigned permissions, or the vocabulary for a super-admin owner,
- * never the super-admin Gate bypass. With no ApiActorScopeCheck bound, API actors
- * are denied. Denials use the product's AuthorizationResponder body.
+ * never the super-admin Gate bypass. With no ApiActorScopeCheckContract bound, API actors
+ * are denied. Denials use the product's AuthorizationResponderContract body.
  *
  * Not a singleton: the resolver and actor resolver are scoped per request.
  *
  * @api
  */
-final class EnsureUserHasPermission
+final class EnsureUserHasPermissionMiddleware
 {
     public function __construct(
-        private readonly ActorResolver $actors,
+        private readonly ActorResolverContract $actors,
         private readonly EffectivePermissionResolver $permissions,
-        private readonly AuthorizationResponder $responder,
+        private readonly AuthorizationResponderContract $responder,
         private readonly Container $container,
         private readonly ConfigRepository $config,
     ) {}
@@ -68,7 +68,7 @@ final class EnsureUserHasPermission
 
     /**
      * The product's forbidden response when the request's actor lacks the
-     * permission, null when it is granted. Shared with AuthorizesWithPermission.
+     * permission, null when it is granted. Shared with AuthorizesWithPermissionTrait.
      */
     public function forbiddenResponse(Request $request, string $permission): ?Response
     {
@@ -92,11 +92,11 @@ final class EnsureUserHasPermission
                 && $this->permissions->hasPermission($user, $permission);
         }
 
-        if ($actor->user === null || ! $this->container->bound(ApiActorScopeCheck::class)) {
+        if ($actor->user === null || ! $this->container->bound(ApiActorScopeCheckContract::class)) {
             return false;
         }
 
-        $scopeCheck = $this->container->make(ApiActorScopeCheck::class);
+        $scopeCheck = $this->container->make(ApiActorScopeCheckContract::class);
 
         return $scopeCheck->allows($actor, $permission)
             && $this->permissions->isWithinOwnerCeiling($actor->user, $permission, true);

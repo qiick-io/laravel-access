@@ -9,7 +9,7 @@ use Illuminate\Contracts\Foundation\Application;
 use LogicException;
 
 /**
- * The AC2 probe ability (design §7): a Gate ability defined as `false`, with
+ * The probe ability: a Gate ability defined as `false`, with
  * no Policy and no permission name. Only GateBefore's super-admin grant can
  * make it pass, so a conformance test proves that a super-admin web session
  * passes it and the same user behind a key, an OAuth grant or the public door
@@ -43,7 +43,7 @@ final class ProbeAbility
     public static function register(Application $app): string
     {
         if (! $app->runningUnitTests()) {
-            throw new LogicException('The qiick/laravel-access probe ability is test-only (design §7).');
+            throw new LogicException('The qiick/laravel-access probe ability is test-only.');
         }
 
         if ($app->make('config')->get(self::OPT_IN_CONFIG_KEY) !== true) {

@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
 use Spatie\Permission\Models\Role;
@@ -130,7 +130,7 @@ it('reports a failed boot check (F2)', function (): void {
 
 it('reports a resolver that cannot be built, which boot never builds (F2)', function (): void {
     config()->set('access.permission_enum', null);
-    app()->forgetInstance(PermissionVocabulary::class);
+    app()->forgetInstance(PermissionVocabularyContract::class);
     app()->forgetScopedInstances();
 
     $this->artisan('access:check')
@@ -209,7 +209,7 @@ it('reads the tables on the primary, not on a replica that has them (F2)', funct
 it('does not require the group tables for a product group source with the group migrations off (F2)', function (): void {
     config()->set('access.migrations.groups', false);
     app()->forgetScopedInstances();
-    app()->instance(GroupRoleSource::class, new class implements GroupRoleSource
+    app()->instance(GroupRoleSourceContract::class, new class implements GroupRoleSourceContract
     {
         public function roleIdsFor(Authenticatable $user): array
         {
@@ -265,7 +265,7 @@ it('keeps the configuration problems next to an unreachable database (F2)', func
 it('leaves the group tables to a product source that cannot be built here (F2)', function (): void {
     config()->set('access.migrations.groups', false);
     app()->forgetScopedInstances();
-    app()->bind(GroupRoleSource::class, static fn (): never => throw new LogicException('Needs a request.'));
+    app()->bind(GroupRoleSourceContract::class, static fn (): never => throw new LogicException('Needs a request.'));
 
     foreach (['user_group_role', 'user_group_user', 'user_groups'] as $table) {
         Schema::drop($table);

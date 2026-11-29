@@ -13,8 +13,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Arr;
 use LogicException;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 
 /**
@@ -36,7 +36,7 @@ final class ExclusiveSuperAdmin
 {
     public function __construct(
         private readonly EffectivePermissionResolver $resolver,
-        private readonly RoleCatalog $roleCatalog,
+        private readonly RoleCatalogContract $roleCatalog,
         private readonly ConfigRepository $config,
     ) {}
 
@@ -113,7 +113,7 @@ final class ExclusiveSuperAdmin
      */
     public function listsEveryHolder(): bool
     {
-        return Container::getInstance()->make(GroupRoleSource::class) instanceof EloquentGroupRoleSource;
+        return Container::getInstance()->make(GroupRoleSourceContract::class) instanceof EloquentGroupRoleSource;
     }
 
     /**

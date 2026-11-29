@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The table rules the package migrations add beyond columns and indexes, as
- * a public, idempotent helper (review B2).
+ * a public, idempotent helper.
  *
  * SQLite has no ALTER TABLE ADD CONSTRAINT, so the rules are triggers there,
  * and SQLite drops every trigger of a table when Laravel rebuilds it (adding
@@ -18,10 +18,10 @@ use Illuminate\Support\Facades\DB;
  * migrations may call it themselves; on the other engines the rules are
  * CHECK constraints that survive, and the call only confirms them.
  *
- * - user_groups: is_instance only with a NULL organisation (AC17 / C75);
+ * - user_groups: is_instance only with a NULL organisation (C75);
  * - principals, when access.principals.organisation_required is true: only
  *   the access.principals.instance_types may lack an organisation, and those
- *   must also lack a user (design §15.3, C2).
+ *   must also lack a user (C2).
  *
  * Both rules read the config when they run, as the migrations do: on SQLite a
  * config changed after migrating gives recreated triggers the new rule, while
@@ -49,7 +49,7 @@ final class AccessSchema
 
         // Only tables the package owns: a product that keeps its own
         // user_groups (access.migrations.groups = false) never gets the
-        // package rule added to it (review R6).
+        // package rule added to it.
         if (config('access.migrations.groups', true) === true && $schema->hasTable('user_groups')) {
             $isNumericBoolean = $connection->getDriverName() !== 'pgsql';
 
@@ -101,7 +101,7 @@ final class AccessSchema
     private static function hasCheckConstraint(Connection $connection, string $table, string $name): bool
     {
         if ($connection->getDriverName() === 'pgsql') {
-            // By table too: another schema may hold a constraint of that name (review N13).
+            // By table too: another schema may hold a constraint of that name.
             return $connection->table('pg_constraint')->where('conname', $name)->whereRaw('conrelid = ?::regclass', [$table])->exists();
         }
 

@@ -34,6 +34,18 @@ it('loads the package group and principal migrations by default', function (): v
     }
 });
 
+it('publishes both migration sets under the access-migrations tag', function (): void {
+    $published = array_map(
+        static fn (string $source): string => (string) realpath($source),
+        array_keys(ServiceProvider::pathsToPublish(AccessServiceProvider::class, 'access-migrations')),
+    );
+
+    expect($published)->toEqualCanonicalizing([
+        realpath(dirname(__DIR__, 1).'/../database/migrations/groups'),
+        realpath(dirname(__DIR__, 1).'/../database/migrations/principals'),
+    ]);
+});
+
 it('publishes the config source into a temporary directory outside vendor', function (): void {
     $paths = ServiceProvider::pathsToPublish(AccessServiceProvider::class, 'access-config');
     expect($paths)->not->toBeEmpty();

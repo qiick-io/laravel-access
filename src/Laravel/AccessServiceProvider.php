@@ -19,18 +19,18 @@ use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
-use Qiick\Access\Console\CheckAccessCommand;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Console\Commands\CheckAccessCommand;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
-use Qiick\Access\Http\EnsureTwoFactorIsEnabled;
+use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Principals\UserDeletionGuard;
@@ -47,9 +47,9 @@ use Spatie\Permission\PermissionRegistrar;
  * `extra.laravel.providers` in composer.json.
  *
  * Boots Gate::before via GateBefore, scoped EffectivePermissionResolver,
- * required-binding checks (AC12), and refuses
- * permission.register_permission_check_method !== false (R4) and
- * permission.events_enabled !== true (A1). Also merges
+ * required-binding checks, and refuses
+ * permission.register_permission_check_method !== false and
+ * permission.events_enabled !== true. Also merges
  * config, binds AccessContext / ContainerActorResolver, stamps API actors onto
  * queued jobs, clears context and resolver caches on Octane / request / job
  * boundaries, isolates Spatie team ids via SpatieTeamQueueBoundary, and loads
@@ -64,22 +64,40 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $this->mergeConfigDefaults();
 
+        $this->registerActorContext();
+        $this->registerTeamsAndGroups();
+        $this->registerPermissions();
+        $this->registerPrincipals();
+        $this->registerGuards();
+    }
+
+    /**
+     * Who is acting: the per-request actor context, its queue stamping and the resolver.
+     */
+    private function registerActorContext(): void
+    {
         $this->app->scoped(AccessContext::class, AccessContext::class);
         $this->app->singleton(ActorPayloadStamper::class, ActorPayloadStamper::class);
         // Scoped so concurrent Octane requests do not share the sync save stack.
         $this->app->scoped(SpatieTeamQueueBoundary::class, SpatieTeamQueueBoundary::class);
 
-        $this->app->scoped(ActorResolver::class, function (Application $app): ActorResolver {
+        $this->app->scoped(ActorResolverContract::class, function (Application $app): ActorResolverContract {
             return new ContainerActorResolver(
                 $app->make(ConfigRepository::class),
                 $app->make(AuthFactory::class),
                 $app,
             );
         });
+    }
 
-        $this->app->singleton(TeamContext::class, NoTeamContext::class);
+    /**
+     * The team context and the group roles read inside it.
+     */
+    private function registerTeamsAndGroups(): void
+    {
+        $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
 
-        // Products enabling teams bind TeamContext to SpatieTeamContext; this
+        // Products enabling teams bind TeamContextContract to SpatieTeamContext; this
         // binding is what wires the resolver flush into switchTo() (C29).
         $this->app->bind(SpatieTeamContext::class, function (Application $app): SpatieTeamContext {
             return new SpatieTeamContext(
@@ -93,25 +111,31 @@ final class AccessServiceProvider extends ServiceProvider
             );
         });
 
-        // Scoped: it holds the TeamContext, which a product may bind scoped (#66).
+        // Scoped: it holds the TeamContextContract, which a product may bind scoped (#66).
         // An alias, so the boot checks can tell the package default from a
         // product binding without building the product's (binding drops it).
         $this->app->scoped(EloquentGroupRoleSource::class, function (Application $app): EloquentGroupRoleSource {
             return new EloquentGroupRoleSource(
                 $app->make(DatabaseManager::class),
-                $app->make(TeamContext::class),
+                $app->make(TeamContextContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
-        $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSource::class);
+        $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSourceContract::class);
+    }
 
-        $this->app->singleton(PermissionVocabulary::class, function (Application $app): PermissionVocabulary {
+    /**
+     * The permission vocabulary, the effective-permission resolver and the Gate hook.
+     */
+    private function registerPermissions(): void
+    {
+        $this->app->singleton(PermissionVocabularyContract::class, function (Application $app): PermissionVocabularyContract {
             $config = $app->make(ConfigRepository::class);
             $enumClass = $config->get('access.permission_enum');
 
             if (! is_string($enumClass) || $enumClass === '') {
                 throw new RuntimeException(
-                    'Set access.permission_enum to your PermissionEnum class, or bind PermissionVocabulary yourself.',
+                    'Set access.permission_enum to your PermissionEnum class, or bind PermissionVocabularyContract yourself.',
                 );
             }
 
@@ -120,21 +144,27 @@ final class AccessServiceProvider extends ServiceProvider
 
         $this->app->scoped(EffectivePermissionResolver::class, function (Application $app): EffectivePermissionResolver {
             return new EffectivePermissionResolver(
-                $app->make(RoleCatalog::class),
-                $app->make(GroupRoleSource::class),
-                $app->make(PermissionVocabulary::class),
-                $app->make(TeamContext::class),
+                $app->make(RoleCatalogContract::class),
+                $app->make(GroupRoleSourceContract::class),
+                $app->make(PermissionVocabularyContract::class),
+                $app->make(TeamContextContract::class),
                 $app->make(PermissionRegistrar::class),
             );
         });
 
         // Singleton is safe: GateBefore resolves scoped deps from the container
-        // on each invoke (B1). Closing over concrete scoped instances at boot
+        // on each invoke. Closing over concrete scoped instances at boot
         // would pin a warm resolver across requests.
         $this->app->singleton(GateBefore::class, function (Application $app): GateBefore {
             return new GateBefore;
         });
+    }
 
+    /**
+     * The principal directory and the boot checks.
+     */
+    private function registerPrincipals(): void
+    {
         $this->app->singleton(PrincipalDirectory::class, function (Application $app): PrincipalDirectory {
             return new EloquentPrincipalDirectory(
                 $app->make(DatabaseManager::class),
@@ -146,24 +176,30 @@ final class AccessServiceProvider extends ServiceProvider
         $this->app->singleton(AccessBootChecks::class, function (Application $app): AccessBootChecks {
             return new AccessBootChecks($app);
         });
+    }
 
-        // Scoped: it holds the scoped ActorResolver and the product's policy (#66).
-        $this->app->scoped(EnsureTwoFactorIsEnabled::class, function (Application $app): EnsureTwoFactorIsEnabled {
-            return new EnsureTwoFactorIsEnabled(
-                $app->make(ActorResolver::class),
-                $app->make(TwoFactorPolicy::class),
-                $app->make(TwoFactorResponder::class),
+    /**
+     * The two-factor middleware and the super-admin guard.
+     */
+    private function registerGuards(): void
+    {
+        // Scoped: it holds the scoped ActorResolverContract and the product's policy (#66).
+        $this->app->scoped(EnsureTwoFactorIsEnabledMiddleware::class, function (Application $app): EnsureTwoFactorIsEnabledMiddleware {
+            return new EnsureTwoFactorIsEnabledMiddleware(
+                $app->make(ActorResolverContract::class),
+                $app->make(TwoFactorPolicyContract::class),
+                $app->make(TwoFactorResponderContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
 
-        // ActiveUsers is product-bound; resolving SuperAdminGuard fails closed until then.
+        // ActiveUsersContract is product-bound; resolving SuperAdminGuard fails closed until then.
         // Scoped like the resolver it holds: a singleton would keep the first
         // scope's resolver and its cached verdicts in a long-lived worker (#66).
         $this->app->scoped(SuperAdminGuard::class, function (Application $app): SuperAdminGuard {
             return new SuperAdminGuard(
                 $app->make(EffectivePermissionResolver::class),
-                $app->make(ActiveUsers::class),
+                $app->make(ActiveUsersContract::class),
                 $app->make(DatabaseManager::class),
             );
         });
@@ -189,6 +225,12 @@ final class AccessServiceProvider extends ServiceProvider
                 __DIR__.'/../../config/access.php' => config_path('access.php'),
             ], 'access-config');
 
+            // An app that publishes a set turns its switch off, so it does not run twice.
+            $this->publishesMigrations([
+                __DIR__.'/../../database/migrations/groups' => database_path('migrations'),
+                __DIR__.'/../../database/migrations/principals' => database_path('migrations'),
+            ], 'access-migrations');
+
             $this->commands([CheckAccessCommand::class]);
         }
 
@@ -205,10 +247,10 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerReservedRoleNameGuard();
 
         // SQLite drops a table's triggers whenever a migration rebuilds it, so
-        // the package rules are restored after every migrate run (review R3).
-        // A dry run (--pretend) must not execute DDL (review N20). Only the
+        // the package rules are restored after every migrate run.
+        // A dry run (--pretend) must not execute DDL. Only the
         // default connection is restored, which is the migrated one under
-        // `migrate --database` (review N21).
+        // `migrate --database`.
         Event::listen(MigrationsEnded::class, static function (MigrationsEnded $event): void {
             if (($event->options['pretend'] ?? false) !== true) {
                 AccessSchema::ensureConstraints();
@@ -239,9 +281,9 @@ final class AccessServiceProvider extends ServiceProvider
 
     private function registerGateBefore(): void
     {
-        // Exactly one callback (AC1). With the default switches it is the
+        // Exactly one callback. With the default switches it is the
         // first-class callable of GateBefore, so getClosureThis() still
-        // identifies it; see GateBeforeSelector for the externa switches (§9).
+        // identifies it; see GateBeforeSelector for the externa switches.
         $this->app->make(Gate::class)->before($this->app->make(GateBeforeSelector::class)->callback());
     }
 
@@ -251,8 +293,10 @@ final class AccessServiceProvider extends ServiceProvider
 
         // String names only — no Illuminate\Foundation imports in src/ (Arch).
         $octaneNamespace = 'Laravel\\Octane\\Events\\';
+
         foreach (['RequestReceived', 'RequestTerminated', 'TaskTerminated', 'TickTerminated'] as $shortName) {
             $event = $octaneNamespace.$shortName;
+
             if ($this->eventClassExists($event)) {
                 $events->listen($event, function (): void {
                     AccessContext::clear();
@@ -267,7 +311,7 @@ final class AccessServiceProvider extends ServiceProvider
         // String name — avoid importing Illuminate\Foundation\Http\Events\RequestHandled.
         // Flush the resolver immediately; clear AccessContext on terminate so
         // terminating/defer callbacks and nested app()->handle() sub-requests
-        // still see the actor (design §3.3 + actor-runtime invariant).
+        // still see the actor.
         $events = $this->app->make('events');
         $events->listen('Illuminate\\Foundation\\Http\\Events\\RequestHandled', function (): void {
             $this->flushResolver();
@@ -309,6 +353,7 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $forget = function (object $event): void {
             $model = $event->model ?? null;
+
             if ($model instanceof Authenticatable) {
                 Container::getInstance()->make(EffectivePermissionResolver::class)->forget($model);
             }

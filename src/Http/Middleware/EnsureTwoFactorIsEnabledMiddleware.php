@@ -2,31 +2,31 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Http;
+namespace Qiick\Access\Http\Middleware;
 
 use Closure;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Enrolment gate when two-factor authentication is required (design §5 / AC10).
+ * Enrolment gate when two-factor authentication is required.
  *
  * Order: no user → exempt route → API actor → not required → usable factor →
- * no method enabled → enrol. The exempt list is the only grace (R9).
+ * no method enabled → enrol. The exempt list is the only grace.
  *
  * @api
  */
-final class EnsureTwoFactorIsEnabled
+final class EnsureTwoFactorIsEnabledMiddleware
 {
     public function __construct(
-        private readonly ActorResolver $actors,
-        private readonly TwoFactorPolicy $policy,
-        private readonly TwoFactorResponder $responder,
+        private readonly ActorResolverContract $actors,
+        private readonly TwoFactorPolicyContract $policy,
+        private readonly TwoFactorResponderContract $responder,
         private readonly ConfigRepository $config,
     ) {}
 

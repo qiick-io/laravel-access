@@ -8,18 +8,18 @@ use BackedEnum;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PhpToken;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
 
 /**
- * The AC9 static check (design §6 / §7), run from a product's test suite:
+ * The AC9 static check for direct permission checks, run from a product's test suite:
  *
  * - inside a Policy (a class named `*Policy`, or in a `Policies` namespace),
  *   no Gate ability call (`can`, `cannot`, `cant`, `canAny`, `allows`,
  *   `denies`, `authorize`, `inspect`) may take a permission: Policies check
- *   permissions through the resolver (R5). An ability that cannot be read
+ *   permissions through the resolver. An ability that cannot be read
  *   statically (a variable, a constant, a spread) and any dynamically named
  *   call fail too. Role-only super-admin predicates and super-admin role
  *   checks fail because policies must account for the verified actor;
@@ -55,7 +55,7 @@ final class DirectPermissionCheckScanner
 
     private readonly DateTimeImmutable $today;
 
-    /** The one site allowed to read permissions directly: the Inertia share (design §6). */
+    /** The one site allowed to read permissions directly: the Inertia share. */
     private readonly string $inertiaShareSite;
 
     /**
@@ -90,7 +90,7 @@ final class DirectPermissionCheckScanner
 
         $this->permissionEnumClass = strtolower(ltrim($permissionEnumClass, '\\'));
         $this->permissionNames = $permissionNames;
-        $this->superAdminRoleName = strtolower(trim(app(RoleCatalog::class)->superAdminRoleName()));
+        $this->superAdminRoleName = strtolower(trim(app(RoleCatalogContract::class)->superAdminRoleName()));
         $this->today = $today ?? new DateTimeImmutable('today');
         $this->inertiaShareSite = strtolower(ltrim($inertiaShareClass, '\\')).'::share';
     }
@@ -394,31 +394,53 @@ final class DirectPermissionCheckScanner
      */
     private function judgeToken(array $tokens, int $index, bool $isPolicy, string $namespace, array $imports): string|false|null
     {
+        if ($tokens[$index]->is(T_CONSTANT_ENCAPSED_STRING)) {
+            return $this->judgeMethodNameString($tokens, $index, $isPolicy);
+        }
+
+        return $this->judgeMethodCall($tokens, $index, $isPolicy, $namespace, $imports);
+    }
+
+    /**
+     * A watched method name assigned to a variable, used as a braced method
+     * name (`->{'name'}`) or passed after an object (`[$object, 'name']`,
+     * `fn($object, 'name')`) is a call built at runtime; anywhere else it is
+     * plain data.
+     *
+     * @param  list<PhpToken>  $tokens
+     */
+    private function judgeMethodNameString(array $tokens, int $index, bool $isPolicy): string|false|null
+    {
         $token = $tokens[$index];
 
-        if ($token->is(T_CONSTANT_ENCAPSED_STRING)) {
-            // A watched method name assigned to a variable, used as a braced
-            // method name (`->{'name'}`) or passed after an object
-            // (`[$object, 'name']`, `fn($object, 'name')`) is a call built at
-            // runtime; anywhere else it is plain data.
-            $context = ($tokens[$index - 1] ?? $token)->text.' '.($tokens[$index + 1] ?? $token)->text;
-            $isCallableName = str_starts_with($context, '= ') || in_array($context, ['{ }', ', ]', ', )'], true);
+        $context = ($tokens[$index - 1] ?? $token)->text.' '.($tokens[$index + 1] ?? $token)->text;
+        $isCallableName = str_starts_with($context, '= ') || in_array($context, ['{ }', ', ]', ', )'], true);
 
-            if (! $isCallableName) {
-                return false;
-            }
-
-            $methodName = strtolower(substr($token->text, 1, -1));
-            $methodName = $this->methodAliases[$methodName] ?? $methodName;
-
-            if ($isPolicy && ($this->isSuperAdminPredicate($methodName) || $this->isRolePredicate($methodName))) {
-                return "'{$methodName}' as a callable in a Policy cannot verify super-admin authority; use isActorSuperAdmin() (AC9).";
-            }
-
-            return $this->isPolicyAbilityMethod($methodName) && $isPolicy
-                ? "'{$methodName}' as a callable in a Policy cannot be verified statically (AC9)."
-                : $this->judgeDirectCheck($methodName, $isPolicy);
+        if (! $isCallableName) {
+            return false;
         }
+
+        $methodName = strtolower(substr($token->text, 1, -1));
+        $methodName = $this->methodAliases[$methodName] ?? $methodName;
+
+        if ($isPolicy && ($this->isSuperAdminPredicate($methodName) || $this->isRolePredicate($methodName))) {
+            return "'{$methodName}' as a callable in a Policy cannot verify super-admin authority; use isActorSuperAdmin() (AC9).";
+        }
+
+        return $this->isPolicyAbilityMethod($methodName) && $isPolicy
+            ? "'{$methodName}' as a callable in a Policy cannot be verified statically (AC9)."
+            : $this->judgeDirectCheck($methodName, $isPolicy);
+    }
+
+    /**
+     * An object, nullsafe or static operator followed by a method call.
+     *
+     * @param  list<PhpToken>  $tokens
+     * @param  array<string, string>  $imports
+     */
+    private function judgeMethodCall(array $tokens, int $index, bool $isPolicy, string $namespace, array $imports): string|false|null
+    {
+        $token = $tokens[$index];
 
         if (! $token->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON])) {
             return false;
@@ -465,7 +487,7 @@ final class DirectPermissionCheckScanner
         foreach ($argument as $argumentIndex => $argumentToken) {
             if (($argument[$argumentIndex + 1] ?? null)?->text === '::'
                 && strtolower($this->resolveClassName($argumentToken, $namespace, $imports)) === $this->permissionEnumClass) {
-                return "{$methodName}() with the permission enum in a Policy; check permissions through the resolver (R5, AC9).";
+                return "{$methodName}() with the permission enum in a Policy; check permissions through the resolver (AC9).";
             }
         }
 
@@ -474,7 +496,7 @@ final class DirectPermissionCheckScanner
         }
 
         return in_array(substr($argument[0]->text, 1, -1), $this->permissionNames, true)
-            ? "{$methodName}() with a permission name in a Policy; check permissions through the resolver (R5, AC9)."
+            ? "{$methodName}() with a permission name in a Policy; check permissions through the resolver (AC9)."
             : false;
     }
 

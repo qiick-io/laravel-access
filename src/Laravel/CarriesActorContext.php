@@ -6,14 +6,14 @@ namespace Qiick\Access\Laravel;
 
 use Closure;
 use InvalidArgumentException;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use RuntimeException;
 
 /**
  * Queue job middleware: re-binds the dispatcher's API actor kind and
  * credential UUID in the worker so Gate::before step 2 still abstains
- * (design §3.3 / AC5). Prefer the automatic payload stamp from
+ *. Prefer the automatic payload stamp from
  * ActorPayloadStamper; use through() when a job must opt in explicitly.
  *
  * Jobs that carry an API actor should implement
@@ -29,10 +29,10 @@ use RuntimeException;
 final readonly class CarriesActorContext
 {
     public function __construct(
-        public ActorKind $kind,
+        public ActorKindEnum $kind,
         public ?string $credentialUuid = null,
     ) {
-        if (! (new ActorContext($kind, null))->isApiActor()) {
+        if (! (new ActorContextData($kind, null))->isApiActor()) {
             throw new InvalidArgumentException(
                 'CarriesActorContext only accepts API actor kinds (ApiKey, OAuthGrant, PublicApi).',
             );
@@ -46,7 +46,7 @@ final readonly class CarriesActorContext
 
         $this->assertCredentialMatchesBound($current);
 
-        $store->push(new ActorContext($this->kind, null, $this->credentialUuid));
+        $store->push(new ActorContextData($this->kind, null, $this->credentialUuid));
 
         try {
             return $next($job);
@@ -59,7 +59,7 @@ final readonly class CarriesActorContext
      * When the worker already has the same API kind with a credential UUID
      * (product binding or payload stamp), refuse a mismatched middleware stamp.
      */
-    private function assertCredentialMatchesBound(?ActorContext $current): void
+    private function assertCredentialMatchesBound(?ActorContextData $current): void
     {
         if ($current === null || $current->kind !== $this->kind) {
             return;
@@ -84,6 +84,7 @@ final readonly class CarriesActorContext
     public static function forCurrentApiActor(): array
     {
         $context = AccessContext::current();
+
         if ($context === null || ! $context->isApiActor()) {
             return [];
         }

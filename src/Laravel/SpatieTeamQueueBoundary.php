@@ -15,7 +15,7 @@ use Spatie\Permission\PermissionRegistrar;
  * Async workers: clear before and after each job so job 2 never inherits job 1.
  * Sync connection: save the request team, leave it visible during the job, then
  * restore after so a nested switchTo cannot leak into the rest of the request.
- * Organisation-scoped jobs must still call TeamContext::switchTo themselves.
+ * Organisation-scoped jobs must still call TeamContextContract::switchTo themselves.
  * Bound as a scoped container instance so concurrent Octane requests never
  * share the sync save stack.
  *

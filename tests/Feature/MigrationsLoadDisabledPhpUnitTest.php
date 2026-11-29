@@ -21,8 +21,10 @@ final class MigrationsLoadDisabledPhpUnitTest extends PackageTestCase
     public function test_it_skips_only_the_disabled_migration_set(): void
     {
         $loaded = [];
+
         foreach (app('migrator')->paths() as $path) {
             $resolved = realpath($path);
+
             if (is_string($resolved) && $resolved !== '') {
                 $loaded[] = $resolved;
             }

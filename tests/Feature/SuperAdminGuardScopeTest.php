@@ -7,8 +7,8 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Spatie\Permission\Models\Role;
@@ -35,12 +35,12 @@ beforeEach(function (): void {
     $migration->up();
     app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    app()->scoped(GroupRoleSource::class, fn (): GroupRoleSource => $groupRoles);
+    app()->scoped(GroupRoleSourceContract::class, fn (): GroupRoleSourceContract => $groupRoles);
 
-    app()->instance(ActiveUsers::class, new class implements ActiveUsers
+    app()->instance(ActiveUsersContract::class, new class implements ActiveUsersContract
     {
         public function query(): Builder
         {

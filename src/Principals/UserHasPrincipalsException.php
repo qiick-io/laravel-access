@@ -18,6 +18,6 @@ final class UserHasPrincipalsException extends LogicException
 {
     public static function forUser(int|string $userId): self
     {
-        return new self("User [{$userId}] still has principals; delete it through PrincipalDirectory::eraseUser(), which erases and unlinks them first (design §15.5).");
+        return new self("User [{$userId}] still has principals; delete it through PrincipalDirectory::eraseUser(), which erases and unlinks them first.");
     }
 }

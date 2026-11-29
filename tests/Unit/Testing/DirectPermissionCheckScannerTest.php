@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Testing\DirectPermissionCheckScanner;
 use Qiick\Access\Tests\Support\FakeIntPermissionEnum;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\FakeUnitPermissionEnum;
 
 /*
- * AC9 static scan: no `->can(<PermissionEnum>)` (or any Gate ability call with
+ * static scan: no `->can(<PermissionEnum>)` (or any Gate ability call with
  * a permission) inside Policies, and no direct `hasPermission()` outside
  * Policies unless qiick-standards.json lists the site in access.direct_checks.
  */
@@ -540,7 +540,7 @@ it('allows actor-aware authority, protected targets and ordinary roles in Polici
 });
 
 it('reads the configured super-admin role name from the product catalog', function (): void {
-    app()->instance(RoleCatalog::class, new class implements RoleCatalog
+    app()->instance(RoleCatalogContract::class, new class implements RoleCatalogContract
     {
         public function superAdminRoleName(): string
         {

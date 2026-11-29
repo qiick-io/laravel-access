@@ -6,13 +6,12 @@ namespace Qiick\Access\Principals;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /**
- * The owner ceiling behind an API credential (design §15.4, decision
- * 2026-11-24): a key owned by a principal can never exceed what the person
+ * The owner ceiling behind an API credential (decision 2026-11-24): a key owned by a principal can never exceed what the person
  * behind it holds right now. Products call allows() from their key
  * authorizer, after the credential's own scopes.
  *
@@ -54,7 +53,7 @@ final class PrincipalCeiling
         }
 
         [$user, $organisationId] = $owningUser;
-        $teams = $this->app->make(TeamContext::class);
+        $teams = $this->app->make(TeamContextContract::class);
         $previousTeamId = $teams->currentId();
         $teams->switchTo($organisationId);
 

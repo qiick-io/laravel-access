@@ -14,10 +14,10 @@ use Qiick\Access\Laravel\AccessSchema;
 use Qiick\Access\Testing\AssertsPrincipalsSchema;
 
 /*
- * The §15.6 conformance probe: the principals table has the package shape and
+ * The conformance probe: the principals table has the package shape and
  * the database itself refuses a second membership principal, an
  * organisation-less principal when organisations are required, and a second
- * instance principal (P1, P2, P3, P9), on the engine CI runs it on.
+ * instance principal, on the engine CI runs it on.
  */
 
 beforeEach(function (): void {
@@ -133,7 +133,7 @@ it('fails when a user with a principal can be deleted', function (): void {
     expect(fn () => principalsProbe()->assertConstraints())->toThrow(RuntimeException::class, 'must be ON DELETE RESTRICT');
 })->group('engines');
 
-it('fails when an instance type may have a user (review B1)', function (): void {
+it('fails when an instance type may have a user', function (): void {
     config()->set('access.principals.organisation_required', true);
     config()->set('access.principals.instance_types', ['instance_service']);
     Schema::create('principals', function (Blueprint $table): void {
@@ -161,7 +161,7 @@ it('fails when an instance type may have a user (review B1)', function (): void 
 
 /**
  * The product's organisations table with the restrict foreign key the design
- * requires (§15.5), and a probe that creates and deletes real organisations.
+ * requires, and a probe that creates and deletes real organisations.
  */
 function principalsWithOrganisationForeignKey(bool $isRestrict = true): AssertsPrincipalsSchema
 {
@@ -190,7 +190,7 @@ function principalsWithOrganisationForeignKey(bool $isRestrict = true): AssertsP
     );
 }
 
-it('runs with the product organisation foreign key, using real organisations (review R2)', function (): void {
+it('runs with the product organisation foreign key, using real organisations', function (): void {
     $probe = principalsWithOrganisationForeignKey();
 
     $probe->assertShape();
@@ -203,7 +203,7 @@ it('runs with the product organisation foreign key, using real organisations (re
     Schema::dropIfExists('organisations');
 })->group('engines');
 
-it('fails when an organisation with principals can be deleted (§15.6, P6)', function (): void {
+it('fails when an organisation with principals can be deleted (P6)', function (): void {
     if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
         // MySQL and MariaDB refuse a cascade on a base column of organisation_key.
         $this->markTestSkipped('MySQL and MariaDB refuse this misconfiguration themselves.');
@@ -277,7 +277,7 @@ function connectionRefusingWith(array $errorInfo): Connection
     return $connection;
 }
 
-it('does not count a failure unrelated to integrity as a refusal (review N12)', function (): void {
+it('does not count a failure unrelated to integrity as a refusal', function (): void {
     migratePrincipalsTable(false);
     $probe = new AssertsPrincipalsSchema(connectionRefusingWith(['HY000', 2006, 'server has gone away']), static fn (): int => DB::table('users')->insertGetId(['email' => uniqid('probe', true)]));
 
@@ -293,7 +293,7 @@ it('counts a MySQL CHECK violation as a refusal although its SQLSTATE is HY000',
     expect(DB::table('principals')->count())->toBe(0);
 });
 
-it('restores the table rules after every migrate run (review R3)', function (): void {
+it('restores the table rules after every migrate run', function (): void {
     migratePrincipalsTable(true, ['instance_service']);
     Schema::create('organisations', function (Blueprint $table): void {
         $table->uuid('id')->primary();
@@ -313,7 +313,7 @@ it('restores the table rules after every migrate run (review R3)', function (): 
 
 // Second re-review of #17.
 
-it('never applies a rule to a table the package does not own (review R6)', function (bool $hasIsInstance): void {
+it('never applies a rule to a table the package does not own', function (bool $hasIsInstance): void {
     // externa: access.migrations.groups = false and its own user_groups table.
     config()->set('access.migrations.groups', false);
     Schema::dropIfExists('user_groups');
@@ -354,7 +354,7 @@ it('leaves a principals table alone when the package does not own it', function 
     config()->set('access.migrations.principals', true);
 })->group('engines');
 
-it('changes nothing during migrate --pretend (review N20)', function (): void {
+it('changes nothing during migrate --pretend', function (): void {
     migratePrincipalsTable(true, ['instance_service']);
     Schema::create('organisations', function (Blueprint $table): void {
         $table->uuid('id')->primary();

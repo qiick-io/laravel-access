@@ -6,17 +6,17 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Tests\Support\ArchiveConnectionUser;
 use Qiick\Access\Tests\Support\DefaultConnectionNameUser;
 use Qiick\Access\Tests\Support\SpatieUser;
 
-it('fails when register_permission_check_method is true (R4)', function (): void {
+it('fails when register_permission_check_method is true', function (): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);
     $config->set('permission.register_permission_check_method', true);
@@ -29,7 +29,7 @@ it('fails when register_permission_check_method is true (R4)', function (): void
 
 /**
  * Spatie registers its own Gate::before for any truthy value, and an unset key
- * falls back to Spatie's default of true, so only boolean false is safe (R4).
+ * falls back to Spatie's default of true, so only boolean false is safe.
  *
  * @return list<mixed>
  */
@@ -42,7 +42,7 @@ dataset('non_false_permission_check_method_values', [
     'null' => null,
 ]);
 
-it('fails when register_permission_check_method is anything but boolean false (R4)', function (mixed $configuredValue): void {
+it('fails when register_permission_check_method is anything but boolean false', function (mixed $configuredValue): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);
     $config->set('permission.register_permission_check_method', $configuredValue);
@@ -53,7 +53,7 @@ it('fails when register_permission_check_method is anything but boolean false (R
     $config->set('permission.register_permission_check_method', false);
 })->with('non_false_permission_check_method_values');
 
-it('fails when permission.events_enabled is not true (A1 / N3 / AC13)', function (): void {
+it('fails when permission.events_enabled is not true (AC13)', function (): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);
     $config->set('permission.events_enabled', false);
@@ -85,11 +85,11 @@ it('passes when Spatie permission switches are correct', function (): void {
  * @return list<class-string>
  */
 dataset('required_boot_bindings', [
-    ActorResolver::class,
-    RoleCatalog::class,
-    TwoFactorPolicy::class,
-    TwoFactorResponder::class,
-    AuthorizationResponder::class,
+    ActorResolverContract::class,
+    RoleCatalogContract::class,
+    TwoFactorPolicyContract::class,
+    TwoFactorResponderContract::class,
+    AuthorizationResponderContract::class,
 ]);
 
 it('fails when a required product binding is missing (AC12)', function (string $abstract): void {
@@ -119,10 +119,10 @@ it('assert() runs every boot check', function (): void {
     expect(fn () => $checks->assert())->toThrow(RuntimeException::class, 'events_enabled');
     $config->set('permission.events_enabled', true);
 
-    $previous = app()->make(RoleCatalog::class);
-    app()->offsetUnset(RoleCatalog::class);
-    expect(fn () => $checks->assert())->toThrow(RuntimeException::class, RoleCatalog::class);
-    app()->instance(RoleCatalog::class, $previous);
+    $previous = app()->make(RoleCatalogContract::class);
+    app()->offsetUnset(RoleCatalogContract::class);
+    expect(fn () => $checks->assert())->toThrow(RuntimeException::class, RoleCatalogContract::class);
+    app()->instance(RoleCatalogContract::class, $previous);
 });
 
 it('fails when an auth guard is neither a web nor an API guard', function (): void {

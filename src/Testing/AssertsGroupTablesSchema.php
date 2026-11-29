@@ -12,8 +12,8 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
- * Conformance helper AC17 / C75: the three fixed group tables match standards
- * review §2.4–2.6 (columns, nullability, indexes, FK cascade) plus
+ * Conformance helper AC17 (fleet check C75): the three fixed group tables match
+ * docs/reference-schema.md (columns, nullability, indexes, FK cascade) plus
  * organisation_id / is_instance with the XOR check (is_instance true only
  * when organisation_id is null), group names unique per organisation
  * (AC-a), and the identity-provider columns: user_groups.source /
@@ -38,7 +38,7 @@ final class AssertsGroupTablesSchema
 
     /**
      * Throws RuntimeException when any of user_groups, user_group_user or
-     * user_group_role is missing or violates §2.4–2.6.
+     * user_group_role is missing or does not match the reference schema.
      */
     public function assertShape(): void
     {
@@ -274,13 +274,16 @@ final class AssertsGroupTablesSchema
     private function usersTable(): string
     {
         $configured = config('access.users_table');
+
         if (is_string($configured) && $configured !== '') {
             return $configured;
         }
 
         $modelClass = config('auth.providers.users.model');
+
         if (is_string($modelClass) && class_exists($modelClass)) {
             $model = new $modelClass;
+
             if ($model instanceof Model) {
                 return $model->getTable();
             }
@@ -292,7 +295,7 @@ final class AssertsGroupTablesSchema
     private function requireTable(string $table): void
     {
         if (! Schema::connection($this->connection->getName())->hasTable($table)) {
-            throw new RuntimeException("AC17: expected table [{$table}] to exist (§2.4–2.6).");
+            throw new RuntimeException("AC17: expected table [{$table}] to exist.");
         }
     }
 
@@ -304,7 +307,7 @@ final class AssertsGroupTablesSchema
         foreach ($columns as $column) {
             if (! Schema::connection($this->connection->getName())->hasColumn($table, $column)) {
                 throw new RuntimeException(
-                    "AC17: expected column [{$table}.{$column}] (§2.4–2.6).",
+                    "AC17: expected column [{$table}.{$column}].",
                 );
             }
         }
@@ -314,7 +317,7 @@ final class AssertsGroupTablesSchema
     {
         if (Schema::connection($this->connection->getName())->hasColumn($table, $column)) {
             throw new RuntimeException(
-                "AC17: column [{$table}.{$column}] must be absent (no surrogate pivot id, §2.5–2.6).",
+                "AC17: column [{$table}.{$column}] must be absent (no surrogate pivot id).",
             );
         }
     }
@@ -323,7 +326,7 @@ final class AssertsGroupTablesSchema
     {
         if (! $this->isNullable($table, $column)) {
             throw new RuntimeException(
-                "AC17: column [{$table}.{$column}] must be nullable (§2.4–2.6).",
+                "AC17: column [{$table}.{$column}] must be nullable.",
             );
         }
     }
@@ -332,7 +335,7 @@ final class AssertsGroupTablesSchema
     {
         if ($this->isNullable($table, $column)) {
             throw new RuntimeException(
-                "AC17: column [{$table}.{$column}] must not be nullable (§2.4–2.6).",
+                "AC17: column [{$table}.{$column}] must not be nullable.",
             );
         }
     }
@@ -359,7 +362,7 @@ final class AssertsGroupTablesSchema
         }
 
         throw new RuntimeException(
-            'AC17: expected unique index on ['.$table.'.'.implode(',', $columns).'] (§2.4–2.6).',
+            'AC17: expected unique index on ['.$table.'.'.implode(',', $columns).'].',
         );
     }
 
@@ -372,7 +375,7 @@ final class AssertsGroupTablesSchema
         }
 
         throw new RuntimeException(
-            'AC17: expected index on ['.$table.'.'.implode(',', $columns).'] (§2.4–2.6).',
+            'AC17: expected index on ['.$table.'.'.implode(',', $columns).'].',
         );
     }
 
@@ -402,7 +405,7 @@ final class AssertsGroupTablesSchema
         }
 
         throw new RuntimeException(
-            "AC17: expected {$expectedOnDelete} FK [{$table}.{$column}] → [{$foreignTable}] (§2.5–2.6).",
+            "AC17: expected {$expectedOnDelete} FK [{$table}.{$column}] → [{$foreignTable}].",
         );
     }
 }

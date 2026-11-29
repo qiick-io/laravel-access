@@ -6,10 +6,10 @@ namespace Qiick\Access\Http\Concerns;
 
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
-use Qiick\Access\Http\EnsureUserHasPermission;
+use Qiick\Access\Http\Middleware\EnsureUserHasPermissionMiddleware;
 
 /**
- * FormRequest `authorize()` helper (design §6): the same decision and error
+ * FormRequest `authorize()` helper: the same decision and error
  * body as the `permission:` middleware, API-actor rules included.
  *
  *     public function authorize(): bool
@@ -23,7 +23,7 @@ use Qiick\Access\Http\EnsureUserHasPermission;
  *
  * @api
  */
-trait AuthorizesWithPermission
+trait AuthorizesWithPermissionTrait
 {
     /**
      * @throws HttpResponseException with the product's forbidden response when
@@ -31,7 +31,7 @@ trait AuthorizesWithPermission
      */
     protected function authorizePermission(string $permission): void
     {
-        $forbiddenResponse = app(EnsureUserHasPermission::class)->forbiddenResponse($this, $permission);
+        $forbiddenResponse = app(EnsureUserHasPermissionMiddleware::class)->forbiddenResponse($this, $permission);
 
         if ($forbiddenResponse !== null) {
             throw new HttpResponseException($forbiddenResponse);

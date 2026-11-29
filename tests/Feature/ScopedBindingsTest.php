@@ -2,22 +2,22 @@
 
 declare(strict_types=1);
 
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\TeamContext;
-use Qiick\Access\Http\EnsureTwoFactorIsEnabled;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 
 /*
  * Issue #66: a binding that holds a scoped dependency (the actor resolver,
- * a product's scoped TeamContext or policy) is scoped itself, so a long-lived
+ * a product's scoped TeamContextContract or policy) is scoped itself, so a long-lived
  * worker never carries one scope's dependency into the next.
  */
 
 it('builds the 2FA middleware and the group source from the current scope (#66)', function (): void {
     $teamIds = ['first-organisation', 'second-organisation'];
-    app()->scoped(TeamContext::class, function () use (&$teamIds): TeamContext {
+    app()->scoped(TeamContextContract::class, function () use (&$teamIds): TeamContextContract {
         $teamId = array_shift($teamIds);
 
-        return new class($teamId) implements TeamContext
+        return new class($teamId) implements TeamContextContract
         {
             public function __construct(private readonly string $teamId) {}
 
@@ -30,10 +30,10 @@ it('builds the 2FA middleware and the group source from the current scope (#66)'
         };
     });
 
-    $firstMiddleware = app(EnsureTwoFactorIsEnabled::class);
-    $firstGroupSource = app(GroupRoleSource::class);
+    $firstMiddleware = app(EnsureTwoFactorIsEnabledMiddleware::class);
+    $firstGroupSource = app(GroupRoleSourceContract::class);
     app()->forgetScopedInstances();
 
-    expect(app(EnsureTwoFactorIsEnabled::class))->not->toBe($firstMiddleware)
-        ->and(app(GroupRoleSource::class))->not->toBe($firstGroupSource);
+    expect(app(EnsureTwoFactorIsEnabledMiddleware::class))->not->toBe($firstMiddleware)
+        ->and(app(GroupRoleSourceContract::class))->not->toBe($firstGroupSource);
 });

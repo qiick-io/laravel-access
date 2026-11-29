@@ -11,12 +11,12 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @api
  */
-interface GroupRoleSource
+interface GroupRoleSourceContract
 {
     /**
      * Role ids from groups that apply to the user in the current team context:
      * instance groups, legacy unscoped groups, and organisation groups matching
-     * {@see TeamContext::currentId()}.
+     * {@see TeamContextContract::currentId()}.
      *
      * @return list<int|string>
      */

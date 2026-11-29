@@ -11,17 +11,17 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Log\LogManager;
 use Psr\Log\LoggerInterface;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\LegacyGateBefore;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\LegacyGateBeforeContract;
 use Qiick\Access\GateBefore;
 use Throwable;
 
 /**
- * Builds the one Gate::before callback the provider registers (AC1), chosen
- * by the externa compatibility switches of design §9.2 step 6 and §9.4:
+ * Builds the one Gate::before callback the provider registers, chosen
+ * by the externa compatibility switches:
  *
  * - access.use_package_gate (default true): GateBefore decides; false hands
- *   the decision to the product's LegacyGateBefore;
+ *   the decision to the product's LegacyGateBeforeContract;
  * - access.gate_shadow (default false): the other callback also runs, its
  *   answer is compared and every disagreement is logged with the ability,
  *   the actor kind, the credential UUID and the argument types, never user
@@ -29,7 +29,7 @@ use Throwable;
  *   decision: its exceptions are logged by class and swallowed.
  *
  * With the defaults the callback is GateBefore itself, with no wrapper.
- * Removed in v2 together with both switches (design §9.5).
+ * Removed in v2 together with both switches.
  *
  * @internal
  */
@@ -49,7 +49,7 @@ final class GateBeforeSelector
         $packageGate = $this->app->make(GateBefore::class)(...);
         // Resolved per call from the current container, as GateBefore does (#69).
         $legacyGate = fn (?Authenticatable $user, string $ability, array $arguments = []): ?bool => Container::getInstance()
-            ->make(LegacyGateBefore::class)
+            ->make(LegacyGateBeforeContract::class)
             ->decide($user, $ability, $arguments);
 
         if ($config->get('access.gate_shadow', false) !== true) {
@@ -67,7 +67,7 @@ final class GateBeforeSelector
                 $this->compareInShadow($shadowedGate, $isPackageGate, $decision, $user, $ability, $arguments);
             } catch (Throwable) {
                 // The comparison failed, its logging included (a broken
-                // channel, a throwing ActorResolver). Nothing safe is left to
+                // channel, a throwing ActorResolverContract). Nothing safe is left to
                 // report, and the shadow must never change the decision.
             }
 
@@ -106,7 +106,7 @@ final class GateBeforeSelector
     }
 
     /**
-     * What design §9.4 allows in a shadow log: no user ids, names, argument
+     * What a shadow log may hold: no user ids, names, argument
      * values or credential secrets.
      *
      * @param  array<mixed>  $arguments
@@ -114,7 +114,7 @@ final class GateBeforeSelector
      */
     private function logContext(string $ability, array $arguments): array
     {
-        $actor = Container::getInstance()->make(ActorResolver::class)->current();
+        $actor = Container::getInstance()->make(ActorResolverContract::class)->current();
 
         return [
             'ability' => $ability,
