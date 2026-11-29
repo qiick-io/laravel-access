@@ -233,7 +233,7 @@ final class AccessBootChecks
     {
         foreach (['access.use_package_gate' => true, 'access.gate_shadow' => false] as $key => $default) {
             if (! is_bool($config->get($key, $default))) {
-                throw new RuntimeException("{$key} must be a boolean (design §9).");
+                throw new RuntimeException("{$key} must be a boolean.");
             }
         }
 
@@ -421,7 +421,7 @@ final class AccessBootChecks
             $configuredType = get_debug_type($configuredValue);
 
             throw new RuntimeException(
-                "permission.register_permission_check_method must be boolean false, got {$configuredType}; GateBefore replaces Spatie's Gate::before (R4).",
+                "permission.register_permission_check_method must be boolean false, got {$configuredType}; GateBefore replaces Spatie's Gate::before.",
             );
         }
     }

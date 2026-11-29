@@ -109,7 +109,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         if ($this->query()->where('type', $type)->whereNull('organisation_id')->whereNotNull('user_id')->exists()) {
-            throw new LogicException("An instance-level [{$type}] principal has a user; the organisation rule is missing from the schema (review B6).");
+            throw new LogicException("An instance-level [{$type}] principal has a user; the organisation rule is missing from the schema.");
         }
 
         // Read first so repeated calls do not hit the unique index (logged

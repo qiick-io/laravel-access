@@ -43,7 +43,7 @@ final class ProbeAbility
     public static function register(Application $app): string
     {
         if (! $app->runningUnitTests()) {
-            throw new LogicException('The qiick/laravel-access probe ability is test-only (design §7).');
+            throw new LogicException('The qiick/laravel-access probe ability is test-only.');
         }
 
         if ($app->make('config')->get(self::OPT_IN_CONFIG_KEY) !== true) {
