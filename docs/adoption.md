@@ -40,7 +40,9 @@ honours that flag only when `app()->environment('testing')` is true.
 
 The package ships migrations for fixed table names `user_groups`,
 `user_group_user` and `user_group_role` (with `public_id`, `metadata`,
-membership `starts_at` and `expires_at`, nullable `organisation_id`, and `is_instance`).
+membership `starts_at` and `expires_at`, nullable `organisation_id`, `is_instance`,
+and the identity-provider columns `source` / `external_id` on groups and
+`source` / `granted_by` on memberships).
 Names are not configurable (Q5). Spatie's tables stay Spatie's.
 `access.migrations.groups` defaults to `true`; externa 1.x sets it to `false`
 and adopts the same shape through an additive migration so its released
@@ -141,7 +143,9 @@ are scoped to that organisation, as are Spatie grants when teams are enabled.
 Instance-level grants stay in effect during organisation offboarding.
 
 Both modes scrub subject principals, unlink their creator and ownership
-references, deactivate owned accounts and remove membership and grant rows.
+references, deactivate owned accounts, remove membership and grant rows,
+and null `user_group_user.granted_by` where the subject granted another
+member's membership (the membership stays).
 The principal UUIDs remain as tombstones for audit and credential references.
 The result reports counts only. `dryRun: true` previews those counts. After
 commit Access drops the subject's process-local permission and super-admin
@@ -217,6 +221,33 @@ the query builder. The start instant is inclusive and expiry is exclusive.
 A null start allows immediate access and a null expiry leaves it open-ended.
 Products that own their group tables and use the package group source need
 the nullable `starts_at` dateTime column.
+
+#### Identity-provider groups (schema only before 1.0)
+
+The columns for groups and memberships an identity provider manages ship
+now so 1.0 freezes them; the sync itself (SCIM 2.0 provisioning, then an
+OIDC `groups` claim sync) comes after 1.0. Until then the package reads none
+of them, and leaving them null keeps today's behaviour.
+
+- `user_groups.source` (string(16), null = a local group) names the
+  provider, for example `scim` or `oidc`.
+- `user_groups.external_id` (string, null) is the provider's identifier of
+  the group: SCIM's `externalId` ([RFC 7643 §3.1](https://www.rfc-editor.org/rfc/rfc7643#section-3.1)),
+  case-exact, so MySQL and MariaDB store it with `utf8mb4_bin`. It is unique
+  per source within an organisation: the unique index is
+  (`organisation_key`, `source`, `external_id`). Set it only together with a
+  `source`: two rows with a null source never collide.
+- `user_group_user.source` (string(16), null = granted locally) marks a
+  membership the provider manages, so a sync removes only its own rows.
+- `user_group_user.granted_by` (nullable, indexed foreign key to the users
+  table, **null on delete**) names the user who granted the membership. The
+  membership survives its grantor: erasure of the grantor nulls the column
+  (counted as `anonymised` in the `user_group_user` store) and deleting the
+  user row does the same.
+
+Products that own their group tables add the four nullable columns, the
+unique index and the `granted_by` foreign key; `AssertsGroupTablesSchema`
+checks them.
 
 The resolver caches each decision for the request or job (C29 / AC6). It is
 cleared between requests and jobs, by `TeamContext::switchTo()`, by fresh

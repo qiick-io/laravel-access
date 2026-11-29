@@ -308,3 +308,38 @@ final class ErasureUuidUser extends SpatieUser
 
     public $incrementing = false;
 }
+
+it('forgets the subject as grantor of other memberships in the erased scope only', function (string $mode, bool $isDryRun): void {
+    $grantor = SpatieUser::query()->create(['email' => 'grantor@example.test']);
+    $member = SpatieUser::query()->create(['email' => 'member@example.test']);
+    $organisationId = (string) Str::uuid();
+    $groupIn = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'In scope', 'organisation_id' => $organisationId]);
+    $groupOut = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'Out of scope', 'organisation_id' => (string) Str::uuid()]);
+    DB::table('user_group_user')->insert([
+        ['user_group_id' => $groupIn, 'user_id' => $member->getKey(), 'granted_by' => $grantor->getKey()],
+        ['user_group_id' => $groupOut, 'user_id' => $member->getKey(), 'granted_by' => $grantor->getKey()],
+        ['user_group_id' => $groupIn, 'user_id' => $grantor->getKey(), 'granted_by' => $grantor->getKey()],
+    ]);
+
+    $report = app(AccessEraser::class)->erase((string) $grantor->getKey(), (string) Str::uuid(), $mode, organisationId: $organisationId, dryRun: $isDryRun);
+    $grantorsByGroup = DB::table('user_group_user')->where('user_id', $member->getKey())->pluck('granted_by', 'user_group_id')->all();
+
+    expect($report->stores['user_group_user'])->toMatchArray(['deleted' => 1, 'anonymised' => 1])
+        ->and($grantorsByGroup)->toEqual([$groupIn => $isDryRun ? $grantor->getKey() : null, $groupOut => $grantor->getKey()])
+        ->and(DB::table('user_group_user')->where('user_id', $grantor->getKey())->exists())->toBe($isDryRun);
+})->with([
+    'delete' => [AccessEraser::DELETE, false],
+    'anonymise' => [AccessEraser::ANONYMISE, false],
+    'dry run' => [AccessEraser::DELETE, true],
+]);
+
+it('keeps a membership when the user who granted it is deleted', function (): void {
+    $grantor = SpatieUser::query()->create(['email' => 'grantor@example.test']);
+    $member = SpatieUser::query()->create(['email' => 'member@example.test']);
+    $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'Members']);
+    DB::table('user_group_user')->insert(['user_group_id' => $groupId, 'user_id' => $member->getKey(), 'granted_by' => $grantor->getKey()]);
+
+    DB::table('users')->where('id', $grantor->getKey())->delete();
+
+    expect(DB::table('user_group_user')->where('user_id', $member->getKey())->value('granted_by'))->toBeNull();
+});

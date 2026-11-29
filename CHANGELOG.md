@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Group memberships can schedule access with a nullable `starts_at`.
   Existing beta databases need the column before upgrading. See
   [UPGRADING.md](UPGRADING.md#unreleased).
+- Schema for identity-provider groups ahead of SCIM / OIDC sync:
+  `user_groups.source` and `external_id` (unique per source within an
+  organisation), `user_group_user.source` and `granted_by` (null on delete,
+  nulled by erasure). Null keeps today's behaviour. Existing beta databases
+  need the columns before upgrading. See [UPGRADING.md](UPGRADING.md#unreleased).
 
 ## [0.1.0-beta.3] - 2026-11-27
 

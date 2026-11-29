@@ -143,15 +143,18 @@ final class AccessEraser
         ];
 
         if ($schema->hasTable('user_group_user')) {
-            $memberships = $connection->table('user_group_user')->where('user_id', $userId);
-
-            if ($organisationId !== null) {
-                $memberships->whereIn('user_group_id', $connection->table('user_groups')
-                    ->where('organisation_id', $organisationId)->where('is_instance', false)->select('id'));
-            }
+            $inScope = static fn (Builder $query): Builder => $organisationId === null ? $query : $query->whereIn('user_group_id', $connection->table('user_groups')
+                ->where('organisation_id', $organisationId)->where('is_instance', false)->select('id'));
+            $memberships = $inScope($connection->table('user_group_user')->where('user_id', $userId));
+            // Other members' grants keep the membership and forget the grantor;
+            // the subject's own rows are deleted below, so a dry run counts them once.
+            $grants = $inScope($connection->table('user_group_user')->where('granted_by', $userId)->where('user_id', '!=', $userId));
 
             // The membership is only a link with a required subject foreign key.
-            $stores['user_group_user'] = $this->counts(deleted: $isDryRun ? $memberships->count() : $memberships->delete());
+            $stores['user_group_user'] = $this->counts(
+                deleted: $isDryRun ? $memberships->count() : $memberships->delete(),
+                anonymised: $isDryRun ? $grants->count() : $grants->update(['granted_by' => null]),
+            );
         }
 
         $morphKey = config()->string('permission.column_names.model_morph_key');

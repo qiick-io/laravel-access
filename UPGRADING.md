@@ -22,6 +22,20 @@ Membership comparisons now use UTC. If an existing database stored
 values in their original time zone and convert them to UTC before upgrading.
 New writes must convert both membership timestamps to UTC before saving them.
 
+The group-table create migration also includes the identity-provider
+columns, schema only (no behaviour reads them before 1.0):
+`user_groups.source` (string(16), nullable), `user_groups.external_id`
+(string, nullable, `utf8mb4_bin` on MySQL / MariaDB) with the unique index
+`user_groups_organisation_source_external_unique` on (`organisation_key`,
+`source`, `external_id`), `user_group_user.source` (string(16), nullable)
+and `user_group_user.granted_by` (nullable, indexed, foreign key to the
+users table with `ON DELETE SET NULL`). Beta adopters run
+`migrate:fresh --seed`, or add the columns, index and foreign key in an
+application migration to keep their data; null in all of them keeps today's
+behaviour. Products that own their group tables add the same, or
+`AssertsGroupTablesSchema` fails. `AccessEraser` now writes
+`user_group_user.granted_by`, so the column must exist before upgrading.
+
 ## 0.1.0-beta.3
 
 No schema change: a database migrated with `0.1.0-beta.2` needs no refresh.

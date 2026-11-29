@@ -189,7 +189,7 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.principals.types` | `user`, `service`, `agent` | Principal types the product uses |
 | `access.principals.organisation_required` | `false` | Organisation CHECK on principals; read when the migration runs |
 | `access.principals.instance_types` | empty | Singleton instance-level types; read when the migration runs |
-| `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `principals.user_id` and `principals.created_by`, and for the erasure check |
+| `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `user_group_user.granted_by`, `principals.user_id` and `principals.created_by`, and for the erasure check |
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
 | `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabled` skips |
 | `access.use_package_gate` | `ACCESS_USE_PACKAGE_GATE`, `true` | Externa only, removed in v2: `false` lets `LegacyGateBefore` decide |
