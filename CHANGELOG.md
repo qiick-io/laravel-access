@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exception messages give the reason instead of a private design id. No
   behaviour changes (#94).
 - Pint now requires a blank line before control-flow statements (#94).
+- The migrations publish under the fleet tag `access-migrations`. The two
+  migration switches stay, as a written exception to the fleet's single
+  `migrations.load` (docs/decisions/2026-11-29-migration-switches.md) (#94).
 
 ### Added
 

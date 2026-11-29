@@ -49,6 +49,11 @@ changed: `EffectivePermissionResolver::hasPermission()`,
 of `async:`. Positional calls need no change. Drain queued jobs that
 serialise an `ActorContext` before deploying.
 
+The migrations can now be published (`php artisan vendor:publish
+--tag=access-migrations`). An app that publishes a set turns that set's
+switch off (`access.migrations.groups` / `access.migrations.principals`), so
+it does not run twice.
+
 The group-table create migration now includes a nullable
 `user_group_user.starts_at` dateTime column. Fresh databases get it when
 they migrate. To preserve an existing beta database or upgrade product-owned

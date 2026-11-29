@@ -225,6 +225,12 @@ final class AccessServiceProvider extends ServiceProvider
                 __DIR__.'/../../config/access.php' => config_path('access.php'),
             ], 'access-config');
 
+            // An app that publishes a set turns its switch off, so it does not run twice.
+            $this->publishesMigrations([
+                __DIR__.'/../../database/migrations/groups' => database_path('migrations'),
+                __DIR__.'/../../database/migrations/principals' => database_path('migrations'),
+            ], 'access-migrations');
+
             $this->commands([CheckAccessCommand::class]);
         }
 

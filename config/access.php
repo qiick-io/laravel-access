@@ -83,7 +83,13 @@ return [
     | Package migrations
     |--------------------------------------------------------------------------
     |
-    | Each switch loads one set of package migrations (default true):
+    | Each switch loads one set of package migrations (default true). The
+    | two sets are independent, so there is no single `load` switch (see
+    | docs/decisions/2026-11-29-migration-switches.md). An app that publishes
+    | a set (`--tag=access-migrations`) turns that set's switch off, so it
+    | does not run twice. Turning `principals` off also turns off the guard
+    | that refuses to delete a user who still holds principals: keep it on
+    | unless the app owns that table and guards deletion itself.
     | - groups: the fixed group tables (user_groups / user_group_user /
     |   user_group_role). externa 1.x sets it to false and adopts the same
     |   table shape through its own additive migration;
