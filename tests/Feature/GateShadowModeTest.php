@@ -22,7 +22,7 @@ use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\PermissionedFakeUser;
 
 /*
- * Design §9.2 step 6 and §9.4, for externa only and removed in v2:
+ * The externa compatibility switches, removed in v2:
  * access.use_package_gate chooses which single Gate::before decides, and
  * access.gate_shadow runs the other one too and logs every disagreement
  * (ability, actor kind, credential UUID, both decisions; no secrets).

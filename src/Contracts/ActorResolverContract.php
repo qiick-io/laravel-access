@@ -8,7 +8,7 @@ use Qiick\Access\Data\ActorContextData;
 
 /**
  * Reads only what the server bound after verifying a credential.
- * Never request input (AC4).
+ * Never request input.
  *
  * @api
  */

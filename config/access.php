@@ -9,7 +9,7 @@ use Qiick\Access\Principals\Principal;
  * AuthorizationResponderContract). See docs/reference-contracts.md.
  *
  * Spatie's `permission.register_permission_check_method` must be false; the
- * package provider fails at boot otherwise (AC1).
+ * package provider fails at boot otherwise.
  */
 
 return [

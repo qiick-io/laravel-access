@@ -14,7 +14,7 @@ use RecursiveIteratorIterator;
 use SplFileInfo;
 
 /**
- * The AC9 static check (§7), run from a product's test suite:
+ * The AC9 static check for direct permission checks, run from a product's test suite:
  *
  * - inside a Policy (a class named `*Policy`, or in a `Policies` namespace),
  *   no Gate ability call (`can`, `cannot`, `cant`, `canAny`, `allows`,
@@ -487,7 +487,7 @@ final class DirectPermissionCheckScanner
         foreach ($argument as $argumentIndex => $argumentToken) {
             if (($argument[$argumentIndex + 1] ?? null)?->text === '::'
                 && strtolower($this->resolveClassName($argumentToken, $namespace, $imports)) === $this->permissionEnumClass) {
-                return "{$methodName}() with the permission enum in a Policy; check permissions through the resolver (R5, AC9).";
+                return "{$methodName}() with the permission enum in a Policy; check permissions through the resolver (AC9).";
             }
         }
 
@@ -496,7 +496,7 @@ final class DirectPermissionCheckScanner
         }
 
         return in_array(substr($argument[0]->text, 1, -1), $this->permissionNames, true)
-            ? "{$methodName}() with a permission name in a Policy; check permissions through the resolver (R5, AC9)."
+            ? "{$methodName}() with a permission name in a Policy; check permissions through the resolver (AC9)."
             : false;
     }
 

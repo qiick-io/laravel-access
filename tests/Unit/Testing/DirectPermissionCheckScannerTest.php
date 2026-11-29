@@ -9,7 +9,7 @@ use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\FakeUnitPermissionEnum;
 
 /*
- * AC9 static scan: no `->can(<PermissionEnum>)` (or any Gate ability call with
+ * static scan: no `->can(<PermissionEnum>)` (or any Gate ability call with
  * a permission) inside Policies, and no direct `hasPermission()` outside
  * Policies unless qiick-standards.json lists the site in access.direct_checks.
  */

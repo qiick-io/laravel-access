@@ -17,7 +17,7 @@ beforeEach(function (): void {
     $this->app->forgetScopedInstances();
 });
 
-it('abstains when the bound context user is not the Gate user (N1 / §3.3)', function (): void {
+it('abstains when the bound context user is not the Gate user', function (): void {
     $bound = new PermissionedFakeUser(1, ['super-admin']);
     $other = new PermissionedFakeUser(2, ['super-admin']);
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $bound));
@@ -28,7 +28,7 @@ it('abstains when the bound context user is not the Gate user (N1 / §3.3)', fun
         ->and($gateBefore($bound, 'any-ability'))->toBeTrue();
 });
 
-it('abstains when the bound user and the Gate user share an identifier but not a type (§3.3)', function (): void {
+it('abstains when the bound user and the Gate user share an identifier but not a type', function (): void {
     $bound = new PermissionedFakeUser(1);
     $otherGuardUser = new class(1, ['super-admin']) extends PermissionedFakeUser {};
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $bound));

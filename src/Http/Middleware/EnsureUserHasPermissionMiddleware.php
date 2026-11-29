@@ -16,8 +16,8 @@ use Qiick\Access\EffectivePermissionResolver;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Route middleware `permission:<PermissionEnum value>[,<value>...]` (design
- * §6): every listed permission is required. Products register the alias.
+ * Route middleware `permission:<PermissionEnum value>[,<value>...]`: every
+ * listed permission is required. Products register the alias.
  *
  * A web actor needs the permission from the resolver (super-admin included),
  * and only when the request's guard is listed in `access.web_guards` and its

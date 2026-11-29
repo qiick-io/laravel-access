@@ -16,7 +16,7 @@ use Qiick\Access\Tests\Support\ArchiveConnectionUser;
 use Qiick\Access\Tests\Support\DefaultConnectionNameUser;
 use Qiick\Access\Tests\Support\SpatieUser;
 
-it('fails when register_permission_check_method is true (R4)', function (): void {
+it('fails when register_permission_check_method is true', function (): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);
     $config->set('permission.register_permission_check_method', true);
@@ -29,7 +29,7 @@ it('fails when register_permission_check_method is true (R4)', function (): void
 
 /**
  * Spatie registers its own Gate::before for any truthy value, and an unset key
- * falls back to Spatie's default of true, so only boolean false is safe (R4).
+ * falls back to Spatie's default of true, so only boolean false is safe.
  *
  * @return list<mixed>
  */
@@ -42,7 +42,7 @@ dataset('non_false_permission_check_method_values', [
     'null' => null,
 ]);
 
-it('fails when register_permission_check_method is anything but boolean false (R4)', function (mixed $configuredValue): void {
+it('fails when register_permission_check_method is anything but boolean false', function (mixed $configuredValue): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);
     $config->set('permission.register_permission_check_method', $configuredValue);
@@ -53,7 +53,7 @@ it('fails when register_permission_check_method is anything but boolean false (R
     $config->set('permission.register_permission_check_method', false);
 })->with('non_false_permission_check_method_values');
 
-it('fails when permission.events_enabled is not true (A1 / N3 / AC13)', function (): void {
+it('fails when permission.events_enabled is not true (AC13)', function (): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);
     $config->set('permission.events_enabled', false);

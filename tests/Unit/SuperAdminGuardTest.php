@@ -214,10 +214,10 @@ it('skips non-authenticatable rows when counting active super-admins', function 
 });
 
 /**
- * B2: a demotion written only to the database must still be seen on the
+ * A demotion written only to the database must still be seen on the
  * post-change recount even when getRoleNames() was warmed beforehand.
  */
-it('detects a demotion when Spatie role names were warmed before the change (B2)', function (): void {
+it('detects a demotion when Spatie role names were warmed before the change', function (): void {
     Schema::create('super_admin_guard_probe', function (Blueprint $table): void {
         $table->string('name')->primary();
     });

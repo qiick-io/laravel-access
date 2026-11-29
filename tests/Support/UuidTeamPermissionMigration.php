@@ -6,7 +6,7 @@ namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Database\Migrations\Migration;
 
-/** Builds Spatie's stock migration with the fleet's UUID team column type (A3). */
+/** Builds Spatie's stock migration with the fleet's UUID team column type. */
 final class UuidTeamPermissionMigration
 {
     public static function make(): Migration

@@ -17,7 +17,7 @@ use Qiick\Access\GateBefore;
 use Throwable;
 
 /**
- * Builds the one Gate::before callback the provider registers (AC1), chosen
+ * Builds the one Gate::before callback the provider registers, chosen
  * by the externa compatibility switches:
  *
  * - access.use_package_gate (default true): GateBefore decides; false hands

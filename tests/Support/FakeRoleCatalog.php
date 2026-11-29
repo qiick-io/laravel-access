@@ -7,7 +7,7 @@ namespace Qiick\Access\Tests\Support;
 use Qiick\Access\Contracts\RoleCatalogContract;
 
 /**
- * RoleCatalogContract stub for package Testbench boots (design §3.3 required binding).
+ * RoleCatalogContract stub for package Testbench boots (design required binding).
  */
 final class FakeRoleCatalog implements RoleCatalogContract
 {

@@ -13,7 +13,7 @@ use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Reads the bound AccessContext and the default-guard signal. Never reads
- * request input (AC4). On HTTP, any default guard that is not
+ * request input. On HTTP, any default guard that is not
  * listed in access.web_guards is an API guard, listed in access.api_guards or
  * not: the boot check sees only the guards configured at boot, and a guard
  * added later must fail closed rather than pass as a web session (no

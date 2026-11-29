@@ -26,7 +26,7 @@ use Spatie\Permission\PermissionRegistrar;
 use Symfony\Component\HttpFoundation\Response;
 
 /*
- * Design §6 route middleware and FormRequest trait. Web actors: the resolver,
+ * Design route middleware and FormRequest trait. Web actors: the resolver,
  * super-admin included. API actors: credential scopes ∩ the owner ceiling
  * (assigned permissions, or the vocabulary for a super-admin owner; never the
  * Gate bypass), and denied when no scope check is bound.

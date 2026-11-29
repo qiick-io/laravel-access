@@ -12,7 +12,7 @@ use Qiick\Access\Testing\ProbeAbility;
 use Qiick\Access\Tests\Support\PermissionedFakeUser;
 
 /*
- * AC2 probe: an ability defined as false. Only GateBefore's super-admin grant
+ * probe: an ability defined as false. Only GateBefore's super-admin grant
  * can make it pass, so it shows whether an actor got that grant.
  */
 

@@ -9,7 +9,7 @@ use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Typed actor bound by the product authenticator after a credential verifies.
- * Never built from request input (AC4).
+ * Never built from request input.
  *
  * @api
  */

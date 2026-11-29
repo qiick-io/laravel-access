@@ -17,7 +17,7 @@ use Qiick\Access\Contracts\TeamContextContract;
 /**
  * Group roles from the fixed package tables (user_groups / pivots). Soft-deleted
  * groups contribute nothing (C7). Memberships grant roles from their start
- * instant up to their expiry instant (AC15). The package fixes the
+ * instant up to their expiry instant. The package fixes the
  * table names.
  *
  * Applies instance groups always, organisation groups when

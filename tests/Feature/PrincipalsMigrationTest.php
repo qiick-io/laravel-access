@@ -11,12 +11,11 @@ use Illuminate\Support\Str;
 use Qiick\Access\Laravel\AccessSchema;
 
 /*
- * The package create_principals_table migration (design §15.2 / §15.3) on the
+ * The package create_principals_table migration on the
  * configured engine; CI runs the `engines` group on PostgreSQL, MySQL and
  * MariaDB too. The generated organisation_key column closes the NULL hole in
- * the membership unique index on every engine (P1); the organisation CHECK and
- * the instance singleton apply only when the product requires organisations (P2,
- * P3), and the config is read when the migration runs (P9).
+ * the membership unique index on every engine; the organisation CHECK and
+ * the instance singleton apply only when the product requires organisations, and the config is read when the migration runs.
  */
 
 beforeEach(function (): void {
@@ -153,7 +152,7 @@ it('enforces the organisation rule and the instance singleton when organisations
         ->and(DB::table('principals')->count())->toBe(3);
 })->group('engines');
 
-it('refuses an instance principal with a user on every engine (review B1)', function (): void {
+it('refuses an instance principal with a user on every engine', function (): void {
     config()->set('access.principals.organisation_required', true);
     config()->set('access.principals.instance_types', ['instance_service']);
     principalsMigration()->up();
@@ -174,7 +173,7 @@ it('requires an organisation for every type when no instance type is declared', 
         ->and(fn () => insertPrincipal(['type' => 'instance_service']))->toThrow(QueryException::class);
 })->group('engines');
 
-it('refuses instance types without required organisations (review N4)', function (): void {
+it('refuses instance types without required organisations', function (): void {
     config()->set('access.principals.instance_types', ['instance_service']);
 
     expect(fn () => principalsMigration()->up())->toThrow(InvalidArgumentException::class, 'organisation_required')
@@ -217,7 +216,7 @@ it('refuses to delete a user who still has a principal, and keeps principals whe
         ->and(fn () => insertPrincipal(['user_id' => 99]))->toThrow(QueryException::class);
 })->group('engines');
 
-it('restores the organisation rule after a product rebuilds the table to add its organisation foreign key (review B2)', function (): void {
+it('restores the organisation rule after a product rebuilds the table to add its organisation foreign key', function (): void {
     config()->set('access.principals.organisation_required', true);
     config()->set('access.principals.instance_types', ['instance_service']);
     principalsMigration()->up();
@@ -225,7 +224,7 @@ it('restores the organisation rule after a product rebuilds the table to add its
         $table->uuid('id')->primary();
     });
 
-    // The product migration of design §15.5; SQLite rebuilds the table for it.
+    // A product migration that alters principals; SQLite rebuilds the table for it.
     Schema::table('principals', function (Blueprint $table): void {
         $table->foreign('organisation_id')->references('id')->on('organisations')->restrictOnDelete();
     });

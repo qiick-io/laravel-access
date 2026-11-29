@@ -47,7 +47,7 @@ use Spatie\Permission\PermissionRegistrar;
  * `extra.laravel.providers` in composer.json.
  *
  * Boots Gate::before via GateBefore, scoped EffectivePermissionResolver,
- * required-binding checks (AC12), and refuses
+ * required-binding checks, and refuses
  * permission.register_permission_check_method !== false and
  * permission.events_enabled !== true. Also merges
  * config, binds AccessContext / ContainerActorResolver, stamps API actors onto
@@ -281,9 +281,9 @@ final class AccessServiceProvider extends ServiceProvider
 
     private function registerGateBefore(): void
     {
-        // Exactly one callback (AC1). With the default switches it is the
+        // Exactly one callback. With the default switches it is the
         // first-class callable of GateBefore, so getClosureThis() still
-        // identifies it; see GateBeforeSelector for the externa switches (§9).
+        // identifies it; see GateBeforeSelector for the externa switches.
         $this->app->make(Gate::class)->before($this->app->make(GateBeforeSelector::class)->callback());
     }
 

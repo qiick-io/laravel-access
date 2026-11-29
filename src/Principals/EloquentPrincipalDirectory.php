@@ -26,7 +26,7 @@ use Qiick\Access\Laravel\MigrationSettings;
  * that wins the unique index (membership or instance singleton) is returned
  * instead of failing. Owner chains are walked at most eight principals deep
  * (the principal and its owners): a deeper or cyclic chain is refused on
- * creation and inactive at use time (P8).
+ * creation and inactive at use time.
  *
  * @api
  */

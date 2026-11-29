@@ -22,7 +22,7 @@ beforeEach(function (): void {
 });
 
 /**
- * B1: GateBefore must not keep a warm EffectivePermissionResolver across
+ * GateBefore must not keep a warm EffectivePermissionResolver across
  * request/job scopes in the same container (Octane / queue workers).
  */
 it('does not leak resolver cache across consecutive request scopes after a demotion (AC11)', function (): void {
@@ -45,7 +45,7 @@ it('does not leak resolver cache across consecutive request scopes after a demot
         ->and(app(EffectivePermissionResolver::class)->hasPermission($member, FakePermissionEnum::CanShowUsers->value))->toBeFalse();
 });
 
-it('clears AccessContext after RequestHandled once the app terminates (N2)', function (): void {
+it('clears AccessContext after RequestHandled once the app terminates', function (): void {
     $user = new PermissionedFakeUser(3, ['member']);
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
     expect(AccessContext::current())->not->toBeNull();

@@ -109,7 +109,7 @@ it('excludes soft-deleted groups so they grant nothing (C7)', function (): void 
         ->and($roleIds)->not->toContain(99);
 })->group('engines');
 
-it('ignores memberships whose expires_at is in the past (A2 / AC15)', function (): void {
+it('ignores memberships whose expires_at is in the past (AC15)', function (): void {
     $this->travelTo(new DateTimeImmutable('2026-11-22T12:00:00Z'));
 
     $connection = app('db')->connection();
@@ -370,7 +370,7 @@ it('gives group roles only to the member model, not to another principal with th
 })->group('engines');
 
 /**
- * A subclass of the member model on its own table: another principal (review B1).
+ * A subclass of the member model on its own table: another principal.
  */
 final class OwnTableAdmin extends SpatieUser
 {

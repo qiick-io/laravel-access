@@ -6,7 +6,7 @@ namespace Qiick\Access\Tests\Support;
 
 /**
  * Simulates a Spatie/Eloquent user whose getRoleNames() stays warm after the
- * database row is demoted, until unsetRelation('roles') forces a reload (B2).
+ * database row is demoted, until unsetRelation('roles') forces a reload.
  */
 final class StaleRoleSuperAdmin extends FakeAuthenticatable
 {

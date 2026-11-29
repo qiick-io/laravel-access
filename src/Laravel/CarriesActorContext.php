@@ -13,7 +13,7 @@ use RuntimeException;
 /**
  * Queue job middleware: re-binds the dispatcher's API actor kind and
  * credential UUID in the worker so Gate::before step 2 still abstains
- * (AC5). Prefer the automatic payload stamp from
+ *. Prefer the automatic payload stamp from
  * ActorPayloadStamper; use through() when a job must opt in explicitly.
  *
  * Jobs that carry an API actor should implement

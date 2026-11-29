@@ -13,7 +13,7 @@ use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
 
-it('exposes every design §2.2 contract interface', function (string $interface): void {
+it('exposes every public contract interface', function (string $interface): void {
     expect(interface_exists($interface))->toBeTrue();
 })->with([
     ActorResolverContract::class,

@@ -17,7 +17,7 @@ use Qiick\Access\Tests\Support\FakeAuthenticatable;
 
 /*
  * The provider flushes the current resolver at every request and job
- * boundary (AC11), even where the container keeps the same scoped instance
+ * boundary, even where the container keeps the same scoped instance
  * (the sync queue, a nested job).
  */
 

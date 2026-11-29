@@ -160,7 +160,7 @@ final class EffectivePermissionResolver
 
     /**
      * Direct Spatie assignment of the super-admin role only (no group path),
-     * with the team filter off (C30 / P6). Break-glass policies in products use
+     * with the team filter off (C30). Break-glass policies in products use
      * this with TwoFactorPolicyContract::hasUsableFactor(); group-only super-admins are
      * not break-glass eligible.
      */
@@ -209,7 +209,7 @@ final class EffectivePermissionResolver
      * Whether the permission is actually assigned to the user (directly,
      * through a direct role or through an active group role), ignoring the
      * super-admin grant. Use isWithinOwnerCeiling() for what an API key may
-     * reach; pass `fresh` for use-time checks behind a credential (§4.2).
+     * reach; pass `shouldBypassCache` for use-time checks behind a credential.
      */
     public function hasAssignedPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
@@ -230,7 +230,7 @@ final class EffectivePermissionResolver
      * super-admin, even when assigned to them or to the super-admin role row.
      * It applies to every API actor with an owner (keys, OAuth and public API
      * credentials alike); their scopes narrow it. Pass `fresh` for use-time checks, so a demoted
-     * owner's keys lose the grant on the next request (§4.2).
+     * owner's keys lose the grant on the next request.
      */
     public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $shouldBypassCache = false): bool
     {
@@ -692,7 +692,7 @@ final class EffectivePermissionResolver
             return [];
         }
 
-        // The super-admin role's own permissions never count (§6). Compared
+        // The super-admin role's own permissions never count. Compared
         // in PHP, exactly like direct roles: a SQL `!=` would follow the
         // column collation and also drop look-alikes such as `Super-Admin`
         // on case-insensitive MySQL / MariaDB.

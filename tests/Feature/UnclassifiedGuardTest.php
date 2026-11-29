@@ -13,7 +13,7 @@ use Qiick\Access\Tests\Support\PermissionedFakeUser;
  * The boot check classifies only the guards configured at boot. A guard added
  * later (a provider booting after the package, or at runtime) must still never
  * be treated as a web session: any default guard outside access.web_guards is
- * an API actor, so GateBefore grants its users no super-admin (re-review R1).
+ * an API actor, so GateBefore grants its users no super-admin.
  */
 
 beforeEach(function (): void {

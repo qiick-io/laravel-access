@@ -115,9 +115,9 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 These rules are part of the contract, not implementation details; each has a
 test named in [security-checklist.md](security-checklist.md).
 
-- **`Gate::before` order** (design §3.1), with the default switches:
+- **`Gate::before` order**, with the default switches:
   no user → abstain; a bound actor that is not the Gate user → abstain; an
-  API actor → abstain (AC2); a Policy-backed ability → abstain (AC3);
+  API actor → abstain; a Policy-backed ability → abstain;
   super-admin → grant; a vocabulary permission with **no arguments** that
   the resolver grants → grant; otherwise abstain. It never returns `false`.
   With `access.use_package_gate = false` (externa, until v2) the product's
@@ -156,7 +156,7 @@ test named in [security-checklist.md](security-checklist.md).
 - **Group memberships** count only for exactly the member model class on the
   default connection and for groups that are live (C7). On a fresh read,
   `starts_at` must be null or at or before the current time, and `expires_at`
-  must be null or later than the current time (AC15). Group super-admin
+  must be null or later than the current time. Group super-admin
   grants require `is_instance` (C30).
 - **Principals:** `principals.user_id` is `ON DELETE RESTRICT`, so a user
   with principals is deleted only through erasure. `deactivate()` changes
@@ -171,8 +171,8 @@ test named in [security-checklist.md](security-checklist.md).
 - **`PrincipalDirectory::eraseUser()`** is deprecated and stays until 2.0:
   products erase users through their erasure orchestrator, which calls
   `Erasure\AccessEraser`.
-- **Boot fails closed** on a missing required binding (AC12), Spatie's
-  permission check method on or its events off (R4, A1), an unclassified
+- **Boot fails closed** on a missing required binding, Spatie's
+  permission check method on or its events off, an unclassified
   guard, a connection that reports another name, an Eloquent group member
   model on another connection while the package `GroupRoleSourceContract` is bound
   (#59), and an invalid `access.*` value (#60). Group roles of a member on
@@ -218,8 +218,8 @@ comma-separated), `ACCESS_PERMISSION_ENUM`, and, for externa until v2,
 | Name | What |
 | --- | --- |
 | Queue payload key `qiick_access` | `{kind, credential_uuid}` of the API actor, stamped by `ActorPayloadStamper` and read back in the worker |
-| `qiick-standards.json` `access.direct_checks` | Listed direct `hasPermission()` sites for `Testing\DirectPermissionCheckScanner` (AC9): `site`, `reason`, `decision`, `review_by` |
-| Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for AC2 tests |
+| `qiick-standards.json` `access.direct_checks` | Listed direct `hasPermission()` sites for `Testing\DirectPermissionCheckScanner`: `site`, `reason`, `decision`, `review_by` |
+| Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for tests |
 
 ## Middleware and validation rules
 

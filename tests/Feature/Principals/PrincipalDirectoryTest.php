@@ -23,8 +23,8 @@ use Qiick\Access\Principals\UserHasPrincipalsException;
 use Qiick\Access\Tests\Support\SpatieUser;
 
 /*
- * PrincipalDirectory (design §15.4) on the configured engine, with the
- * security cases of §15.7 (P2–P8).
+ * PrincipalDirectory on the configured engine, with the
+ * principal security cases of the checklist.
  */
 
 // Every case runs on PostgreSQL, MySQL and MariaDB in CI.
@@ -444,7 +444,7 @@ it('accepts an owner chain of seven and refuses one of eight with the exact mess
         ->and(directory()->isActive($ninthId))->toBeFalse();
 });
 
-it('refuses instance principals unless organisations are required (review B5 / N4)', function (): void {
+it('refuses instance principals unless organisations are required', function (): void {
     migratePrincipals();
     config()->set('access.principals.instance_types', ['instance_service']);
 
@@ -498,7 +498,7 @@ it('only creates types the product lists', function (): void {
 
 // Review of #16.
 
-it('never overwrites a deactivated principal, so an erased tombstone stays erased (review B3)', function (): void {
+it('never overwrites a deactivated principal, so an erased tombstone stays erased', function (): void {
     migratePrincipals();
     $organisationId = (string) Str::uuid();
     $principal = directory()->forMember(member(), $organisationId);
@@ -515,7 +515,7 @@ it('never overwrites a deactivated principal, so an erased tombstone stays erase
         ->and(directory()->isActive($principal->id))->toBeFalse();
 });
 
-it('reactivates only offboarded membership principals (review N7)', function (DeactivationReasonEnum $reason, bool $isReactivated): void {
+it('reactivates only offboarded membership principals', function (DeactivationReasonEnum $reason, bool $isReactivated): void {
     migratePrincipals();
     $organisationId = (string) Str::uuid();
     $principal = directory()->forMember(member(), $organisationId);
@@ -533,7 +533,7 @@ it('reactivates only offboarded membership principals (review N7)', function (De
     'expired' => [DeactivationReasonEnum::Expired, false],
 ]);
 
-it('refuses an owner from another organisation or an inactive owner (review B4)', function (): void {
+it('refuses an owner from another organisation or an inactive owner', function (): void {
     migratePrincipals(true, ['instance_service']);
     $organisationA = (string) Str::uuid();
     $organisationB = (string) Str::uuid();
@@ -549,7 +549,7 @@ it('refuses an owner from another organisation or an inactive owner (review B4)'
         ->toThrow(InvalidArgumentException::class, 'not active');
 });
 
-it('stores organisation ids in lower case so one membership never splits (review N5)', function (): void {
+it('stores organisation ids in lower case so one membership never splits', function (): void {
     migratePrincipals();
     $organisationId = (string) Str::uuid();
 
@@ -560,7 +560,7 @@ it('stores organisation ids in lower case so one membership never splits (review
         ->and(Principal::query()->count())->toBe(1);
 });
 
-it('fails closed on an instance-level row the organisation rule forbids (review B6)', function (): void {
+it('fails closed on an instance-level row the organisation rule forbids', function (): void {
     // A schema migrated without the rule, then the product turned it on.
     migratePrincipals();
     config()->set('access.principals.organisation_required', true);
@@ -577,7 +577,7 @@ it('fails closed on an instance-level row the organisation rule forbids (review 
         ->and(fn () => directory()->instance('instance_service', 'Instance'))->toThrow(LogicException::class, 'has a user');
 });
 
-it('keeps the model guarded against mass assignment (review N1)', function (): void {
+it('keeps the model guarded against mass assignment', function (): void {
     migratePrincipals();
 
     expect(fn () => Principal::query()->create(['type' => 'service', 'name' => 'Mass assigned']))
@@ -648,7 +648,7 @@ it('explains that a user with principals must be erased, not deleted (decision 2
         ->and(ErasableUser::query()->findOrFail(2)->delete())->toBeTrue();
 });
 
-it('dispatches the deactivation event only after the surrounding transaction commits (review N8)', function (): void {
+it('dispatches the deactivation event only after the surrounding transaction commits', function (): void {
     migratePrincipals();
     $principal = directory()->forMember(member(), null);
     $dispatched = [];
@@ -705,7 +705,7 @@ it('lets soft deletes, other models and principal-less users through the deletio
 // Re-review of #16.
 
 /**
- * A soft-deleting users model: delete() keeps the row (review R1).
+ * A soft-deleting users model: delete() keeps the row.
  */
 class SoftDeletingUser extends ErasableUser
 {
@@ -769,7 +769,7 @@ it('refuses to mark a stored service principal erased through the membership tom
     Event::assertNotDispatched(PrincipalDeactivatedEvent::class);
 })->group('engines');
 
-it('refuses an erasure that leaves the user row in place, and rolls it back (review R1)', function (Closure $deleteUser): void {
+it('refuses an erasure that leaves the user row in place, and rolls it back', function (Closure $deleteUser): void {
     Schema::table('users', function (Blueprint $table): void {
         $table->softDeletes();
     });
@@ -806,7 +806,7 @@ it('erases a soft-deleting user through a hard delete', function (): void {
         ->and(Principal::query()->findOrFail($principal->id)->deactivation_reason)->toBe(DeactivationReasonEnum::Erased);
 });
 
-it('checks the owner organisation stored in the database, not the in-memory model (review N16)', function (): void {
+it('checks the owner organisation stored in the database, not the in-memory model', function (): void {
     migratePrincipals(true);
     $organisationA = (string) Str::uuid();
     $organisationB = (string) Str::uuid();
@@ -817,7 +817,7 @@ it('checks the owner organisation stored in the database, not the in-memory mode
         ->toThrow(InvalidArgumentException::class, 'same organisation');
 });
 
-it('refuses an erasure when users and principals use different connections (review R5)', function (): void {
+it('refuses an erasure when users and principals use different connections', function (): void {
     migratePrincipals();
     $principal = directory()->forMember(member(), null);
     config()->set('database.connections.users_connection', config('database.connections.'.config('database.default')));
@@ -829,7 +829,7 @@ it('refuses an erasure when users and principals use different connections (revi
 });
 
 /**
- * A users model on a connection name other than the principals' (review R5).
+ * A users model on a connection name other than the principals'.
  */
 class UsersOnAnotherConnection extends ErasableUser
 {

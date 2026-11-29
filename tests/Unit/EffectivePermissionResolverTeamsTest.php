@@ -48,7 +48,7 @@ final class TeamFilteredSuperAdminUser extends FakeAuthenticatable
 }
 
 /**
- * B2: with Spatie teams on, instance super-admin must get vocabulary permissions
+ * With Spatie teams on, instance super-admin must get vocabulary permissions
  * from permissionsFor the same way isSuperAdmin / hasPermission grant them.
  */
 it('agrees permissionsFor with isSuperAdmin for an instance super-admin under teams', function (): void {

@@ -90,7 +90,7 @@ it('does not treat a non-API guard as an API actor', function (): void {
         ->and($context->isApiActor())->toBeFalse();
 });
 
-// Re-review R1: any default guard outside access.web_guards is an API guard,
+// Any default guard outside access.web_guards is an API guard,
 // so malformed or empty guard lists fail closed instead of passing as web.
 it('treats a guard outside web_guards as an API guard, listed in api_guards or not', function (): void {
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, new FakeAuthenticatable));

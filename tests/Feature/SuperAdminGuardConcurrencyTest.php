@@ -19,7 +19,7 @@ use Qiick\Access\SuperAdminGuard;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Minimal Eloquent user for the concurrent demotion race (B1). Roles live in a
+ * Minimal Eloquent user for the concurrent demotion race. Roles live in a
  * side table so demotion is a real DELETE visible across connections.
  */
 final class GuardRaceUser extends Model implements Authenticatable
@@ -165,10 +165,10 @@ function countGuardRaceSuperAdmins(): int
 }
 
 /**
- * B1: two concurrent demotions of different super-admins must not both commit
+ * Two concurrent demotions of different super-admins must not both commit
  * when that would leave zero. Requires real row locks (MySQL / PostgreSQL).
  */
-it('serializes concurrent demotions so at least one active super-admin remains (B1)', function (): void {
+it('serializes concurrent demotions so at least one active super-admin remains', function (): void {
     if (! function_exists('pcntl_fork') || ! function_exists('pcntl_waitpid')) {
         $this->markTestSkipped('pcntl is required for the concurrent demotion race');
     }
@@ -176,7 +176,7 @@ it('serializes concurrent demotions so at least one active super-admin remains (
     $driver = DB::connection()->getDriverName();
 
     if (! in_array($driver, ['mysql', 'mariadb', 'pgsql'], true)) {
-        $this->markTestSkipped('B1 race needs MySQL or PostgreSQL row locks');
+        $this->markTestSkipped('The concurrent demotion race needs MySQL or PostgreSQL row locks');
     }
 
     createGuardRaceSchema();
@@ -184,7 +184,7 @@ it('serializes concurrent demotions so at least one active super-admin remains (
     expect(countGuardRaceSuperAdmins())->toBe(2);
 
     // Mid-barrier inside $change(): both TXs finish the pre-count, then both
-    // demote — the classic write-skew window B1 describes.
+    // demote — the classic write-skew window.
     $readyDir = sys_get_temp_dir().'/qiick-access-sa-ready-'.getmypid();
     @mkdir($readyDir, 0777, true);
     $goPath = $readyDir.'/go';

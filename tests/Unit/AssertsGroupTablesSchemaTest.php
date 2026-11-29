@@ -199,7 +199,7 @@ it('fails AC-a when two organisation-less groups may share a name', function (st
 
 /**
  * The valid group tables (with externa's global unique name, which needs no
- * generated column) with exactly one requirement of §2.4–2.6 broken, so each
+ * generated column) with exactly one requirement of the reference schema broken, so each
  * check of the helper has a test that fails without it.
  *
  * @param  string  $break  `<table>.<kind>:<column>`, or '' for the valid shape

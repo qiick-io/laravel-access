@@ -27,7 +27,7 @@ use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 /*
- * The owner ceiling behind an API key (design §15.4): the principal is active,
+ * The owner ceiling behind an API key: the principal is active,
  * its nearest `user` principal up the owner chain, in the same organisation,
  * actually holds the permission in that organisation, or is an instance
  * super-admin and the permission is in the vocabulary (read fresh). Services without a user owner and instance principals have an

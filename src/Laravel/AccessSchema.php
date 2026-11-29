@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\DB;
  * migrations may call it themselves; on the other engines the rules are
  * CHECK constraints that survive, and the call only confirms them.
  *
- * - user_groups: is_instance only with a NULL organisation (AC17 / C75);
+ * - user_groups: is_instance only with a NULL organisation (C75);
  * - principals, when access.principals.organisation_required is true: only
  *   the access.principals.instance_types may lack an organisation, and those
  *   must also lack a user (C2).
