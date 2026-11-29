@@ -15,8 +15,11 @@ use RuntimeException;
  * Conformance helper AC17 / C75: the three fixed group tables match standards
  * review §2.4–2.6 (columns, nullability, indexes, FK cascade) plus
  * organisation_id / is_instance with the XOR check (is_instance true only
- * when organisation_id is null), and group names unique per organisation
- * (AC-a). Products that adopt the tables (including externa with
+ * when organisation_id is null), group names unique per organisation
+ * (AC-a), and the identity-provider columns: user_groups.source /
+ * external_id unique per source within an organisation, and
+ * user_group_user.source / granted_by, the grantor nulled when that user is
+ * deleted. Products that adopt the tables (including externa with
  * access.migrations.groups = false) call assertShape() so their schema
  * cannot drift from the package.
  *
@@ -55,6 +58,8 @@ final class AssertsGroupTablesSchema
             'metadata',
             'organisation_id',
             'is_instance',
+            'source',
+            'external_id',
             'created_at',
             'updated_at',
             'deleted_at',
@@ -67,8 +72,11 @@ final class AssertsGroupTablesSchema
         $this->requireNullable('user_groups', 'organisation_id');
         $this->requireNotNullable('user_groups', 'is_instance');
         $this->requireNullable('user_groups', 'deleted_at');
+        $this->requireNullable('user_groups', 'source');
+        $this->requireNullable('user_groups', 'external_id');
         $this->requireUniqueCovering('user_groups', 'public_id');
         $this->requireGroupNameUniqueness();
+        $this->requireExternalIdUniqueness();
         $this->requireIndexCovering('user_groups', 'organisation_id');
         $this->requireInstanceOrganisationXorConstraint();
     }
@@ -99,6 +107,36 @@ final class AssertsGroupTablesSchema
             $this->probeGroupRow('__ac_a_duplicate_name__', null, false),
             $this->probeGroupRow('__ac_a_duplicate_name__', null, false),
             'AC-a: two groups without an organisation were saved with the same name.',
+        );
+    }
+
+    /**
+     * An identity provider's group id (SCIM externalId, RFC 7643 §3.1) is
+     * unique per source within an organisation, so a sync can upsert by it.
+     * The package indexes (organisation_key, source, external_id); a product
+     * without organisations may index (source, external_id). A rolled-back
+     * insert proves the refusal inside one organisation.
+     */
+    private function requireExternalIdUniqueness(): void
+    {
+        $uniqueColumnLists = array_column(array_filter(
+            $this->connection->getSchemaBuilder()->getIndexes('user_groups'),
+            static fn (array $index): bool => $index['unique'],
+        ), 'columns');
+
+        if (! in_array(['organisation_key', 'source', 'external_id'], $uniqueColumnLists, true) && ! in_array(['source', 'external_id'], $uniqueColumnLists, true)) {
+            throw new RuntimeException(
+                'AC17: expected a unique index on [user_groups.organisation_key,source,external_id] (or on [user_groups.source,external_id] in a product without organisations).',
+            );
+        }
+
+        $organisationId = $this->organisationId ?? (string) Str::uuid();
+        $externalGroup = ['source' => '__ac17_source__', 'external_id' => '__ac17_external_id__'];
+
+        $this->probeRefusal(
+            [...$this->probeGroupRow('__ac17_external_control__', $organisationId, false), ...$externalGroup],
+            [...$this->probeGroupRow('__ac17_external_duplicate__', $organisationId, false), ...$externalGroup],
+            'AC17: two groups of one organisation were saved with the same source and external_id.',
         );
     }
 
@@ -190,6 +228,8 @@ final class AssertsGroupTablesSchema
             'user_id',
             'starts_at',
             'expires_at',
+            'source',
+            'granted_by',
             'created_at',
             'updated_at',
         ]);
@@ -198,11 +238,16 @@ final class AssertsGroupTablesSchema
         $this->requireNotNullable('user_group_user', 'user_id');
         $this->requireNullable('user_group_user', 'starts_at');
         $this->requireNullable('user_group_user', 'expires_at');
+        $this->requireNullable('user_group_user', 'source');
+        $this->requireNullable('user_group_user', 'granted_by');
         $this->requireUniqueCovering('user_group_user', 'user_group_id', 'user_id');
         $this->requireIndexCovering('user_group_user', 'user_id');
         $this->requireIndexCovering('user_group_user', 'expires_at');
-        $this->requireForeignKeyCascade('user_group_user', 'user_group_id', 'user_groups');
-        $this->requireForeignKeyCascade('user_group_user', 'user_id', $this->usersTable());
+        $this->requireIndexCovering('user_group_user', 'granted_by');
+        $this->requireForeignKey('user_group_user', 'user_group_id', 'user_groups');
+        $this->requireForeignKey('user_group_user', 'user_id', $this->usersTable());
+        // The membership outlives its grantor: deleting that user only forgets who granted it.
+        $this->requireForeignKey('user_group_user', 'granted_by', $this->usersTable(), 'set null');
     }
 
     private function assertUserGroupRole(): void
@@ -222,8 +267,8 @@ final class AssertsGroupTablesSchema
         $this->requireNotNullable('user_group_role', 'role_id');
         $this->requireUniqueCovering('user_group_role', 'user_group_id', 'role_id');
         $this->requireIndexCovering('user_group_role', 'role_id');
-        $this->requireForeignKeyCascade('user_group_role', 'user_group_id', 'user_groups');
-        $this->requireForeignKeyCascade('user_group_role', 'role_id', $rolesTable);
+        $this->requireForeignKey('user_group_role', 'user_group_id', 'user_groups');
+        $this->requireForeignKey('user_group_role', 'role_id', $rolesTable);
     }
 
     private function usersTable(): string
@@ -331,7 +376,7 @@ final class AssertsGroupTablesSchema
         );
     }
 
-    private function requireForeignKeyCascade(string $table, string $column, string $foreignTable): void
+    private function requireForeignKey(string $table, string $column, string $foreignTable, string $expectedOnDelete = 'cascade'): void
     {
         foreach ($this->connection->getSchemaBuilder()->getForeignKeys($table) as $foreignKey) {
             if ($foreignKey['columns'] !== [$column]) {
@@ -347,9 +392,9 @@ final class AssertsGroupTablesSchema
             // Laravel's schema processors report the action in lower case on every engine.
             $onDelete = $foreignKey['on_delete'] ?? 'no action';
 
-            if ($onDelete !== 'cascade') {
+            if ($onDelete !== $expectedOnDelete) {
                 throw new RuntimeException(
-                    "AC17: [{$table}.{$column}] FK onDelete must be cascade, got [{$onDelete}].",
+                    "AC17: [{$table}.{$column}] FK onDelete must be {$expectedOnDelete}, got [{$onDelete}].",
                 );
             }
 
@@ -357,7 +402,7 @@ final class AssertsGroupTablesSchema
         }
 
         throw new RuntimeException(
-            "AC17: expected cascade FK [{$table}.{$column}] → [{$foreignTable}] (§2.5–2.6).",
+            "AC17: expected {$expectedOnDelete} FK [{$table}.{$column}] → [{$foreignTable}] (§2.5–2.6).",
         );
     }
 }

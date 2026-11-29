@@ -61,7 +61,7 @@ it('creates the package group tables with membership windows, leaving Spatie tab
             'is_instance',
             'deleted_at',
         ]))->toBeTrue()
-        ->and(Schema::hasColumns('user_group_user', ['user_id', 'user_group_id', 'starts_at', 'expires_at']))->toBeTrue()
+        ->and(Schema::hasColumns('user_group_user', ['user_id', 'user_group_id', 'starts_at', 'expires_at', 'source', 'granted_by']))->toBeTrue()
         ->and(Schema::hasColumns('user_group_role', ['user_group_id', 'role_id']))->toBeTrue();
 
     $rolesColumnsAfter = collect(app('db')->connection()->getSchemaBuilder()->getColumns('roles'))
@@ -219,4 +219,31 @@ it('scopes group names to their organisation, one name per instance level (AC-a)
     expect(fn () => $insertGroup('Editors', $organisationA))->toThrow(QueryException::class)
         ->and(fn () => $insertGroup('Editors', null))->toThrow(QueryException::class)
         ->and($connection->table('user_groups')->where('name', 'Editors')->count())->toBe(3);
+})->group('engines');
+
+it('keys identity-provider groups by source and external id within an organisation, leaving local groups free', function (): void {
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $connection = app('db')->connection();
+    $insertGroup = static fn (?string $source, ?string $externalId, ?string $organisationId): bool => $connection->table('user_groups')->insert([
+        'public_id' => (string) Str::uuid7(), 'name' => (string) Str::uuid(), 'organisation_id' => $organisationId,
+        'is_instance' => false, 'source' => $source, 'external_id' => $externalId, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $organisationA = (string) Str::uuid();
+
+    // Local groups (source and external_id null) are today's groups: any number of them.
+    $insertGroup(null, null, $organisationA);
+    $insertGroup(null, null, $organisationA);
+    $insertGroup('scim', 'engineering', $organisationA);
+    $insertGroup('oidc', 'engineering', $organisationA);
+    $insertGroup('scim', 'engineering', (string) Str::uuid());
+    $insertGroup('scim', 'engineering', null);
+    // RFC 7643 §3.1: externalId is case-exact.
+    $insertGroup('scim', 'Engineering', $organisationA);
+    // Trailing spaces count on every engine: MySQL's utf8mb4_bin would pad them away.
+    $insertGroup('scim', 'engineering ', $organisationA);
+
+    expect(fn () => $insertGroup('scim', 'engineering', $organisationA))->toThrow(QueryException::class)
+        ->and(fn () => $insertGroup('scim', 'engineering', null))->toThrow(QueryException::class)
+        ->and($connection->table('user_groups')->count())->toBe(8)
+        ->and($connection->table('user_groups')->where('external_id', 'engineering ')->count())->toBe(1);
 })->group('engines');

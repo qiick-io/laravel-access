@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Laravel\AccessSchema;
@@ -25,6 +26,16 @@ use Qiick\Access\Laravel\MigrationSettings;
  * (AC-a): organisation_key is the organisation id, or '' without one, so the
  * unique index also refuses two organisation-less groups of the same name,
  * which a NULL organisation_id would let through on every engine.
+ *
+ * Groups and memberships an identity provider manages (SCIM 2.0 "externalId",
+ * RFC 7643 §3.1, and later an OIDC groups claim sync) carry a `source`; null
+ * means local, today's behaviour. user_groups.external_id is the provider's
+ * identifier, unique per source within an organisation (same organisation_key
+ * as AC-a), and case-exact as RFC 7643 defines it, so MySQL / MariaDB store it
+ * with a NO PAD binary collation: utf8mb4_bin pads, so 'abc' and 'abc '
+ * would collide there but not on SQLite or PostgreSQL. user_group_user.granted_by names the user who
+ * granted the membership; it is nulled on user deletion and by erasure, so
+ * the membership itself survives its grantor.
  */
 return new class extends Migration
 {
@@ -39,8 +50,14 @@ return new class extends Migration
             'mysql', 'mariadb' => 'CAST(organisation_id AS CHAR(36))',
             default => 'organisation_id',
         };
+        $connection = Schema::getConnection();
+        $caseExactCollation = match (true) {
+            // isMaria() reads the server, also behind the mysql driver.
+            $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            default => null,
+        };
 
-        Schema::create('user_groups', function (Blueprint $table) use ($organisationIdText): void {
+        Schema::create('user_groups', function (Blueprint $table) use ($organisationIdText, $caseExactCollation): void {
             $table->id();
             $table->uuid('public_id')->unique();
             $table->string('name');
@@ -48,11 +65,14 @@ return new class extends Migration
             $table->json('metadata')->nullable();
             $table->uuid('organisation_id')->nullable()->index();
             $table->boolean('is_instance')->default(false);
+            $table->string('source', 16)->nullable();
+            $table->string('external_id')->nullable()->collation($caseExactCollation);
             $table->timestamps();
             $table->softDeletes();
             $table->string('organisation_key', 36)->storedAs("COALESCE({$organisationIdText}, '')");
 
             $table->unique(['organisation_key', 'name'], 'user_groups_organisation_name_unique');
+            $table->unique(['organisation_key', 'source', 'external_id'], 'user_groups_organisation_source_external_unique');
         });
 
         // is_instance only with a NULL organisation (AC17 / C75).
@@ -63,6 +83,8 @@ return new class extends Migration
             $table->foreignId('user_id')->constrained($usersTable)->cascadeOnDelete();
             $table->dateTime('starts_at')->nullable();
             $table->dateTime('expires_at')->nullable()->index();
+            $table->string('source', 16)->nullable();
+            $table->foreignId('granted_by')->nullable()->index()->constrained($usersTable)->nullOnDelete();
             $table->timestamps();
 
             $table->unique(['user_group_id', 'user_id']);

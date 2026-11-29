@@ -67,6 +67,19 @@ it('names the missing membership start column on an earlier beta schema (F2)', f
         ->assertFailed();
 });
 
+it('names the missing membership grantor column, which erasure writes, even with the group migrations off (F2)', function (): void {
+    Schema::table('user_group_user', function (Blueprint $table): void {
+        $table->dropForeign(['granted_by']);
+        $table->dropIndex(['granted_by']);
+        $table->dropColumn('granted_by');
+    });
+    config()->set('access.migrations.groups', false);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Column [user_group_user.granted_by] is missing on the default connection; erasure would fail.')
+        ->assertFailed();
+});
+
 it('names the principals table after the others (F2)', function (): void {
     Schema::drop('principals');
 
