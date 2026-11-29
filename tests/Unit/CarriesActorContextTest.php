@@ -81,7 +81,7 @@ it('rejects a credential UUID that does not match the bound actor of the same ki
 it('always nests even when the payload stamp already matches', function (): void {
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request-cred'));
-    $store->beginJob(new ActorContextData(ActorKindEnum::ApiKey, null, 'same-cred'), async: false);
+    $store->beginJob(new ActorContextData(ActorKindEnum::ApiKey, null, 'same-cred'), isAsyncConnection: false);
 
     $seen = null;
     (new CarriesActorContext(ActorKindEnum::ApiKey, 'same-cred'))->handle(new stdClass, function () use (&$seen) {
@@ -90,7 +90,7 @@ it('always nests even when the payload stamp already matches', function (): void
         return 'ok';
     });
 
-    $store->endJob(async: false);
+    $store->endJob(isAsyncConnection: false);
 
     expect($seen?->credentialUuid)->toBe('same-cred')
         ->and(AccessContext::current()?->credentialUuid)->toBe('request-cred');

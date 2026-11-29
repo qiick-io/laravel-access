@@ -141,7 +141,7 @@ test named in [security-checklist.md](security-checklist.md).
   a permission outside the vocabulary. That last exclusion belongs to the
   super-admin ceiling only (decision
   [2026-11-26](decisions/2026-11-26-super-admin-key-ceiling.md)). The
-  ceiling is cached for the scope unless called with `fresh: true`. The
+  ceiling is cached for the scope unless called with `shouldBypassCache: true`. The
   package's use sites (`EnsureUserHasPermissionMiddleware`,
   `AuthorizesWithPermissionTrait`, `PrincipalCeiling::allows()`) always read it
   fresh. The two middleware sites also intersect it with the credential's

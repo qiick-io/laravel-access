@@ -192,9 +192,9 @@ final class EffectivePermissionResolver
         return $this->resolve($user)['permissions'];
     }
 
-    public function hasPermission(Authenticatable $user, string $name, bool $fresh = false): bool
+    public function hasPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($user);
         }
 
@@ -211,9 +211,9 @@ final class EffectivePermissionResolver
      * super-admin grant. Use isWithinOwnerCeiling() for what an API key may
      * reach; pass `fresh` for use-time checks behind a credential (§4.2).
      */
-    public function hasAssignedPermission(Authenticatable $user, string $name, bool $fresh = false): bool
+    public function hasAssignedPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($user);
         }
 
@@ -232,9 +232,9 @@ final class EffectivePermissionResolver
      * credentials alike); their scopes narrow it. Pass `fresh` for use-time checks, so a demoted
      * owner's keys lose the grant on the next request (§4.2).
      */
-    public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $fresh = false): bool
+    public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($owner);
         }
 

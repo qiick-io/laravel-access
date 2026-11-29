@@ -80,13 +80,13 @@ it('pop restores frames in LIFO order', function (): void {
 it('endJob restores nested sync job frames in LIFO order', function (): void {
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'a'));
-    $store->beginJob(new ActorContextData(ActorKindEnum::OAuthGrant, null, 'b'), async: false);
-    $store->beginJob(new ActorContextData(ActorKindEnum::PublicApi, null, 'c'), async: false);
+    $store->beginJob(new ActorContextData(ActorKindEnum::OAuthGrant, null, 'b'), isAsyncConnection: false);
+    $store->beginJob(new ActorContextData(ActorKindEnum::PublicApi, null, 'c'), isAsyncConnection: false);
 
-    $store->endJob(async: false);
+    $store->endJob(isAsyncConnection: false);
     expect(AccessContext::current()?->credentialUuid)->toBe('b');
 
-    $store->endJob(async: false);
+    $store->endJob(isAsyncConnection: false);
     expect(AccessContext::current()?->credentialUuid)->toBe('a');
 });
 
@@ -101,11 +101,11 @@ it('beginJob and endJob nest a sync job under the request actor', function (): v
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request'));
 
-    $store->beginJob(new ActorContextData(ActorKindEnum::OAuthGrant, null, 'job'), async: false);
+    $store->beginJob(new ActorContextData(ActorKindEnum::OAuthGrant, null, 'job'), isAsyncConnection: false);
 
     expect(AccessContext::current()?->credentialUuid)->toBe('job');
 
-    $store->endJob(async: false);
+    $store->endJob(isAsyncConnection: false);
 
     expect(AccessContext::current()?->credentialUuid)->toBe('request');
 });
@@ -114,11 +114,11 @@ it('beginJob with a null stamp keeps the request actor for a sync job', function
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request'));
 
-    $store->beginJob(null, async: false);
+    $store->beginJob(null, isAsyncConnection: false);
 
     expect(AccessContext::current()?->credentialUuid)->toBe('request');
 
-    $store->endJob(async: false);
+    $store->endJob(isAsyncConnection: false);
 
     expect(AccessContext::current()?->credentialUuid)->toBe('request');
 });
@@ -127,11 +127,11 @@ it('beginJob and endJob replace the store on an async worker', function (): void
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
 
-    $store->beginJob(new ActorContextData(ActorKindEnum::ApiKey, null, 'worker'), async: true);
+    $store->beginJob(new ActorContextData(ActorKindEnum::ApiKey, null, 'worker'), isAsyncConnection: true);
 
     expect(AccessContext::current()?->credentialUuid)->toBe('worker');
 
-    $store->endJob(async: true);
+    $store->endJob(isAsyncConnection: true);
 
     expect(AccessContext::current())->toBeNull();
 });
@@ -140,11 +140,11 @@ it('beginJob async with a null stamp leaves the worker unattended', function ():
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'stale'));
 
-    $store->beginJob(null, async: true);
+    $store->beginJob(null, isAsyncConnection: true);
 
     expect(AccessContext::current())->toBeNull();
 
-    $store->endJob(async: true);
+    $store->endJob(isAsyncConnection: true);
 
     expect(AccessContext::current())->toBeNull();
 });
@@ -152,11 +152,11 @@ it('beginJob async with a null stamp leaves the worker unattended', function ():
 it('clear drops nested frames so a later endJob cannot restore a stale actor', function (): void {
     $store = app(AccessContext::class);
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request'));
-    $store->beginJob(new ActorContextData(ActorKindEnum::OAuthGrant, null, 'job'), async: false);
+    $store->beginJob(new ActorContextData(ActorKindEnum::OAuthGrant, null, 'job'), isAsyncConnection: false);
 
     AccessContext::clear();
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
-    $store->endJob(async: false);
+    $store->endJob(isAsyncConnection: false);
 
     expect(AccessContext::current()?->kind)->toBe(ActorKindEnum::WebSession);
 });

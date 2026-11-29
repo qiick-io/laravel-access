@@ -60,9 +60,9 @@ final class AccessContext
      * Start a job frame. Async workers replace the store; sync jobs nest so
      * the surrounding request actor is restored by endJob().
      */
-    public function beginJob(?ActorContextData $context, bool $async): void
+    public function beginJob(?ActorContextData $context, bool $isAsyncConnection): void
     {
-        if ($async) {
+        if ($isAsyncConnection) {
             $this->nestingStack = [];
             $this->current = $context;
 
@@ -80,9 +80,9 @@ final class AccessContext
      * End a job frame started by beginJob().
      * Sync with no open frame is a no-op so clear()+enter() is not wiped.
      */
-    public function endJob(bool $async): void
+    public function endJob(bool $isAsyncConnection): void
     {
-        if ($async) {
+        if ($isAsyncConnection) {
             $this->nestingStack = [];
             $this->current = null;
         } elseif ($this->nestingStack !== []) {

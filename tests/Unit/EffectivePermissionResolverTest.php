@@ -229,7 +229,7 @@ it('fresh bypasses a warm cache entry', function (): void {
     $user->setPermissionNames(['can-edit-users']);
 
     expect($resolver->hasPermission($user, 'can-edit-users'))->toBeFalse()
-        ->and($resolver->hasPermission($user, 'can-edit-users', fresh: true))->toBeTrue();
+        ->and($resolver->hasPermission($user, 'can-edit-users', shouldBypassCache: true))->toBeTrue();
 });
 
 it('exposes role names, role ids and permissions for a member', function (): void {
