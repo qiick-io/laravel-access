@@ -36,6 +36,7 @@ final class AssertsSpatieTeamSchema
         }
 
         $teamForeignKey = $this->config->get('permission.column_names.team_foreign_key');
+
         if ($teamForeignKey !== 'organisation_id') {
             throw new RuntimeException(
                 'permission.column_names.team_foreign_key must be organisation_id when teams are enabled (A3).',
@@ -74,8 +75,10 @@ final class AssertsSpatieTeamSchema
         ];
 
         $resolved = [];
+
         foreach ($defaults as $key => $fallback) {
             $candidate = is_array($tableNames) ? ($tableNames[$key] ?? $fallback) : $fallback;
+
             if (! is_string($candidate) || $candidate === '') {
                 throw new RuntimeException(
                     "permission.table_names.{$key} must be a non-empty string when teams are enabled (A3).",
@@ -102,6 +105,7 @@ final class AssertsSpatieTeamSchema
         );
 
         $dataType = $this->readDataType($row);
+
         if ($dataType !== 'uuid') {
             throw new RuntimeException(
                 "Column [{$table}.organisation_id] must be uuid on PostgreSQL when teams are enabled (A3), got [{$dataType}].",

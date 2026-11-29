@@ -181,6 +181,7 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
             ->all();
 
         $normalized = [];
+
         foreach ($roleIds as $roleId) {
             if (is_int($roleId) || is_string($roleId)) {
                 $normalized[] = $roleId;

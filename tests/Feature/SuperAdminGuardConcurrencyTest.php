@@ -202,6 +202,7 @@ it('serializes concurrent demotions so at least one active super-admin remains (
 
             if ($readyCount >= 2) {
                 file_put_contents($goPath, 'go');
+
                 break;
             }
 

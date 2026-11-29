@@ -84,6 +84,7 @@ final readonly class CarriesActorContext
     public static function forCurrentApiActor(): array
     {
         $context = AccessContext::current();
+
         if ($context === null || ! $context->isApiActor()) {
             return [];
         }

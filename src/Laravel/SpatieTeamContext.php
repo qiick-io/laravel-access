@@ -51,6 +51,7 @@ final class SpatieTeamContext implements TeamContextContract
         ($this->flushResolvedPermissions)();
 
         $user = $this->resolveActorUser();
+
         if ($user === null) {
             return;
         }
@@ -68,6 +69,7 @@ final class SpatieTeamContext implements TeamContextContract
     private function resolveActorUser(): ?Authenticatable
     {
         $bound = AccessContext::current();
+
         if ($bound?->user !== null) {
             return $bound->user;
         }

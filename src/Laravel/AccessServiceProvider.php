@@ -251,8 +251,10 @@ final class AccessServiceProvider extends ServiceProvider
 
         // String names only — no Illuminate\Foundation imports in src/ (Arch).
         $octaneNamespace = 'Laravel\\Octane\\Events\\';
+
         foreach (['RequestReceived', 'RequestTerminated', 'TaskTerminated', 'TickTerminated'] as $shortName) {
             $event = $octaneNamespace.$shortName;
+
             if ($this->eventClassExists($event)) {
                 $events->listen($event, function (): void {
                     AccessContext::clear();
@@ -309,6 +311,7 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $forget = function (object $event): void {
             $model = $event->model ?? null;
+
             if ($model instanceof Authenticatable) {
                 Container::getInstance()->make(EffectivePermissionResolver::class)->forget($model);
             }

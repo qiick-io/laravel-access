@@ -180,6 +180,7 @@ it('re-throws after rolling back when the change fails', function (): void {
 
     expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static function (): void {
         DB::table('super_admin_guard_probe')->insert(['name' => 'failed']);
+
         throw new RuntimeException('change failed');
     }))->toThrow(RuntimeException::class, 'change failed');
 

@@ -274,13 +274,16 @@ final class AssertsGroupTablesSchema
     private function usersTable(): string
     {
         $configured = config('access.users_table');
+
         if (is_string($configured) && $configured !== '') {
             return $configured;
         }
 
         $modelClass = config('auth.providers.users.model');
+
         if (is_string($modelClass) && class_exists($modelClass)) {
             $model = new $modelClass;
+
             if ($model instanceof Model) {
                 return $model->getTable();
             }

@@ -48,6 +48,7 @@ final class SpatiePermissionVocabulary implements PermissionVocabularyContract
     public function all(): array
     {
         $names = [];
+
         foreach ($this->enumClass::cases() as $case) {
             $names[] = (string) $case->value;
         }

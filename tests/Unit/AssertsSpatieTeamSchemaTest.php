@@ -188,6 +188,7 @@ it('asserts organisation_id is uuid on PostgreSQL via information_schema', funct
     ]);
 
     $schema = Mockery::mock(SchemaBuilder::class);
+
     foreach (['roles', 'model_has_roles', 'model_has_permissions'] as $table) {
         $schema->shouldReceive('hasTable')->with($table)->andReturn(true);
         $schema->shouldReceive('hasColumn')->with($table, 'organisation_id')->andReturn(true);
@@ -257,6 +258,7 @@ it('reads data_type from an array row on PostgreSQL', function (): void {
     ]);
 
     $schema = Mockery::mock(SchemaBuilder::class);
+
     foreach (['roles', 'model_has_roles', 'model_has_permissions'] as $table) {
         $schema->shouldReceive('hasTable')->with($table)->andReturn(true);
         $schema->shouldReceive('hasColumn')->with($table, 'organisation_id')->andReturn(true);

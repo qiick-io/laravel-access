@@ -26,6 +26,7 @@ final class ActorPayloadStamper
     public function stamp(): array
     {
         $context = AccessContext::current();
+
         if ($context === null || ! $context->isApiActor()) {
             return [];
         }
@@ -62,16 +63,19 @@ final class ActorPayloadStamper
     public function actorFromPayload(array $payload): ?ActorContextData
     {
         $actor = $payload[self::PAYLOAD_KEY] ?? null;
+
         if (! is_array($actor)) {
             $actor = [];
         }
 
         $kindValue = $actor['kind'] ?? null;
+
         if (! is_string($kindValue)) {
             return null;
         }
 
         $kind = ActorKindEnum::tryFrom($kindValue);
+
         if ($kind === null || ! (new ActorContextData($kind, null))->isApiActor()) {
             return null;
         }
