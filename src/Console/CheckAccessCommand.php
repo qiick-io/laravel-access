@@ -121,6 +121,12 @@ final class CheckAccessCommand extends Command
                         $problems[] = 'Column [user_group_user.starts_at] is missing on the default connection; see the package upgrade instructions.';
                     }
                 }
+
+                // AccessEraser writes granted_by whenever the table exists, so
+                // an earlier beta schema would roll back every erasure.
+                if ($schema->hasTable('user_group_user') && ! $schema->hasColumn('user_group_user', 'granted_by')) {
+                    $problems[] = 'Column [user_group_user.granted_by] is missing on the default connection; erasure would fail. See the package upgrade instructions.';
+                }
             } finally {
                 $connection->useWriteConnectionWhenReading(false);
             }

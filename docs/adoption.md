@@ -233,7 +233,9 @@ of them, and leaving them null keeps today's behaviour.
   provider, for example `scim` or `oidc`.
 - `user_groups.external_id` (string, null) is the provider's identifier of
   the group: SCIM's `externalId` ([RFC 7643 §3.1](https://www.rfc-editor.org/rfc/rfc7643#section-3.1)),
-  case-exact, so MySQL and MariaDB store it with `utf8mb4_bin`. It is unique
+  case-exact, so MySQL and MariaDB store it with a NO PAD binary collation
+  (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`): trailing spaces count, as on
+  SQLite and PostgreSQL. It is unique
   per source within an organisation: the unique index is
   (`organisation_key`, `source`, `external_id`). Set it only together with a
   `source`: two rows with a null source never collide.
@@ -247,7 +249,8 @@ of them, and leaving them null keeps today's behaviour.
 
 Products that own their group tables add the four nullable columns, the
 unique index and the `granted_by` foreign key; `AssertsGroupTablesSchema`
-checks them.
+checks them, and `access:check` fails while `granted_by` is missing because
+erasure writes it.
 
 The resolver caches each decision for the request or job (C29 / AC6). It is
 cleared between requests and jobs, by `TeamContext::switchTo()`, by fresh

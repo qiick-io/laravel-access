@@ -239,8 +239,11 @@ it('keys identity-provider groups by source and external id within an organisati
     $insertGroup('scim', 'engineering', null);
     // RFC 7643 §3.1: externalId is case-exact.
     $insertGroup('scim', 'Engineering', $organisationA);
+    // Trailing spaces count on every engine: MySQL's utf8mb4_bin would pad them away.
+    $insertGroup('scim', 'engineering ', $organisationA);
 
     expect(fn () => $insertGroup('scim', 'engineering', $organisationA))->toThrow(QueryException::class)
         ->and(fn () => $insertGroup('scim', 'engineering', null))->toThrow(QueryException::class)
-        ->and($connection->table('user_groups')->count())->toBe(7);
+        ->and($connection->table('user_groups')->count())->toBe(8)
+        ->and($connection->table('user_groups')->where('external_id', 'engineering ')->count())->toBe(1);
 })->group('engines');

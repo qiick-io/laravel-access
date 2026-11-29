@@ -23,18 +23,54 @@ values in their original time zone and convert them to UTC before upgrading.
 New writes must convert both membership timestamps to UTC before saving them.
 
 The group-table create migration also includes the identity-provider
-columns, schema only (no behaviour reads them before 1.0):
-`user_groups.source` (string(16), nullable), `user_groups.external_id`
-(string, nullable, `utf8mb4_bin` on MySQL / MariaDB) with the unique index
-`user_groups_organisation_source_external_unique` on (`organisation_key`,
-`source`, `external_id`), `user_group_user.source` (string(16), nullable)
-and `user_group_user.granted_by` (nullable, indexed, foreign key to the
-users table with `ON DELETE SET NULL`). Beta adopters run
-`migrate:fresh --seed`, or add the columns, index and foreign key in an
-application migration to keep their data; null in all of them keeps today's
-behaviour. Products that own their group tables add the same, or
-`AssertsGroupTablesSchema` fails. `AccessEraser` now writes
-`user_group_user.granted_by`, so the column must exist before upgrading.
+columns. This is schema only: nothing reads them before 1.0.
+
+- `user_groups.source`: string(16), nullable.
+- `user_groups.external_id`: string, nullable, with a NO PAD binary
+  collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`)
+  so `'abc'` and `'abc '` stay distinct as on SQLite and PostgreSQL.
+- The unique index `user_groups_organisation_source_external_unique` on
+  (`organisation_key`, `source`, `external_id`).
+- `user_group_user.source`: string(16), nullable.
+- `user_group_user.granted_by`: nullable, indexed, foreign key to the users
+  table with `ON DELETE SET NULL`.
+
+Null in all of them keeps today's behaviour. `AccessEraser` now writes
+`user_group_user.granted_by`, so add it before upgrading: `access:check`
+fails while it is missing, because every erasure would roll back. Products
+that own their group tables add the same, or `AssertsGroupTablesSchema`
+fails.
+
+Beta adopters run `migrate:fresh --seed`, or keep their data with an
+application migration. On a fresh install the package migration runs first
+and already creates the columns, so guard every step:
+
+```php
+Schema::table('user_groups', function (Blueprint $table): void {
+    if (! Schema::hasColumn('user_groups', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('user_groups', 'external_id')) {
+        // MySQL: utf8mb4_0900_bin; MariaDB: utf8mb4_nopad_bin; omit on SQLite and PostgreSQL.
+        $table->string('external_id')->nullable()->collation('utf8mb4_0900_bin');
+    }
+
+    if (! Schema::hasIndex('user_groups', 'user_groups_organisation_source_external_unique')) {
+        $table->unique(['organisation_key', 'source', 'external_id'], 'user_groups_organisation_source_external_unique');
+    }
+});
+
+Schema::table('user_group_user', function (Blueprint $table): void {
+    if (! Schema::hasColumn('user_group_user', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('user_group_user', 'granted_by')) {
+        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
+    }
+});
+```
 
 ## 0.1.0-beta.3
 

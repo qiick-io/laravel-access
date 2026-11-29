@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Laravel\AccessSchema;
@@ -31,7 +32,8 @@ use Qiick\Access\Laravel\MigrationSettings;
  * means local, today's behaviour. user_groups.external_id is the provider's
  * identifier, unique per source within an organisation (same organisation_key
  * as AC-a), and case-exact as RFC 7643 defines it, so MySQL / MariaDB store it
- * with a binary collation. user_group_user.granted_by names the user who
+ * with a NO PAD binary collation: utf8mb4_bin pads, so 'abc' and 'abc '
+ * would collide there but not on SQLite or PostgreSQL. user_group_user.granted_by names the user who
  * granted the membership; it is nulled on user deletion and by erasure, so
  * the membership itself survives its grantor.
  */
@@ -48,7 +50,12 @@ return new class extends Migration
             'mysql', 'mariadb' => 'CAST(organisation_id AS CHAR(36))',
             default => 'organisation_id',
         };
-        $caseExactCollation = in_array(Schema::getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? 'utf8mb4_bin' : null;
+        $connection = Schema::getConnection();
+        $caseExactCollation = match (true) {
+            // isMaria() reads the server, also behind the mysql driver.
+            $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            default => null,
+        };
 
         Schema::create('user_groups', function (Blueprint $table) use ($organisationIdText, $caseExactCollation): void {
             $table->id();
