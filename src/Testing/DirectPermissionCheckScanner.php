@@ -394,31 +394,53 @@ final class DirectPermissionCheckScanner
      */
     private function judgeToken(array $tokens, int $index, bool $isPolicy, string $namespace, array $imports): string|false|null
     {
+        if ($tokens[$index]->is(T_CONSTANT_ENCAPSED_STRING)) {
+            return $this->judgeMethodNameString($tokens, $index, $isPolicy);
+        }
+
+        return $this->judgeMethodCall($tokens, $index, $isPolicy, $namespace, $imports);
+    }
+
+    /**
+     * A watched method name assigned to a variable, used as a braced method
+     * name (`->{'name'}`) or passed after an object (`[$object, 'name']`,
+     * `fn($object, 'name')`) is a call built at runtime; anywhere else it is
+     * plain data.
+     *
+     * @param  list<PhpToken>  $tokens
+     */
+    private function judgeMethodNameString(array $tokens, int $index, bool $isPolicy): string|false|null
+    {
         $token = $tokens[$index];
 
-        if ($token->is(T_CONSTANT_ENCAPSED_STRING)) {
-            // A watched method name assigned to a variable, used as a braced
-            // method name (`->{'name'}`) or passed after an object
-            // (`[$object, 'name']`, `fn($object, 'name')`) is a call built at
-            // runtime; anywhere else it is plain data.
-            $context = ($tokens[$index - 1] ?? $token)->text.' '.($tokens[$index + 1] ?? $token)->text;
-            $isCallableName = str_starts_with($context, '= ') || in_array($context, ['{ }', ', ]', ', )'], true);
+        $context = ($tokens[$index - 1] ?? $token)->text.' '.($tokens[$index + 1] ?? $token)->text;
+        $isCallableName = str_starts_with($context, '= ') || in_array($context, ['{ }', ', ]', ', )'], true);
 
-            if (! $isCallableName) {
-                return false;
-            }
-
-            $methodName = strtolower(substr($token->text, 1, -1));
-            $methodName = $this->methodAliases[$methodName] ?? $methodName;
-
-            if ($isPolicy && ($this->isSuperAdminPredicate($methodName) || $this->isRolePredicate($methodName))) {
-                return "'{$methodName}' as a callable in a Policy cannot verify super-admin authority; use isActorSuperAdmin() (AC9).";
-            }
-
-            return $this->isPolicyAbilityMethod($methodName) && $isPolicy
-                ? "'{$methodName}' as a callable in a Policy cannot be verified statically (AC9)."
-                : $this->judgeDirectCheck($methodName, $isPolicy);
+        if (! $isCallableName) {
+            return false;
         }
+
+        $methodName = strtolower(substr($token->text, 1, -1));
+        $methodName = $this->methodAliases[$methodName] ?? $methodName;
+
+        if ($isPolicy && ($this->isSuperAdminPredicate($methodName) || $this->isRolePredicate($methodName))) {
+            return "'{$methodName}' as a callable in a Policy cannot verify super-admin authority; use isActorSuperAdmin() (AC9).";
+        }
+
+        return $this->isPolicyAbilityMethod($methodName) && $isPolicy
+            ? "'{$methodName}' as a callable in a Policy cannot be verified statically (AC9)."
+            : $this->judgeDirectCheck($methodName, $isPolicy);
+    }
+
+    /**
+     * An object, nullsafe or static operator followed by a method call.
+     *
+     * @param  list<PhpToken>  $tokens
+     * @param  array<string, string>  $imports
+     */
+    private function judgeMethodCall(array $tokens, int $index, bool $isPolicy, string $namespace, array $imports): string|false|null
+    {
+        $token = $tokens[$index];
 
         if (! $token->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON])) {
             return false;
