@@ -112,6 +112,17 @@ final class AccessBootChecks
      */
     public function assertConfigValues(ConfigRepository $config): void
     {
+        $this->assertStringListSettings($config);
+        $this->assertBooleanSettings($config);
+        $this->assertOptionalStringSettings($config);
+        $this->assertClassSettings($config);
+    }
+
+    /**
+     * @throws RuntimeException when a guard, route or type list is not a list of strings
+     */
+    private function assertStringListSettings(ConfigRepository $config): void
+    {
         foreach (['api_guards', 'web_guards', 'two_factor.exempt_route_names', 'principals.types'] as $key) {
             $value = $config->get("access.{$key}");
             $isListOfStrings = is_array($value) && array_is_list($value)
@@ -125,13 +136,27 @@ final class AccessBootChecks
                 throw new RuntimeException("access.{$key} must be a list of strings.");
             }
         }
+    }
 
+    /**
+     * A string such as "1" would read as true and switch a feature without a word.
+     *
+     * @throws RuntimeException when a switch is not a boolean
+     */
+    private function assertBooleanSettings(ConfigRepository $config): void
+    {
         foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'principals.organisation_required'] as $key) {
             if (! is_bool($config->get("access.{$key}"))) {
                 throw new RuntimeException("access.{$key} must be a boolean.");
             }
         }
+    }
 
+    /**
+     * @throws RuntimeException when a table, model or channel name is set but empty or not a string
+     */
+    private function assertOptionalStringSettings(ConfigRepository $config): void
+    {
         // A non-Eloquent member class is allowed (it gets no group roles); a
         // name that is no class would silently empty every group.
         $memberModel = $config->get('access.group_member_model');
@@ -147,7 +172,15 @@ final class AccessBootChecks
                 throw new RuntimeException("access.{$key} must be null or a non-empty string.");
             }
         }
+    }
 
+    /**
+     * The instance types, the permission enum and the principal model.
+     *
+     * @throws RuntimeException when one of them names no usable class
+     */
+    private function assertClassSettings(ConfigRepository $config): void
+    {
         // The same rules the principals migration applies, before a migration needs them.
         MigrationSettings::instanceTypes();
 

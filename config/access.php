@@ -86,8 +86,9 @@ return [
     | Each switch loads one set of package migrations (default true):
     | - groups: the fixed group tables (user_groups / user_group_user /
     |   user_group_role). externa 1.x sets it to false and adopts the same
-    |   table shape through its own additive migration (Q5);
-    | - principals: the principals table (design §15).
+    |   table shape through its own additive migration;
+    | - principals: the principals table. Off also turns off the guard that
+    |   refuses to delete a user who still holds principals.
     |
     */
 

@@ -64,6 +64,18 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $this->mergeConfigDefaults();
 
+        $this->registerActorContext();
+        $this->registerTeamsAndGroups();
+        $this->registerPermissions();
+        $this->registerPrincipals();
+        $this->registerGuards();
+    }
+
+    /**
+     * Who is acting: the per-request actor context, its queue stamping and the resolver.
+     */
+    private function registerActorContext(): void
+    {
         $this->app->scoped(AccessContext::class, AccessContext::class);
         $this->app->singleton(ActorPayloadStamper::class, ActorPayloadStamper::class);
         // Scoped so concurrent Octane requests do not share the sync save stack.
@@ -76,7 +88,13 @@ final class AccessServiceProvider extends ServiceProvider
                 $app,
             );
         });
+    }
 
+    /**
+     * The team context and the group roles read inside it.
+     */
+    private function registerTeamsAndGroups(): void
+    {
         $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
 
         // Products enabling teams bind TeamContextContract to SpatieTeamContext; this
@@ -104,7 +122,13 @@ final class AccessServiceProvider extends ServiceProvider
             );
         });
         $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSourceContract::class);
+    }
 
+    /**
+     * The permission vocabulary, the effective-permission resolver and the Gate hook.
+     */
+    private function registerPermissions(): void
+    {
         $this->app->singleton(PermissionVocabularyContract::class, function (Application $app): PermissionVocabularyContract {
             $config = $app->make(ConfigRepository::class);
             $enumClass = $config->get('access.permission_enum');
@@ -134,7 +158,13 @@ final class AccessServiceProvider extends ServiceProvider
         $this->app->singleton(GateBefore::class, function (Application $app): GateBefore {
             return new GateBefore;
         });
+    }
 
+    /**
+     * The principal directory and the boot checks.
+     */
+    private function registerPrincipals(): void
+    {
         $this->app->singleton(PrincipalDirectory::class, function (Application $app): PrincipalDirectory {
             return new EloquentPrincipalDirectory(
                 $app->make(DatabaseManager::class),
@@ -146,7 +176,13 @@ final class AccessServiceProvider extends ServiceProvider
         $this->app->singleton(AccessBootChecks::class, function (Application $app): AccessBootChecks {
             return new AccessBootChecks($app);
         });
+    }
 
+    /**
+     * The two-factor middleware and the super-admin guard.
+     */
+    private function registerGuards(): void
+    {
         // Scoped: it holds the scoped ActorResolverContract and the product's policy (#66).
         $this->app->scoped(EnsureTwoFactorIsEnabledMiddleware::class, function (Application $app): EnsureTwoFactorIsEnabledMiddleware {
             return new EnsureTwoFactorIsEnabledMiddleware(
