@@ -6,16 +6,16 @@ namespace Qiick\Access\Laravel;
 
 use BackedEnum;
 use InvalidArgumentException;
-use Qiick\Access\Contracts\PermissionVocabulary;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
 use UnitEnum;
 
 /**
- * PermissionVocabulary over a product string-backed PermissionEnum class
+ * PermissionVocabularyContract over a product string-backed PermissionEnum class
  * configured as access.permission_enum (design §2.2).
  *
  * @api
  */
-final class SpatiePermissionVocabulary implements PermissionVocabulary
+final class SpatiePermissionVocabulary implements PermissionVocabularyContract
 {
     /** @var class-string<BackedEnum&UnitEnum> */
     private readonly string $enumClass;

@@ -10,8 +10,8 @@ use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\SyncJob;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 
@@ -23,14 +23,14 @@ use Qiick\Access\Tests\Support\FakeAuthenticatable;
 
 beforeEach(function (): void {
     $this->groupRoleLookups = 0;
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturnUsing(function (): array {
         $this->groupRoleLookups++;
 
         return [];
     });
-    app()->instance(GroupRoleSource::class, $groupRoles);
+    app()->instance(GroupRoleSourceContract::class, $groupRoles);
     app()->forgetInstance(EffectivePermissionResolver::class);
 });
 
@@ -78,7 +78,7 @@ it('flushes the resolver when a job ends or fails (AC11)', function (string $out
 
 it('refuses an empty permission enum when building the vocabulary', function (): void {
     config()->set('access.permission_enum', '');
-    app()->forgetInstance(PermissionVocabulary::class);
+    app()->forgetInstance(PermissionVocabularyContract::class);
 
-    expect(fn () => app(PermissionVocabulary::class))->toThrow(RuntimeException::class, 'Set access.permission_enum');
+    expect(fn () => app(PermissionVocabularyContract::class))->toThrow(RuntimeException::class, 'Set access.permission_enum');
 });

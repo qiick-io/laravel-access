@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * @api
  */
-interface TwoFactorResponder
+interface TwoFactorResponderContract
 {
     /** Redirect (or JSON), keeping the intended URL for a non-JSON GET. */
     public function enrol(Request $request): Response;

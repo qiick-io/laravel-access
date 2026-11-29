@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  *
  * @api
  */
-interface ActiveUsers
+interface ActiveUsersContract
 {
     /**
      * @return Builder<Model>

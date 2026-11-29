@@ -19,7 +19,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @deprecated 2.0 the legacy callback and its switches are removed in v2
  */
-interface LegacyGateBefore
+interface LegacyGateBeforeContract
 {
     /**
      * Same contract as a Gate::before callback: true grants, false denies,

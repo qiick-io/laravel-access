@@ -7,9 +7,9 @@ namespace Qiick\Access\Laravel;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Foundation\Application;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\ActorResolver;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Reads the bound AccessContext and the default-guard signal. Never reads
@@ -26,7 +26,7 @@ use Qiick\Access\Contracts\ActorResolver;
  *
  * @api
  */
-final class ContainerActorResolver implements ActorResolver
+final class ContainerActorResolver implements ActorResolverContract
 {
     public function __construct(
         private readonly ConfigRepository $config,
@@ -34,9 +34,9 @@ final class ContainerActorResolver implements ActorResolver
         private readonly Application $app,
     ) {}
 
-    public function current(): ActorContext
+    public function current(): ActorContextData
     {
-        $bound = AccessContext::current() ?? new ActorContext(ActorKind::Unattended, null);
+        $bound = AccessContext::current() ?? new ActorContextData(ActorKindEnum::Unattended, null);
 
         if ($bound->isApiActor()) {
             return $bound;
@@ -44,7 +44,7 @@ final class ContainerActorResolver implements ActorResolver
 
         if ($this->defaultGuardIsApiGuard()) {
             // Guard signal without a bound API kind: fail closed as an API actor.
-            return new ActorContext(ActorKind::ApiKey, $bound->user, $bound->credentialUuid);
+            return new ActorContextData(ActorKindEnum::ApiKey, $bound->user, $bound->credentialUuid);
         }
 
         return $bound;

@@ -10,9 +10,9 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\TeamContextContract;
 
 /**
  * Group roles from the fixed package tables (user_groups / pivots). Soft-deleted
@@ -21,7 +21,7 @@ use Qiick\Access\Contracts\TeamContext;
  * table names (Q5).
  *
  * Applies instance groups always, organisation groups when
- * {@see TeamContext::currentId()} matches `organisation_id`, and legacy
+ * {@see TeamContextContract::currentId()} matches `organisation_id`, and legacy
  * unscoped rows (`is_instance = false`, `organisation_id` null) for products
  * that do not use organisations (externa 1.x). Super-admin elevation through
  * groups uses only {@see instanceRoleIdsFor()} (is_instance groups).
@@ -36,11 +36,11 @@ use Qiick\Access\Contracts\TeamContext;
  *
  * @api
  */
-final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRoles
+final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAllGroupRolesContract
 {
     public function __construct(
         private readonly DatabaseManager $database,
-        private readonly TeamContext $teamContext,
+        private readonly TeamContextContract $teamContext,
         private readonly ConfigRepository $config,
     ) {}
 

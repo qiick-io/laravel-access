@@ -9,13 +9,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\ApiActorScopeCheck;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\ApiActorScopeCheckContract;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\EffectivePermissionResolver;
-use Qiick\Access\Http\EnsureUserHasPermission;
+use Qiick\Access\Enums\ActorKindEnum;
+use Qiick\Access\Http\Middleware\EnsureUserHasPermissionMiddleware;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\PermissionGatedRequest;
@@ -35,9 +35,9 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Scope check granting a fixed permission list; records what it was asked.
  */
-final class ListedScopeCheck implements ApiActorScopeCheck
+final class ListedScopeCheck implements ApiActorScopeCheckContract
 {
-    /** @var list<array{ActorContext, string}> */
+    /** @var list<array{ActorContextData, string}> */
     public array $calls = [];
 
     /**
@@ -45,7 +45,7 @@ final class ListedScopeCheck implements ApiActorScopeCheck
      */
     public function __construct(private readonly array $scopedPermissions) {}
 
-    public function allows(ActorContext $actor, string $permission): bool
+    public function allows(ActorContextData $actor, string $permission): bool
     {
         $this->calls[] = [$actor, $permission];
 
@@ -77,13 +77,13 @@ beforeEach(function (): void {
     Permission::create(['name' => FakePermissionEnum::CanEditUsers->value, 'guard_name' => 'web']);
     Role::create(['name' => 'super-admin', 'guard_name' => 'web']);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
-    $this->app->instance(AuthorizationResponder::class, new class implements AuthorizationResponder
+    $this->app->instance(AuthorizationResponderContract::class, new class implements AuthorizationResponderContract
     {
         public function forbidden(Request $request, string $permission): Response
         {
@@ -110,7 +110,7 @@ function requestAs(?SpatieUser $user): Request
 
 function passThroughPermissionMiddleware(Request $request, string ...$permissions): Response
 {
-    return app(EnsureUserHasPermission::class)->handle(
+    return app(EnsureUserHasPermissionMiddleware::class)->handle(
         $request,
         static fn (): Response => new Response('next'),
         ...$permissions,
@@ -125,9 +125,9 @@ function userWithPermissions(string ...$permissionNames): SpatieUser
     return $user;
 }
 
-function enterApiActor(?SpatieUser $owner): ActorContext
+function enterApiActor(?SpatieUser $owner): ActorContextData
 {
-    $actor = new ActorContext(ActorKind::ApiKey, $owner, 'key-uuid');
+    $actor = new ActorContextData(ActorKindEnum::ApiKey, $owner, 'key-uuid');
     AccessContext::enter($actor);
 
     return $actor;
@@ -159,7 +159,7 @@ it('limits an API actor whose owner is super-admin to its scopes', function (): 
     $owner->assignRole('super-admin');
     $actor = enterApiActor($owner);
     $scopeCheck = new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]);
-    $this->app->instance(ApiActorScopeCheck::class, $scopeCheck);
+    $this->app->instance(ApiActorScopeCheckContract::class, $scopeCheck);
 
     // The key request carries no Gate user: the owner comes from the actor.
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())->toBe('next')
@@ -173,7 +173,7 @@ it('gives an API actor of a super-admin owner the permission vocabulary within i
     $owner = userWithPermissions();
     $owner->assignRole('super-admin');
     enterApiActor($owner);
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
 
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())->toBe('next')
         ->and(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanEditUsers->value)->getContent())->toBe('forbidden:can-edit-users');
@@ -185,7 +185,7 @@ it('never gives a super-admin owner\'s API actor a permission outside the vocabu
     $owner = userWithPermissions();
     $owner->assignRole('super-admin');
     enterApiActor($owner);
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck(['can-purge-everything']));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck(['can-purge-everything']));
 
     expect(passThroughPermissionMiddleware(requestAs(null), 'can-purge-everything')->getContent())
         ->toBe('forbidden:can-purge-everything');
@@ -195,7 +195,7 @@ it('denies an API actor as soon as its owner stops being super-admin', function 
     $owner = userWithPermissions();
     $owner->assignRole('super-admin');
     enterApiActor($owner);
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
 
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())->toBe('next');
 
@@ -210,7 +210,7 @@ it('denies an API actor as soon as its owner stops being super-admin', function 
 it('denies an API actor as soon as its owner loses the permission (AC6)', function (): void {
     $owner = userWithPermissions(FakePermissionEnum::CanShowUsers->value);
     enterApiActor($owner);
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
 
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())->toBe('next');
 
@@ -231,8 +231,8 @@ it('denies an API actor when no scope check is bound', function (): void {
 });
 
 it('denies an API actor without an owner', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::PublicApi, null));
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::PublicApi, null));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
 
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())
         ->toBe('forbidden:can-show-users');
@@ -294,7 +294,7 @@ it('denies a user authenticated by a guard that is neither web nor API', functio
 it('denies a web request whose user is not the bound actor', function (): void {
     $boundUser = userWithPermissions();
     $requestUser = userWithPermissions(FakePermissionEnum::CanShowUsers->value);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $boundUser));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $boundUser));
 
     expect(passThroughPermissionMiddleware(requestAs($requestUser), FakePermissionEnum::CanShowUsers->value)->getContent())
         ->toBe('forbidden:can-show-users')
@@ -316,7 +316,7 @@ it('never counts the super-admin role\'s own permissions beyond the vocabulary f
     $owner = userWithPermissions('can-delete-users');
     $owner->assignRole($superAdminRole);
     enterApiActor($owner);
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([
         FakePermissionEnum::CanShowUsers->value,
         FakePermissionEnum::CanEditUsers->value,
         'can-delete-users',
@@ -344,10 +344,10 @@ function userWithGroupOnlyPermission(): SpatieUser
     $groupRole->givePermissionTo(FakePermissionEnum::CanShowUsers->value);
     $user = SpatieUser::query()->create(['email' => 'group-member@example.com']);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([$groupRole->id]);
-    app()->instance(GroupRoleSource::class, $groupRoles);
+    app()->instance(GroupRoleSourceContract::class, $groupRoles);
     app()->forgetInstance(EffectivePermissionResolver::class);
 
     return $user;
@@ -355,7 +355,7 @@ function userWithGroupOnlyPermission(): SpatieUser
 
 it('shows a group-only permission through can() in a web session (AC7)', function (): void {
     $user = userWithGroupOnlyPermission();
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $user));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
 
     expect(Gate::forUser($user)->allows(FakePermissionEnum::CanShowUsers->value))->toBeTrue()
         ->and(Gate::forUser($user)->allows(FakePermissionEnum::CanEditUsers->value))->toBeFalse();
@@ -364,13 +364,13 @@ it('shows a group-only permission through can() in a web session (AC7)', functio
 it('lets a group-only permission of the owner through on an API path, within the scopes (AC8)', function (): void {
     $owner = userWithGroupOnlyPermission();
     enterApiActor($owner);
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([FakePermissionEnum::CanShowUsers->value]));
 
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())->toBe('next')
         ->and(app(EffectivePermissionResolver::class)->isWithinOwnerCeiling($owner, FakePermissionEnum::CanShowUsers->value))->toBeTrue();
 
     // The same group grant outside the credential's scopes stays refused.
-    $this->app->instance(ApiActorScopeCheck::class, new ListedScopeCheck([]));
+    $this->app->instance(ApiActorScopeCheckContract::class, new ListedScopeCheck([]));
 
     expect(passThroughPermissionMiddleware(requestAs(null), FakePermissionEnum::CanShowUsers->value)->getContent())->toBe('forbidden:can-show-users');
 });

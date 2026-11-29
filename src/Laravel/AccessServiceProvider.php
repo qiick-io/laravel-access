@@ -19,18 +19,18 @@ use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
-use Qiick\Access\Console\CheckAccessCommand;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Console\Commands\CheckAccessCommand;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
-use Qiick\Access\Http\EnsureTwoFactorIsEnabled;
+use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Principals\UserDeletionGuard;
@@ -69,7 +69,7 @@ final class AccessServiceProvider extends ServiceProvider
         // Scoped so concurrent Octane requests do not share the sync save stack.
         $this->app->scoped(SpatieTeamQueueBoundary::class, SpatieTeamQueueBoundary::class);
 
-        $this->app->scoped(ActorResolver::class, function (Application $app): ActorResolver {
+        $this->app->scoped(ActorResolverContract::class, function (Application $app): ActorResolverContract {
             return new ContainerActorResolver(
                 $app->make(ConfigRepository::class),
                 $app->make(AuthFactory::class),
@@ -77,9 +77,9 @@ final class AccessServiceProvider extends ServiceProvider
             );
         });
 
-        $this->app->singleton(TeamContext::class, NoTeamContext::class);
+        $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
 
-        // Products enabling teams bind TeamContext to SpatieTeamContext; this
+        // Products enabling teams bind TeamContextContract to SpatieTeamContext; this
         // binding is what wires the resolver flush into switchTo() (C29).
         $this->app->bind(SpatieTeamContext::class, function (Application $app): SpatieTeamContext {
             return new SpatieTeamContext(
@@ -93,25 +93,25 @@ final class AccessServiceProvider extends ServiceProvider
             );
         });
 
-        // Scoped: it holds the TeamContext, which a product may bind scoped (#66).
+        // Scoped: it holds the TeamContextContract, which a product may bind scoped (#66).
         // An alias, so the boot checks can tell the package default from a
         // product binding without building the product's (binding drops it).
         $this->app->scoped(EloquentGroupRoleSource::class, function (Application $app): EloquentGroupRoleSource {
             return new EloquentGroupRoleSource(
                 $app->make(DatabaseManager::class),
-                $app->make(TeamContext::class),
+                $app->make(TeamContextContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
-        $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSource::class);
+        $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSourceContract::class);
 
-        $this->app->singleton(PermissionVocabulary::class, function (Application $app): PermissionVocabulary {
+        $this->app->singleton(PermissionVocabularyContract::class, function (Application $app): PermissionVocabularyContract {
             $config = $app->make(ConfigRepository::class);
             $enumClass = $config->get('access.permission_enum');
 
             if (! is_string($enumClass) || $enumClass === '') {
                 throw new RuntimeException(
-                    'Set access.permission_enum to your PermissionEnum class, or bind PermissionVocabulary yourself.',
+                    'Set access.permission_enum to your PermissionEnum class, or bind PermissionVocabularyContract yourself.',
                 );
             }
 
@@ -120,10 +120,10 @@ final class AccessServiceProvider extends ServiceProvider
 
         $this->app->scoped(EffectivePermissionResolver::class, function (Application $app): EffectivePermissionResolver {
             return new EffectivePermissionResolver(
-                $app->make(RoleCatalog::class),
-                $app->make(GroupRoleSource::class),
-                $app->make(PermissionVocabulary::class),
-                $app->make(TeamContext::class),
+                $app->make(RoleCatalogContract::class),
+                $app->make(GroupRoleSourceContract::class),
+                $app->make(PermissionVocabularyContract::class),
+                $app->make(TeamContextContract::class),
                 $app->make(PermissionRegistrar::class),
             );
         });
@@ -147,23 +147,23 @@ final class AccessServiceProvider extends ServiceProvider
             return new AccessBootChecks($app);
         });
 
-        // Scoped: it holds the scoped ActorResolver and the product's policy (#66).
-        $this->app->scoped(EnsureTwoFactorIsEnabled::class, function (Application $app): EnsureTwoFactorIsEnabled {
-            return new EnsureTwoFactorIsEnabled(
-                $app->make(ActorResolver::class),
-                $app->make(TwoFactorPolicy::class),
-                $app->make(TwoFactorResponder::class),
+        // Scoped: it holds the scoped ActorResolverContract and the product's policy (#66).
+        $this->app->scoped(EnsureTwoFactorIsEnabledMiddleware::class, function (Application $app): EnsureTwoFactorIsEnabledMiddleware {
+            return new EnsureTwoFactorIsEnabledMiddleware(
+                $app->make(ActorResolverContract::class),
+                $app->make(TwoFactorPolicyContract::class),
+                $app->make(TwoFactorResponderContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
 
-        // ActiveUsers is product-bound; resolving SuperAdminGuard fails closed until then.
+        // ActiveUsersContract is product-bound; resolving SuperAdminGuard fails closed until then.
         // Scoped like the resolver it holds: a singleton would keep the first
         // scope's resolver and its cached verdicts in a long-lived worker (#66).
         $this->app->scoped(SuperAdminGuard::class, function (Application $app): SuperAdminGuard {
             return new SuperAdminGuard(
                 $app->make(EffectivePermissionResolver::class),
-                $app->make(ActiveUsers::class),
+                $app->make(ActiveUsersContract::class),
                 $app->make(DatabaseManager::class),
             );
         });

@@ -6,9 +6,9 @@ signaculum-core → instituta-core → **externa-core** last → then
 
 Each product:
 
-1. Binds `ActorContext` after credential verification (`AccessContext::enter`).
-2. Binds `PermissionVocabulary`, `RoleCatalog`, `GroupRoleSource` (default
-   Eloquent), `TeamContext` (`NoTeamContext` today), the 2FA policy and
+1. Binds `ActorContextData` after credential verification (`AccessContext::enter`).
+2. Binds `PermissionVocabularyContract`, `RoleCatalogContract`, `GroupRoleSourceContract` (default
+   Eloquent), `TeamContextContract` (`NoTeamContext` today), the 2FA policy and
    responder, and the authorization responder.
 3. Sets `permission.register_permission_check_method` to `false` and
    `permission.events_enabled` to `true`.
@@ -27,7 +27,7 @@ available for explicit opt-in. The package never calls
 `Queue::createPayloadUsing(null)`, so other payload hooks (including Laravel's
 `illuminate:log:context`) keep working.
 
-Organisation-scoped work must call `TeamContext::switchTo(...)` itself inside
+Organisation-scoped work must call `TeamContextContract::switchTo(...)` itself inside
 the job (or middleware). Async workers start with a cleared Spatie team id so
 job 2 never inherits job 1; a sync-connection job nested under a request
 restores the request team afterwards and does not wipe it mid-request.
@@ -112,7 +112,7 @@ by writing rows directly; the `Principal` model is fully guarded.
   reactivate it after a restore. It deactivates owned principals and emits
   `PrincipalDeactivatedEvent` after commit so listeners can revoke credentials.
   Products with a custom `PrincipalDirectory` implement the same transition;
-- `deactivate($principal, DeactivationReason)`: deactivates the principal,
+- `deactivate($principal, DeactivationReasonEnum)`: deactivates the principal,
   unless it already is (an erased tombstone is never rewritten), and every
   active principal it owns, in one transaction. `PrincipalDeactivatedEvent` (with
   the owned ids) is dispatched after the surrounding transaction commits.
@@ -150,7 +150,7 @@ The principal UUIDs remain as tombstones for audit and credential references.
 The result reports counts only. `dryRun: true` previews those counts. After
 commit Access drops the subject's process-local permission and super-admin
 verdicts and emits `Qiick\Access\Events\SubjectErasedEvent` with the report.
-Access evaluates the product's `TwoFactorPolicy` on each check. The product
+Access evaluates the product's `TwoFactorPolicyContract` on each check. The product
 owns any cache its policy maintains, its activity records, and credential
 revocation. Keep the users, principals, group tables and Spatie grants on the
 default connection for the fleet eraser.
@@ -253,7 +253,7 @@ checks them, and `access:check` fails while `granted_by` is missing because
 erasure writes it.
 
 The resolver caches each decision for the request or job (C29 / AC6). It is
-cleared between requests and jobs, by `TeamContext::switchTo()`, by fresh
+cleared between requests and jobs, by `TeamContextContract::switchTo()`, by fresh
 checks, and for one user by Spatie's role and permission attach and detach
 events on that user. After the product writes `user_group_user` or
 `user_group_role`, soft-deletes or restores a group, or changes a role's
@@ -275,7 +275,7 @@ itself must use the default connection, or boot fails
 (`AccessBootChecks::assertGroupMemberModelOnTheGroupConnection()`), and its
 table must be the one `user_group_user.user_id` points at (`access.users_table`,
 else the user model's table), or boot fails too. A product that binds its own
-`GroupRoleSource` is not checked, and its factory is not built at boot. The package compares the declared
+`GroupRoleSourceContract` is not checked, and its factory is not built at boot. The package compares the declared
 names and never resolves where a connection points. Everything else gets no
 group roles: a subclass (a product with single-table inheritance sets
 `access.group_member_model` to the subclass it authenticates), a user of
@@ -345,7 +345,7 @@ global role) already is.
 
 `EffectivePermissionResolver` applies group role ids from instance groups,
 legacy unscoped groups, and organisation groups matching the current
-`TeamContext`. Super-admin via groups counts **only** `is_instance` groups
+`TeamContextContract`. Super-admin via groups counts **only** `is_instance` groups
 (C30). Under teams, only the **global** super-admin role (no
 `organisation_id` on the role) counts, whatever team the assignment was made
 in; a team-local role with the reserved name never mints an instance
@@ -353,10 +353,10 @@ super-admin, and the package refuses to save one. Group memberships count
 only for models on the table and connection of `access.group_member_model`
 (default `auth.providers.users.model`), so another guard's principal with the
 same id, a subclass with its own table included, inherits no group roles. With
-teams, bind `TeamContext` to `SpatieTeamContext` through the container
-(`singleton(TeamContext::class, SpatieTeamContext::class)`): that binding wires
+teams, bind `TeamContextContract` to `SpatieTeamContext` through the container
+(`singleton(TeamContextContract::class, SpatieTeamContext::class)`): that binding wires
 the resolver flush its constructor requires. `isDirectSuperAdmin()` is the same filter-off check for a **direct**
-role only — products use it with `TwoFactorPolicy::hasUsableFactor()` for
+role only — products use it with `TwoFactorPolicyContract::hasUsableFactor()` for
 break-glass (P6); the OIDC break-glass seam stays outside this package (R7).
 
 Product policies must use `EffectivePermissionResolver::isActorSuperAdmin($actor)`
@@ -376,16 +376,16 @@ $subject)` with the real policy subject and bind the verified API actor before
 the API check. Give the credential the ordinary scopes it needs to reach the
 policy so the test exercises the exception itself.
 
-Register `EnsureTwoFactorIsEnabled` on the web stack; exempt routes live in
-`access.two_factor.exempt_route_names`. Bind `ActiveUsers` and use
+Register `EnsureTwoFactorIsEnabledMiddleware` on the web stack; exempt routes live in
+`access.two_factor.exempt_route_names`. Bind `ActiveUsersContract` and use
 `SuperAdminGuard` for super-admin grant/revoke and last-admin protection.
 Demotion (or soft-delete / expiry) paths that bypass
 `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin` stay a product adoption
 checklist item — the package cannot see those call sites.
 Products must set `permission.register_permission_check_method` to `false` and
 `permission.events_enabled` to `true` before boot; the provider fails closed
-otherwise (R4, A1). Bind `RoleCatalog`, `TwoFactorPolicy`,
-`TwoFactorResponder` and `AuthorizationResponder` or boot fails (AC12).
+otherwise (R4, A1). Bind `RoleCatalogContract`, `TwoFactorPolicyContract`,
+`TwoFactorResponderContract` and `AuthorizationResponderContract` or boot fails (AC12).
 
 ## Permission middleware and FormRequest trait
 
@@ -395,7 +395,7 @@ product's own). Register it in `bootstrap/app.php`:
 ```php
 ->withMiddleware(function (Middleware $middleware): void {
     $middleware->alias([
-        'permission' => \Qiick\Access\Http\EnsureUserHasPermission::class,
+        'permission' => \Qiick\Access\Http\Middleware\EnsureUserHasPermissionMiddleware::class,
     ]);
 })
 ```
@@ -403,9 +403,9 @@ product's own). Register it in `bootstrap/app.php`:
 and gate route groups with `permission:<PermissionEnum value>`.
 `permission:a,b` requires **all** listed permissions; a route with none
 throws. Spatie's `a|b` and wildcard syntaxes are not supported: names match
-exactly, so they deny. In a FormRequest, `use AuthorizesWithPermission;` and
+exactly, so they deny. In a FormRequest, `use AuthorizesWithPermissionTrait;` and
 call `$this->authorizePermission(PermissionEnum::X->value)` from
-`authorize()`. Denials use the product `AuthorizationResponder` body in both.
+`authorize()`. Denials use the product `AuthorizationResponderContract` body in both.
 
 A web actor passes with the permission from the resolver, super-admin
 included, only when the request's guard is in `access.web_guards` (default
@@ -416,7 +416,7 @@ assigned permissions, or the vocabulary for an instance super-admin owner.
 Never the Gate bypass, and never permissions only attached to the
 super-admin role row. The
 scope half is the product's (or `qiick/laravel-api-keys`'s)
-`ApiActorScopeCheck` binding; with none bound, every API actor is denied.
+`ApiActorScopeCheckContract` binding; with none bound, every API actor is denied.
 
 **Classify every guard.** Boot fails unless each guard in `auth.guards` is in
 `access.web_guards` or `access.api_guards` (`ACCESS_API_GUARDS`, Sanctum's
@@ -457,7 +457,7 @@ on one whose ability it cannot read statically, and on dynamically named calls
 in Policies, and on any static `Gate::` method outside the known Gate API (a
 macro). It also flags role-only `isSuperAdmin()` and `isDirectSuperAdmin()`
 calls in Policies. For `hasRole()` and related methods, `roles->contains()`
-and the `role()` scope, it recognises the role name from `RoleCatalog`
+and the `role()` scope, it recognises the role name from `RoleCatalogContract`
 case-insensitively, including pipe lists with spaces, as well as catalog
 lookups and enum cases such as `SuperAdmin` or `SUPER_ADMIN`. Callable
 references to role predicates fail because the scanner cannot read the role
@@ -499,7 +499,7 @@ MariaDB or PostgreSQL.
 shadow comparison (design §9.2 step 6 and §9.4). Other products leave both
 switches at their defaults. Both are removed in v2.
 
-- Bind `Qiick\Access\Contracts\LegacyGateBefore` to the product's old
+- Bind `Qiick\Access\Contracts\LegacyGateBeforeContract` to the product's old
   `Gate::before` logic.
 - `access.use_package_gate` (`ACCESS_USE_PACKAGE_GATE`, default `true`)
   chooses which callback decides. The package still registers exactly one
@@ -523,7 +523,7 @@ switches at their defaults. Both are removed in v2.
   run the shadow again and recurse. The package fences its answer and its
   exceptions off from the decision, not its side effects.
 - Delete the product's own `Gate::before` registration when binding
-  `LegacyGateBefore`. The package registers exactly one callback (AC1) but
+  `LegacyGateBeforeContract`. The package registers exactly one callback (AC1) but
   cannot see or remove one the product still registers by hand; two would
   both run, and the shadow comparison would no longer describe production.
 - Both switches must be booleans (`true` / `false` in `.env`; `1` / `0` are

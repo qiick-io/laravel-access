@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /**
@@ -31,7 +32,7 @@ use Qiick\Access\Laravel\MigrationSettings;
  * @property int|null $created_by
  * @property Carbon|null $expires_at
  * @property Carbon|null $deactivated_at
- * @property DeactivationReason|null $deactivation_reason
+ * @property DeactivationReasonEnum|null $deactivation_reason
  * @property array<string, mixed>|null $metadata
  *
  * @api
@@ -61,7 +62,7 @@ class Principal extends Model
         return [
             'expires_at' => 'datetime',
             'deactivated_at' => 'datetime',
-            'deactivation_reason' => DeactivationReason::class,
+            'deactivation_reason' => DeactivationReasonEnum::class,
             'metadata' => 'array',
         ];
     }

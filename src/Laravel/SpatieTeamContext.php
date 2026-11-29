@@ -7,11 +7,11 @@ namespace Qiick\Access\Laravel;
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * TeamContext backed by Spatie's permissions team id (design §4.3 / C29).
+ * TeamContextContract backed by Spatie's permissions team id (design §4.3 / C29).
  * switchTo sets the team id, flushes Spatie's permission cache, unsets the
  * actor user's roles/permissions relations (AccessContext owner when bound,
  * otherwise the default guard user), and flushes the package resolver cache.
@@ -22,7 +22,7 @@ use Spatie\Permission\PermissionRegistrar;
  *
  * @api
  */
-final class SpatieTeamContext implements TeamContext
+final class SpatieTeamContext implements TeamContextContract
 {
     /**
      * The flush drops every resolver entry, not only the actor's: a warm entry

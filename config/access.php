@@ -5,8 +5,8 @@ use Qiick\Access\Principals\Principal;
 
 /*
  * Package defaults for qiick/laravel-access. Products publish this file and bind
- * the required contracts (RoleCatalog, TwoFactorPolicy, TwoFactorResponder,
- * AuthorizationResponder). See docs/reference-contracts.md.
+ * the required contracts (RoleCatalogContract, TwoFactorPolicyContract, TwoFactorResponderContract,
+ * AuthorizationResponderContract). See docs/reference-contracts.md.
  *
  * Spatie's `permission.register_permission_check_method` must be false; the
  * package provider fails at boot otherwise (design R4 / AC1).
@@ -20,7 +20,7 @@ return [
     |--------------------------------------------------------------------------
     |
     | Guard names that mark the current actor as an API actor when that guard
-    | is the default. Either this signal or a bound ActorContext of kind
+    | is the default. Either this signal or a bound ActorContextData of kind
     | ApiKey / OAuthGrant / PublicApi wins (design §3.3). Leave empty when the
     | product never calls Auth::shouldUse() for keys (externa REST).
     |
@@ -39,7 +39,7 @@ return [
     | Guard names of interactive web sessions. Every guard in auth.guards must
     | be listed here or in api_guards, or boot fails: a token guard classified
     | as neither would otherwise take the web path and reach the super-admin
-    | grant. EnsureUserHasPermission denies users of any other guard. Add a
+    | grant. EnsureUserHasPermissionMiddleware denies users of any other guard. Add a
     | product's own session guard here (for example Filament's panel guard),
     | comma-separated in ACCESS_WEB_GUARDS.
     |
@@ -156,7 +156,7 @@ return [
     | Two-factor exemption routes
     |--------------------------------------------------------------------------
     |
-    | Named routes skipped by EnsureTwoFactorIsEnabled. This is the only grace
+    | Named routes skipped by EnsureTwoFactorIsEnabledMiddleware. This is the only grace
     | (design R9). Products may append; they should not remove the defaults
     | without a dated decision.
     |
@@ -178,7 +178,7 @@ return [
     |--------------------------------------------------------------------------
     |
     | Design §9.2 step 6 / §9.4. use_package_gate = false lets the product's
-    | bound Qiick\Access\Contracts\LegacyGateBefore decide instead of
+    | bound Qiick\Access\Contracts\LegacyGateBeforeContract decide instead of
     | GateBefore; gate_shadow = true runs the other callback too and logs each
     | disagreement (ability, actor kind, credential UUID, argument types; no
     | secrets) on gate_shadow_log_channel (null: the default channel). Both

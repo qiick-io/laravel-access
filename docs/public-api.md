@@ -31,20 +31,27 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 
 ### `Qiick\Access\Contracts`
 
-- `ActiveUsers` (interface)
-- `ActorContext` (class)
-- `ActorKind` (enum)
-- `ActorResolver` (interface)
-- `ApiActorScopeCheck` (interface)
-- `AuthorizationResponder` (interface)
-- `GroupRoleSource` (interface)
-- `LegacyGateBefore` (interface)
-- `ListsAllGroupRoles` (interface)
-- `PermissionVocabulary` (interface)
-- `RoleCatalog` (interface)
-- `TeamContext` (interface)
-- `TwoFactorPolicy` (interface)
-- `TwoFactorResponder` (interface)
+- `ActiveUsersContract` (interface)
+- `ActorResolverContract` (interface)
+- `ApiActorScopeCheckContract` (interface)
+- `AuthorizationResponderContract` (interface)
+- `GroupRoleSourceContract` (interface)
+- `LegacyGateBeforeContract` (interface)
+- `ListsAllGroupRolesContract` (interface)
+- `PermissionVocabularyContract` (interface)
+- `RoleCatalogContract` (interface)
+- `TeamContextContract` (interface)
+- `TwoFactorPolicyContract` (interface)
+- `TwoFactorResponderContract` (interface)
+
+### `Qiick\Access\Data`
+
+- `ActorContextData` (class)
+
+### `Qiick\Access\Enums`
+
+- `ActorKindEnum` (enum)
+- `DeactivationReasonEnum` (enum)
 
 ### `Qiick\Access\Erasure`
 
@@ -58,14 +65,14 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `SubjectErasedEvent` (class)
 - `SuperAdminBypassWithheldEvent` (class)
 
-### `Qiick\Access\Http`
-
-- `EnsureTwoFactorIsEnabled` (class)
-- `EnsureUserHasPermission` (class)
-
 ### `Qiick\Access\Http\Concerns`
 
-- `AuthorizesWithPermission` (trait)
+- `AuthorizesWithPermissionTrait` (trait)
+
+### `Qiick\Access\Http\Middleware`
+
+- `EnsureTwoFactorIsEnabledMiddleware` (class)
+- `EnsureUserHasPermissionMiddleware` (class)
 
 ### `Qiick\Access\Laravel`
 
@@ -83,7 +90,6 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 
 ### `Qiick\Access\Principals`
 
-- `DeactivationReason` (enum)
 - `EloquentPrincipalDirectory` (class)
 - `Principal` (class)
 - `PrincipalCeiling` (class)
@@ -115,14 +121,14 @@ test named in [security-checklist.md](security-checklist.md).
   super-admin → grant; a vocabulary permission with **no arguments** that
   the resolver grants → grant; otherwise abstain. It never returns `false`.
   With `access.use_package_gate = false` (externa, until v2) the product's
-  `LegacyGateBefore` is the one registered callback instead; with
+  `LegacyGateBeforeContract` is the one registered callback instead; with
   `access.gate_shadow` the other one also runs and only logs.
 - **Super-admin stands alone** (decision
   [2026-11-26](decisions/2026-11-26-super-admin-key-ceiling.md), Excubia
   #474). `isSuperAdmin()` is false for a holder of super-admin and any other
   role, in any team, direct or through a live group. Such a holder keeps only
   the other roles, and `SuperAdminBypassWithheldEvent` is dispatched. With
-  teams on, a group source without `ListsAllGroupRoles` withholds every
+  teams on, a group source without `ListsAllGroupRolesContract` withholds every
   bypass. `SuperAdminGuard::isProtectedFrom()` protects both effective and
   scheduled instance super-admin assignments. `ExclusiveSuperAdmin::write()`
   locks every affected user and rolls back an unauthorised promotion or a
@@ -136,8 +142,8 @@ test named in [security-checklist.md](security-checklist.md).
   super-admin ceiling only (decision
   [2026-11-26](decisions/2026-11-26-super-admin-key-ceiling.md)). The
   ceiling is cached for the scope unless called with `fresh: true`. The
-  package's use sites (`EnsureUserHasPermission`,
-  `AuthorizesWithPermission`, `PrincipalCeiling::allows()`) always read it
+  package's use sites (`EnsureUserHasPermissionMiddleware`,
+  `AuthorizesWithPermissionTrait`, `PrincipalCeiling::allows()`) always read it
   fresh. The two middleware sites also intersect it with the credential's
   scopes.
 - **`PrincipalCeiling::allows($principal, $permission)`** checks the ceiling
@@ -168,7 +174,7 @@ test named in [security-checklist.md](security-checklist.md).
 - **Boot fails closed** on a missing required binding (AC12), Spatie's
   permission check method on or its events off (R4, A1), an unclassified
   guard, a connection that reports another name, an Eloquent group member
-  model on another connection while the package `GroupRoleSource` is bound
+  model on another connection while the package `GroupRoleSourceContract` is bound
   (#59), and an invalid `access.*` value (#60). Group roles of a member on
   another connection are refused at lookup time as well.
 
@@ -191,8 +197,8 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.principals.instance_types` | empty | Singleton instance-level types; read when the migration runs |
 | `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `user_group_user.granted_by`, `principals.user_id` and `principals.created_by`, and for the erasure check |
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
-| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabled` skips |
-| `access.use_package_gate` | `ACCESS_USE_PACKAGE_GATE`, `true` | Externa only, removed in v2: `false` lets `LegacyGateBefore` decide |
+| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
+| `access.use_package_gate` | `ACCESS_USE_PACKAGE_GATE`, `true` | Externa only, removed in v2: `false` lets `LegacyGateBeforeContract` decide |
 | `access.gate_shadow` | `ACCESS_GATE_SHADOW`, `false` | Externa only, removed in v2: also run the other callback and log disagreements |
 | `access.gate_shadow_log_channel` | `ACCESS_GATE_SHADOW_LOG_CHANNEL`, null (default channel) | Externa only, removed in v2: the shadow log channel |
 
@@ -222,9 +228,9 @@ themselves (see [adoption.md](adoption.md)).
 
 | Class | Use |
 | --- | --- |
-| `Http\EnsureUserHasPermission` | `->middleware(EnsureUserHasPermission::class.':<permission>')` on routes |
-| `Http\EnsureTwoFactorIsEnabled` | On the web stack; skips `access.two_factor.exempt_route_names` |
-| `Http\Concerns\AuthorizesWithPermission` | FormRequest `authorize()` with the same decision |
+| `Http\Middleware\EnsureUserHasPermissionMiddleware` | `->middleware(EnsureUserHasPermissionMiddleware::class.':<permission>')` on routes |
+| `Http\Middleware\EnsureTwoFactorIsEnabledMiddleware` | On the web stack; skips `access.two_factor.exempt_route_names` |
+| `Http\Concerns\AuthorizesWithPermissionTrait` | FormRequest `authorize()` with the same decision |
 | `Rules\ExclusiveSuperAdminRoleRule` | Role list validation: super-admin never combined with another role |
 
 ## Events and exceptions
@@ -263,7 +269,7 @@ package never creates or alters them. Products own the columns they add to
 ## Error codes
 
 The package defines no HTTP error codes: denials go through the product's
-`AuthorizationResponder` and `TwoFactorResponder`.
+`AuthorizationResponderContract` and `TwoFactorResponderContract`.
 
 ## Deprecation policy
 

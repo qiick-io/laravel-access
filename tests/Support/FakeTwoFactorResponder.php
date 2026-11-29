@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Http\Request;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * TwoFactorResponder stub so AccessServiceProvider boot checks pass in Testbench.
+ * TwoFactorResponderContract stub so AccessServiceProvider boot checks pass in Testbench.
  */
-final class FakeTwoFactorResponder implements TwoFactorResponder
+final class FakeTwoFactorResponder implements TwoFactorResponderContract
 {
     public function enrol(Request $request): Response
     {

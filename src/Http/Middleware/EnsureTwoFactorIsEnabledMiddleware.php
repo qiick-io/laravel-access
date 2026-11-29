@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Http;
+namespace Qiick\Access\Http\Middleware;
 
 use Closure;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -21,12 +21,12 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * @api
  */
-final class EnsureTwoFactorIsEnabled
+final class EnsureTwoFactorIsEnabledMiddleware
 {
     public function __construct(
-        private readonly ActorResolver $actors,
-        private readonly TwoFactorPolicy $policy,
-        private readonly TwoFactorResponder $responder,
+        private readonly ActorResolverContract $actors,
+        private readonly TwoFactorPolicyContract $policy,
+        private readonly TwoFactorResponderContract $responder,
         private readonly ConfigRepository $config,
     ) {}
 

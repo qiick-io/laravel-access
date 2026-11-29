@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Laravel;
 
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 
 /**
- * Default TeamContext when Spatie teams are off (all four products today).
+ * Default TeamContextContract when Spatie teams are off (all four products today).
  * switchTo is a no-op: there is no organisation id to track (design §4.3).
  *
  * @api
  */
-final class NoTeamContext implements TeamContext
+final class NoTeamContext implements TeamContextContract
 {
     public function currentId(): string|int|null
     {

@@ -5,9 +5,9 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\ActorResolver;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\ActorPayloadStamper;
 use Qiick\Access\Laravel\CarriesActorContext;
@@ -26,7 +26,7 @@ afterEach(function (): void {
 it('restores the request API actor after a sync nested job', function (): void {
     Gate::before(function () {
         // Stand-in for GateBefore step 2: abstain for API actors.
-        if (app(ActorResolver::class)->current()->isApiActor()) {
+        if (app(ActorResolverContract::class)->current()->isApiActor()) {
             return null;
         }
 
@@ -34,16 +34,16 @@ it('restores the request API actor after a sync nested job', function (): void {
     });
     Gate::define('probe-ability', fn () => false);
 
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'request-cred'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request-cred'));
 
     dispatch_sync(new CaptureActorJob);
 
     expect(CaptureActorJob::$captures)->toHaveCount(1)
         ->and(CaptureActorJob::$captures[0]['kind'])->toBe('api_key')
         ->and(CaptureActorJob::$captures[0]['uuid'])->toBe('request-cred')
-        ->and(AccessContext::current()?->kind)->toBe(ActorKind::ApiKey)
+        ->and(AccessContext::current()?->kind)->toBe(ActorKindEnum::ApiKey)
         ->and(AccessContext::current()?->credentialUuid)->toBe('request-cred')
-        ->and(app(ActorResolver::class)->current()->isApiActor())->toBeTrue()
+        ->and(app(ActorResolverContract::class)->current()->isApiActor())->toBeTrue()
         // After the sync job, a Gate check must still see the API actor (abstain → false).
         ->and(Gate::allows('probe-ability'))->toBeFalse();
 });
@@ -51,7 +51,7 @@ it('restores the request API actor after a sync nested job', function (): void {
 it('restores the request API actor when a job runs on the sync queue connection', function (): void {
     config()->set('queue.default', 'sync');
 
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'sync-conn-cred'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'sync-conn-cred'));
 
     CaptureActorJob::dispatch();
 
@@ -59,23 +59,23 @@ it('restores the request API actor when a job runs on the sync queue connection'
         ->and(CaptureActorJob::$captures[0]['kind'])->toBe('api_key')
         ->and(CaptureActorJob::$captures[0]['uuid'])->toBe('sync-conn-cred')
         ->and(AccessContext::current()?->credentialUuid)->toBe('sync-conn-cred')
-        ->and(app(ActorResolver::class)->current()->isApiActor())->toBeTrue();
+        ->and(app(ActorResolverContract::class)->current()->isApiActor())->toBeTrue();
 });
 
 it('restores the request API actor when CarriesActorContext middleware is used', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'request-cred'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request-cred'));
 
     $job = (new CaptureActorJob)->through([
-        new CarriesActorContext(ActorKind::ApiKey, 'request-cred'),
+        new CarriesActorContext(ActorKindEnum::ApiKey, 'request-cred'),
     ]);
     dispatch_sync($job);
 
     expect(AccessContext::current()?->credentialUuid)->toBe('request-cred')
-        ->and(app(ActorResolver::class)->current()->isApiActor())->toBeTrue();
+        ->and(app(ActorResolverContract::class)->current()->isApiActor())->toBeTrue();
 });
 
 it('does not leak an API actor from job A to job B on the same worker', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'job-a'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'job-a'));
     dispatch_sync(new CaptureActorJob);
 
     AccessContext::clear();
@@ -114,7 +114,7 @@ it('stamps the API actor into the database queue payload at dispatch', function 
         $table->unsignedInteger('created_at');
     });
 
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'stamped-cred'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'stamped-cred'));
     CaptureActorJob::dispatch();
 
     $row = app('db')->table('jobs')->first();
@@ -156,7 +156,7 @@ it('keeps illuminate log context next to the actor stamp in the job payload', fu
         'illuminate:log:context' => ['request_id' => 'abc-123'],
     ]);
 
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'with-log-context'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'with-log-context'));
     CaptureActorJob::dispatch();
 
     $row = app('db')->table('jobs')->first();
@@ -193,7 +193,7 @@ it('re-binds the stamped API actor when a database queue worker runs the job (AC
         $table->unsignedInteger('created_at');
     });
 
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'db-queue-cred'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'db-queue-cred'));
     CaptureActorJob::dispatch();
     AccessContext::clear();
 

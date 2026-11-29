@@ -9,11 +9,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\SuperAdminGuard;
 use Spatie\Permission\PermissionRegistrar;
@@ -88,7 +88,7 @@ final class GuardRaceRole extends Model
     protected $guarded = [];
 }
 
-final class GuardRaceActiveUsers implements ActiveUsers
+final class GuardRaceActiveUsers implements ActiveUsersContract
 {
     public function query(): Builder
     {
@@ -126,18 +126,18 @@ function seedTwoSuperAdmins(): array
 
 function makeConcurrencyGuard(): SuperAdminGuard
 {
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
 
-    $vocabulary = Mockery::mock(PermissionVocabulary::class);
+    $vocabulary = Mockery::mock(PermissionVocabularyContract::class);
     $vocabulary->shouldReceive('all')->andReturn([]);
     $vocabulary->shouldReceive('isPermission')->andReturn(false);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn(null);
 
     $registrar = Mockery::mock(PermissionRegistrar::class);

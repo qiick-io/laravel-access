@@ -8,9 +8,9 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Erasure\AccessEraser;
 use Qiick\Access\Events\SubjectErasedEvent;
-use Qiick\Access\Principals\DeactivationReason;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Tests\Support\SpatieUser;
@@ -22,7 +22,7 @@ it('erases only the selected organisation and keeps the product user row', funct
     $directory = app(PrincipalDirectory::class);
     $member = $directory->forMember($user, $organisationId);
     $otherMember = $directory->forMember($user, (string) Str::uuid());
-    $directory->deactivate($member, DeactivationReason::Offboarded);
+    $directory->deactivate($member, DeactivationReasonEnum::Offboarded);
     $offboardedAt = $member->refresh()->deactivated_at;
     $this->travel(30)->days();
 
@@ -153,7 +153,7 @@ it('scrubs a snapshotted principal and a separate creator reference', function (
     $member = $directory->forMember($user, $organisationId);
     $snapshotted = $directory->createService('agent', $organisationId, 'Subject agent', $member, metadata: ['note' => 'Subject agent']);
     $owned = $directory->createService('agent', $organisationId, 'Inactive agent', $member);
-    $directory->deactivate($owned, DeactivationReason::Admin);
+    $directory->deactivate($owned, DeactivationReasonEnum::Admin);
     $deactivatedAt = $owned->refresh()->deactivated_at;
     $this->travel(1)->minutes();
     $shared = $directory->createService('service', $organisationId, 'Shared service', null, $user);
@@ -162,9 +162,9 @@ it('scrubs a snapshotted principal and a separate creator reference', function (
 
     expect($report->stores['principals']['anonymised'])->toBe(4)
         ->and($snapshotted->refresh()->metadata)->toBeNull()
-        ->and($snapshotted->deactivation_reason)->toBe(DeactivationReason::Erased)
+        ->and($snapshotted->deactivation_reason)->toBe(DeactivationReasonEnum::Erased)
         ->and($directory->isActive($snapshotted->id))->toBeFalse()
-        ->and($owned->refresh()->deactivation_reason)->toBe(DeactivationReason::Admin)
+        ->and($owned->refresh()->deactivation_reason)->toBe(DeactivationReasonEnum::Admin)
         ->and($owned->deactivated_at->equalTo($deactivatedAt))->toBeTrue()
         ->and($owned->owner_principal_id)->toBeNull()
         ->and($shared->refresh()->created_by)->toBeNull()

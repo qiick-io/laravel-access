@@ -6,14 +6,14 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\Testing\TrustApiGuardInConsole;
@@ -22,7 +22,7 @@ use Qiick\Access\Tests\Support\PermissionedFakeUser;
 use Qiick\Access\Tests\Support\StaleRoleSuperAdmin;
 use Spatie\Permission\PermissionRegistrar;
 
-function activeUsersReturning(array $users): ActiveUsers
+function activeUsersReturning(array $users): ActiveUsersContract
 {
     $builder = Mockery::mock(Builder::class);
     $builder->shouldReceive('lockForUpdate')->andReturnSelf();
@@ -33,7 +33,7 @@ function activeUsersReturning(array $users): ActiveUsers
         }
     });
 
-    $activeUsers = Mockery::mock(ActiveUsers::class);
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
     $activeUsers->shouldReceive('query')->andReturn($builder);
 
     return $activeUsers;
@@ -41,18 +41,18 @@ function activeUsersReturning(array $users): ActiveUsers
 
 function resolverForGuardUsers(): EffectivePermissionResolver
 {
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
 
-    $vocabulary = Mockery::mock(PermissionVocabulary::class);
+    $vocabulary = Mockery::mock(PermissionVocabularyContract::class);
     $vocabulary->shouldReceive('all')->andReturn([]);
     $vocabulary->shouldReceive('isPermission')->andReturn(false);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn(null);
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
@@ -87,14 +87,14 @@ it('protects a super-admin target from a non-super-admin actor', function (): vo
         ->and($guard->isProtectedFrom(null, $admin))->toBeTrue();
 });
 
-it('protects a super-admin target from an API actor whose owner is a super-admin', function (ActorKind $kind): void {
+it('protects a super-admin target from an API actor whose owner is a super-admin', function (ActorKindEnum $kind): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
     $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
-    AccessContext::enter(new ActorContext($kind, $admin));
+    AccessContext::enter(new ActorContextData($kind, $admin));
 
     expect($guard->canManageSuperAdmins($admin))->toBeFalse()
         ->and($guard->isProtectedFrom($admin, $admin))->toBeTrue();
-})->with([ActorKind::ApiKey, ActorKind::OAuthGrant, ActorKind::PublicApi]);
+})->with([ActorKindEnum::ApiKey, ActorKindEnum::OAuthGrant, ActorKindEnum::PublicApi]);
 
 it('honours the API guard signal even without a bound API context', function (): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
@@ -112,11 +112,11 @@ it('honours the API guard signal even without a bound API context', function ():
 it('refuses super-admin authority when a different user is bound to the actor', function (): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
     $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, new PermissionedFakeUser(2)));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, new PermissionedFakeUser(2)));
 
     expect($guard->canManageSuperAdmins($admin))->toBeFalse();
 
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, new PermissionedFakeUser(1)));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, new PermissionedFakeUser(1)));
 
     expect($guard->canManageSuperAdmins($admin))->toBeTrue();
 });

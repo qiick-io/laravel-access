@@ -6,7 +6,7 @@ namespace Qiick\Access\Principals;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Foundation\Application;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\MigrationSettings;
 
@@ -54,7 +54,7 @@ final class PrincipalCeiling
         }
 
         [$user, $organisationId] = $owningUser;
-        $teams = $this->app->make(TeamContext::class);
+        $teams = $this->app->make(TeamContextContract::class);
         $previousTeamId = $teams->currentId();
         $teams->switchTo($organisationId);
 

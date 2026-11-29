@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use LogicException;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
@@ -47,7 +48,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             ['name' => $this->displayName($user)],
         ));
 
-        if ($principal->deactivation_reason === DeactivationReason::Erased) {
+        if ($principal->deactivation_reason === DeactivationReasonEnum::Erased) {
             throw new LogicException('The principal was erased and cannot be reactivated; a new principal needs a new decision (C17).');
         }
 
@@ -55,7 +56,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         // or expiry deactivation outlives the next login (review N7). The
         // conditional update cannot undo an erasure committed meanwhile.
         $this->query()->whereKey($principal->id)
-            ->where('deactivation_reason', DeactivationReason::Offboarded->value)
+            ->where('deactivation_reason', DeactivationReasonEnum::Offboarded->value)
             ->update(['deactivated_at' => null, 'deactivation_reason' => null]);
 
         return $this->announceIfCreated($principal->refresh());
@@ -122,16 +123,16 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     public function markErased(Principal $principal): void
     {
-        $this->deactivatePrincipal($principal, DeactivationReason::Erased, shouldMarkErased: true);
+        $this->deactivatePrincipal($principal, DeactivationReasonEnum::Erased, shouldMarkErased: true);
     }
 
-    public function deactivate(Principal $principal, DeactivationReason $reason): void
+    public function deactivate(Principal $principal, DeactivationReasonEnum $reason): void
     {
         $this->deactivatePrincipal($principal, $reason, shouldMarkErased: false);
     }
 
     /** Apply the state transition and ownership cascade on the same connection. */
-    private function deactivatePrincipal(Principal $principal, DeactivationReason $reason, bool $shouldMarkErased): void
+    private function deactivatePrincipal(Principal $principal, DeactivationReasonEnum $reason, bool $shouldMarkErased): void
     {
         // On the principal model's connection, so the cascade is atomic where
         // the rows live, not on the default connection.
@@ -149,7 +150,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
                 $deactivatedAt = $storedPrincipal->deactivated_at;
                 $principalQuery->where(function (Builder $query): void {
-                    $query->whereNull('deactivation_reason')->orWhere('deactivation_reason', '!=', DeactivationReason::Erased->value);
+                    $query->whereNull('deactivation_reason')->orWhere('deactivation_reason', '!=', DeactivationReasonEnum::Erased->value);
                 });
             } else {
                 $principalQuery->whereNull('deactivated_at');
@@ -199,7 +200,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         });
 
         foreach ($erased as [$principal, $ownedIds]) {
-            $this->events->dispatch(new PrincipalDeactivatedEvent($principal, DeactivationReason::Erased, $ownedIds));
+            $this->events->dispatch(new PrincipalDeactivatedEvent($principal, DeactivationReasonEnum::Erased, $ownedIds));
         }
     }
 
@@ -235,7 +236,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         foreach ($principals as $principal) {
-            if (! $this->scrubPrincipal($principal, $userId, DeactivationReason::Erased, $isDryRun)) {
+            if (! $this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
                 continue;
             }
 
@@ -253,7 +254,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             ->orderBy('id')->lockForUpdate()->get();
 
         foreach ($ownedPrincipals as $principal) {
-            if ($this->scrubPrincipal($principal, $userId, DeactivationReason::OwnerDeactivated, $isDryRun)) {
+            if ($this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::OwnerDeactivated, $isDryRun)) {
                 $anonymised++;
             }
         }
@@ -269,9 +270,9 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     }
 
     /** Writes a tombstone without model events that could expose the original fields. */
-    private function scrubPrincipal(Principal $principal, int|string $userId, DeactivationReason $reason, bool $isDryRun): bool
+    private function scrubPrincipal(Principal $principal, int|string $userId, DeactivationReasonEnum $reason, bool $isDryRun): bool
     {
-        $isSubject = $reason === DeactivationReason::Erased;
+        $isSubject = $reason === DeactivationReasonEnum::Erased;
         $principal->forceFill([
             'owner_principal_id' => null,
             'name' => $isSubject ? 'Erased user' : 'Erased owner',
@@ -356,7 +357,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
         $this->query()->whereIn('id', $ownedIds)->whereNull('deactivated_at')->update([
             'deactivated_at' => now(),
-            'deactivation_reason' => DeactivationReason::OwnerDeactivated->value,
+            'deactivation_reason' => DeactivationReasonEnum::OwnerDeactivated->value,
         ]);
 
         return $ownedIds;

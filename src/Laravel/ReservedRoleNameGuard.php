@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Laravel;
 
 use Illuminate\Database\Eloquent\Model;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use RuntimeException;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -22,7 +22,7 @@ use Spatie\Permission\PermissionRegistrar;
 final class ReservedRoleNameGuard
 {
     public function __construct(
-        private readonly RoleCatalog $roleCatalog,
+        private readonly RoleCatalogContract $roleCatalog,
         private readonly PermissionRegistrar $registrar,
     ) {}
 

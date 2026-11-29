@@ -7,8 +7,8 @@ namespace Qiick\Access;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Collection;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\TwoFactorPolicy;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Throwable;
 
 /**
@@ -16,9 +16,9 @@ use Throwable;
  * would leave zero active super-admins (completeness review §3.5 / A7).
  *
  * Counts through {@see EffectivePermissionResolver::isSuperAdmin()} (direct and
- * group), scoped to {@see ActiveUsers}. Break-glass local sign-in stays in
+ * group), scoped to {@see ActiveUsersContract}. Break-glass local sign-in stays in
  * products / laravel-oidc (R7); they combine {@see EffectivePermissionResolver::isDirectSuperAdmin()}
- * with {@see TwoFactorPolicy::hasUsableFactor()}.
+ * with {@see TwoFactorPolicyContract::hasUsableFactor()}.
  *
  * `wouldLeaveNoActiveSuperAdmin` takes `SELECT … FOR UPDATE` locks on the
  * active-user set so concurrent demotions cannot both commit to zero (B1), and
@@ -30,7 +30,7 @@ final class SuperAdminGuard
 {
     public function __construct(
         private readonly EffectivePermissionResolver $resolver,
-        private readonly ActiveUsers $activeUsers,
+        private readonly ActiveUsersContract $activeUsers,
         private readonly DatabaseManager $database,
     ) {}
 

@@ -11,7 +11,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @api
  */
-interface TwoFactorPolicy
+interface TwoFactorPolicyContract
 {
     public function isRequired(Authenticatable $user): bool;
 

@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\ActorPayloadStamper;
 
@@ -20,13 +20,13 @@ it('stamps an empty array when no actor is bound', function (): void {
 });
 
 it('stamps an empty array for a non-API actor', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, null));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
 
     expect((new ActorPayloadStamper)->stamp())->toBe([]);
 });
 
 it('stamps kind and credential UUID for an API actor', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'stamp-uuid'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'stamp-uuid'));
 
     expect((new ActorPayloadStamper)->stamp())->toBe([
         ActorPayloadStamper::PAYLOAD_KEY => [
@@ -45,8 +45,8 @@ it('rebuilds an API actor from a stamped payload', function (): void {
         ],
     ]);
 
-    expect($actor)->toBeInstanceOf(ActorContext::class)
-        ->and($actor->kind)->toBe(ActorKind::OAuthGrant)
+    expect($actor)->toBeInstanceOf(ActorContextData::class)
+        ->and($actor->kind)->toBe(ActorKindEnum::OAuthGrant)
         ->and($actor->credentialUuid)->toBe('from-payload')
         ->and($actor->isApiActor())->toBeTrue();
 });
@@ -71,7 +71,7 @@ it('ignores a non-string credential UUID in the stamp', function (): void {
         ],
     ]);
 
-    expect($actor)->toBeInstanceOf(ActorContext::class)
+    expect($actor)->toBeInstanceOf(ActorContextData::class)
         ->and($actor->credentialUuid)->toBeNull();
 });
 
@@ -84,7 +84,7 @@ it('treats sync as nested and other connections as async', function (): void {
 });
 
 it('beginJob and endJob on a sync connection nest under the request actor', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, null, 'request'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request'));
     $stamper = new ActorPayloadStamper;
 
     $stamper->beginJob([
@@ -102,7 +102,7 @@ it('beginJob and endJob on a sync connection nest under the request actor', func
 });
 
 it('beginJob and endJob on an async connection replace the worker store', function (): void {
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, null));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
     $stamper = new ActorPayloadStamper;
 
     $stamper->beginJob([

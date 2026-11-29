@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Testing\DirectPermissionCheckScanner;
 use Qiick\Access\Tests\Support\FakeIntPermissionEnum;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
@@ -540,7 +540,7 @@ it('allows actor-aware authority, protected targets and ordinary roles in Polici
 });
 
 it('reads the configured super-admin role name from the product catalog', function (): void {
-    app()->instance(RoleCatalog::class, new class implements RoleCatalog
+    app()->instance(RoleCatalogContract::class, new class implements RoleCatalogContract
     {
         public function superAdminRoleName(): string
         {

@@ -8,7 +8,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PhpToken;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -90,7 +90,7 @@ final class DirectPermissionCheckScanner
 
         $this->permissionEnumClass = strtolower(ltrim($permissionEnumClass, '\\'));
         $this->permissionNames = $permissionNames;
-        $this->superAdminRoleName = strtolower(trim(app(RoleCatalog::class)->superAdminRoleName()));
+        $this->superAdminRoleName = strtolower(trim(app(RoleCatalogContract::class)->superAdminRoleName()));
         $this->today = $today ?? new DateTimeImmutable('today');
         $this->inertiaShareSite = strtolower(ltrim($inertiaShareClass, '\\')).'::share';
     }

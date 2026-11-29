@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Console;
+namespace Qiick\Access\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\DatabaseManager;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Laravel\AccessBootChecks;
@@ -49,7 +49,7 @@ final class CheckAccessCommand extends Command
             $exclusive = $this->getLaravel()->make(ExclusiveSuperAdmin::class);
 
             if (! $exclusive->listsEveryHolder()) {
-                $problems[] = 'Super-admins through the groups of the bound GroupRoleSource cannot be listed, so a mixed holder may go unreported; check them in the product.';
+                $problems[] = 'Super-admins through the groups of the bound GroupRoleSourceContract cannot be listed, so a mixed holder may go unreported; check them in the product.';
             }
 
             foreach ($exclusive->listsEveryHolder() ? $exclusive->mixedHolderIds() : [] as $id) {
@@ -93,7 +93,7 @@ final class CheckAccessCommand extends Command
 
         // Required when the package migrates them or its own source reads
         // them (Externa 1.x owns the same tables with the migrations off);
-        // a product GroupRoleSource keeps its own store.
+        // a product GroupRoleSourceContract keeps its own store.
         $hasPackageGroupSource = $this->readsPackageGroupTables();
 
         if ($config->get('access.migrations.groups') === true || $hasPackageGroupSource) {
@@ -144,7 +144,7 @@ final class CheckAccessCommand extends Command
     private function readsPackageGroupTables(): bool
     {
         try {
-            return $this->getLaravel()->make(GroupRoleSource::class) instanceof EloquentGroupRoleSource;
+            return $this->getLaravel()->make(GroupRoleSourceContract::class) instanceof EloquentGroupRoleSource;
         } catch (Throwable) {
             return false;
         }

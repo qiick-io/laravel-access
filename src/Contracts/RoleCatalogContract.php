@@ -9,7 +9,7 @@ namespace Qiick\Access\Contracts;
  *
  * @api
  */
-interface RoleCatalog
+interface RoleCatalogContract
 {
     /** 'super-admin' in all four products today. */
     public function superAdminRoleName(): string;

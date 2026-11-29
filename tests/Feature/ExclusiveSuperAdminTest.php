@@ -10,9 +10,9 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
 use Qiick\Access\ExclusiveSuperAdmin;
@@ -75,10 +75,10 @@ function directRoles(SpatieUser $user): array
 function groupRolesAre(array $instance = [], array $elsewhere = []): void
 {
     $ids = fn (array $names): array => Role::query()->whereIn('name', $names)->pluck('id')->all();
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     $groupRoles->shouldReceive('roleIdsFor', 'instanceRoleIdsFor')->andReturn($ids($instance));
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturn($ids([...$instance, ...$elsewhere]));
-    app()->scoped(GroupRoleSource::class, fn (): GroupRoleSource => $groupRoles);
+    app()->scoped(GroupRoleSourceContract::class, fn (): GroupRoleSourceContract => $groupRoles);
     app()->forgetScopedInstances();
 }
 
@@ -167,7 +167,7 @@ it('names the user in the exception', function (): void {
 
 function bindActiveUsers(): void
 {
-    app()->instance(ActiveUsers::class, Mockery::mock(ActiveUsers::class));
+    app()->instance(ActiveUsersContract::class, Mockery::mock(ActiveUsersContract::class));
     app()->forgetScopedInstances();
 }
 
@@ -229,10 +229,10 @@ function usePackageGroupsForExclusiveWrites(): void
     $migration = require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php';
     $migration->up();
 
-    app()->scoped(GroupRoleSource::class, fn (): GroupRoleSource => app()->build(EloquentGroupRoleSource::class));
+    app()->scoped(GroupRoleSourceContract::class, fn (): GroupRoleSourceContract => app()->build(EloquentGroupRoleSource::class));
     app()->forgetScopedInstances();
     bindActiveUsers();
-    expect(app(GroupRoleSource::class))->toBeInstanceOf(EloquentGroupRoleSource::class);
+    expect(app(GroupRoleSourceContract::class))->toBeInstanceOf(EloquentGroupRoleSource::class);
 }
 
 it('rolls a shared group write back for every member when one member breaks the rule', function (): void {

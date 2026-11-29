@@ -8,7 +8,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 
 /**
  * Sets the Spatie team id during handle so a following job can prove isolation.
@@ -23,7 +23,7 @@ final class SwitchTeamJob implements ShouldQueue
         public string $teamId,
     ) {}
 
-    public function handle(TeamContext $teamContext): void
+    public function handle(TeamContextContract $teamContext): void
     {
         $teamContext->switchTo($this->teamId);
     }

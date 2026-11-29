@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Testing\TrustApiGuardInConsole;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
@@ -17,10 +17,10 @@ use Qiick\Access\Tests\Support\PermissionedFakeUser;
  */
 
 beforeEach(function (): void {
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetScopedInstances();
 
     // PHPUnit runs in the console, where the guard signal is otherwise ignored.

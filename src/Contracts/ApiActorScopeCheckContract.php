@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Contracts;
 
+use Qiick\Access\Data\ActorContextData;
+
 /**
  * Whether an API actor's credential scopes cover a permission. Implemented by
  * the product or qiick/laravel-api-keys; the package holds no scope model.
@@ -15,7 +17,7 @@ namespace Qiick\Access\Contracts;
  *
  * @api
  */
-interface ApiActorScopeCheck
+interface ApiActorScopeCheckContract
 {
-    public function allows(ActorContext $actor, string $permission): bool;
+    public function allows(ActorContextData $actor, string $permission): bool;
 }

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Events;
 
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
-use Qiick\Access\Principals\DeactivationReason;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Principals\Principal;
 
 /**
@@ -24,7 +24,7 @@ final class PrincipalDeactivatedEvent implements ShouldDispatchAfterCommit
      */
     public function __construct(
         public readonly Principal $principal,
-        public readonly DeactivationReason $reason,
+        public readonly DeactivationReasonEnum $reason,
         public readonly array $ownedIds,
     ) {}
 }

@@ -9,12 +9,12 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Spatie\Permission\PermissionRegistrar;
@@ -64,10 +64,10 @@ final class EffectivePermissionResolver
     private array $withheldReported = [];
 
     public function __construct(
-        private readonly RoleCatalog $roleCatalog,
-        private readonly GroupRoleSource $groupRoles,
-        private readonly PermissionVocabulary $vocabulary,
-        private readonly TeamContext $teamContext,
+        private readonly RoleCatalogContract $roleCatalog,
+        private readonly GroupRoleSourceContract $groupRoles,
+        private readonly PermissionVocabularyContract $vocabulary,
+        private readonly TeamContextContract $teamContext,
         private readonly PermissionRegistrar $registrar,
     ) {}
 
@@ -100,7 +100,7 @@ final class EffectivePermissionResolver
             return false;
         }
 
-        $context = app(ActorResolver::class)->current();
+        $context = app(ActorResolverContract::class)->current();
 
         return ! $context->isApiActor()
             && ($context->user === null || $this->isSamePrincipal($context->user, $actor))
@@ -161,7 +161,7 @@ final class EffectivePermissionResolver
     /**
      * Direct Spatie assignment of the super-admin role only (no group path),
      * with the team filter off (C30 / P6). Break-glass policies in products use
-     * this with TwoFactorPolicy::hasUsableFactor(); group-only super-admins are
+     * this with TwoFactorPolicyContract::hasUsableFactor(); group-only super-admins are
      * not break-glass eligible (Q3).
      */
     public function isDirectSuperAdmin(Authenticatable $user): bool
@@ -376,7 +376,7 @@ final class EffectivePermissionResolver
      */
     private function holdsOtherRoles(Authenticatable $user, bool $shouldIncludeScheduledRoles = false): bool
     {
-        if (! $this->groupRoles instanceof ListsAllGroupRoles && $this->registrar->teams) {
+        if (! $this->groupRoles instanceof ListsAllGroupRolesContract && $this->registrar->teams) {
             // Organisation groups the source cannot list may hold other
             // roles, so the user cannot be proved alone: fail closed.
             return true;
@@ -387,7 +387,7 @@ final class EffectivePermissionResolver
         $scheduledRoleIds = $shouldIncludeScheduledRoles && $this->groupRoles instanceof EloquentGroupRoleSource
             ? $this->groupRoles->scheduledRoleIdsFor($user)
             : [];
-        $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRoles
+        $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRolesContract
             ? $this->groupRoles->allRoleIdsFor($user)
             // Without teams there are no organisation groups: the current
             // context already includes the instance ones.

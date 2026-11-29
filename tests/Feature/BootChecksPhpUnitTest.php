@@ -6,11 +6,11 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Tests\Support\ArchiveConnectionUser;
 use Qiick\Access\Tests\Support\DefaultConnectionNameUser;
@@ -85,11 +85,11 @@ it('passes when Spatie permission switches are correct', function (): void {
  * @return list<class-string>
  */
 dataset('required_boot_bindings', [
-    ActorResolver::class,
-    RoleCatalog::class,
-    TwoFactorPolicy::class,
-    TwoFactorResponder::class,
-    AuthorizationResponder::class,
+    ActorResolverContract::class,
+    RoleCatalogContract::class,
+    TwoFactorPolicyContract::class,
+    TwoFactorResponderContract::class,
+    AuthorizationResponderContract::class,
 ]);
 
 it('fails when a required product binding is missing (AC12)', function (string $abstract): void {
@@ -119,10 +119,10 @@ it('assert() runs every boot check', function (): void {
     expect(fn () => $checks->assert())->toThrow(RuntimeException::class, 'events_enabled');
     $config->set('permission.events_enabled', true);
 
-    $previous = app()->make(RoleCatalog::class);
-    app()->offsetUnset(RoleCatalog::class);
-    expect(fn () => $checks->assert())->toThrow(RuntimeException::class, RoleCatalog::class);
-    app()->instance(RoleCatalog::class, $previous);
+    $previous = app()->make(RoleCatalogContract::class);
+    app()->offsetUnset(RoleCatalogContract::class);
+    expect(fn () => $checks->assert())->toThrow(RuntimeException::class, RoleCatalogContract::class);
+    app()->instance(RoleCatalogContract::class, $previous);
 });
 
 it('fails when an auth guard is neither a web nor an API guard', function (): void {

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Laravel;
 
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Stamps the current API actor onto queued job payloads and rebinds it when
@@ -59,7 +59,7 @@ final class ActorPayloadStamper
     /**
      * @param  array<array-key, mixed>  $payload
      */
-    public function actorFromPayload(array $payload): ?ActorContext
+    public function actorFromPayload(array $payload): ?ActorContextData
     {
         $actor = $payload[self::PAYLOAD_KEY] ?? null;
         if (! is_array($actor)) {
@@ -71,14 +71,14 @@ final class ActorPayloadStamper
             return null;
         }
 
-        $kind = ActorKind::tryFrom($kindValue);
-        if ($kind === null || ! (new ActorContext($kind, null))->isApiActor()) {
+        $kind = ActorKindEnum::tryFrom($kindValue);
+        if ($kind === null || ! (new ActorContextData($kind, null))->isApiActor()) {
             return null;
         }
 
         $uuid = $actor['credential_uuid'] ?? null;
 
-        return new ActorContext(
+        return new ActorContextData(
             $kind,
             null,
             is_string($uuid) ? $uuid : null,

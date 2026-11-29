@@ -9,13 +9,13 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ConfigurationUrlParser;
 use InvalidArgumentException;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\LegacyGateBefore;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\LegacyGateBeforeContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Principals\Principal;
 use RuntimeException;
 use Stringable;
@@ -55,7 +55,7 @@ final class AccessBootChecks
      * fails closed), so the misconfiguration is refused at boot instead of
      * silently emptying every group (issue #27). A member model that is not
      * an Eloquent model gets no group roles either and has no connection to
-     * compare, and a product that binds its own GroupRoleSource keeps its
+     * compare, and a product that binds its own GroupRoleSourceContract keeps its
      * own membership store, so neither is checked.
      *
      * It builds the member model, whose boot hooks may need services the
@@ -73,9 +73,9 @@ final class AccessBootChecks
             return;
         }
 
-        // The alias stays only while nothing rebinds GroupRoleSource; a
+        // The alias stays only while nothing rebinds GroupRoleSourceContract; a
         // product factory is never built here (it may need a request).
-        if (! $this->app->isAlias(GroupRoleSource::class) || $this->app->getAlias(GroupRoleSource::class) !== EloquentGroupRoleSource::class) {
+        if (! $this->app->isAlias(GroupRoleSourceContract::class) || $this->app->getAlias(GroupRoleSourceContract::class) !== EloquentGroupRoleSource::class) {
             return;
         }
 
@@ -205,9 +205,9 @@ final class AccessBootChecks
 
         $isLegacyGateUsed = $config->get('access.use_package_gate', true) === false || $config->get('access.gate_shadow', false) === true;
 
-        if ($isLegacyGateUsed && ! $this->app->bound(LegacyGateBefore::class)) {
+        if ($isLegacyGateUsed && ! $this->app->bound(LegacyGateBeforeContract::class)) {
             throw new RuntimeException(
-                'access.use_package_gate = false or access.gate_shadow = true requires ['.LegacyGateBefore::class.'] to be bound before boot.',
+                'access.use_package_gate = false or access.gate_shadow = true requires ['.LegacyGateBeforeContract::class.'] to be bound before boot.',
             );
         }
     }
@@ -354,11 +354,11 @@ final class AccessBootChecks
     public function assertRequiredBindings(): void
     {
         $required = [
-            ActorResolver::class,
-            RoleCatalog::class,
-            TwoFactorPolicy::class,
-            TwoFactorResponder::class,
-            AuthorizationResponder::class,
+            ActorResolverContract::class,
+            RoleCatalogContract::class,
+            TwoFactorPolicyContract::class,
+            TwoFactorResponderContract::class,
+            AuthorizationResponderContract::class,
         ];
 
         foreach ($required as $abstract) {

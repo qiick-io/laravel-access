@@ -10,7 +10,7 @@ namespace Qiick\Access\Contracts;
  *
  * @api
  */
-interface TeamContext
+interface TeamContextContract
 {
     public function currentId(): string|int|null;
 

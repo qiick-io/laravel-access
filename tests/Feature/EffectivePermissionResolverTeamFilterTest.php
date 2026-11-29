@@ -8,9 +8,9 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\SpatieTeamContext;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
@@ -56,12 +56,12 @@ beforeEach(function (): void {
     $registrar->teams = true;
     $registrar->forgetCachedPermissions();
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     // Every group of the user: here the current-team and instance ones.
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturnUsing(fn (Authenticatable $user): array => [...$groupRoles->roleIdsFor($user), ...$groupRoles->instanceRoleIdsFor($user)]);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 });
 
@@ -145,11 +145,11 @@ it('finds an instance super-admin even when a team-filtered roles relation is al
 
 it('drops the resolver cache on a team switch so a revoked permission is not served when the team returns (C29)', function (): void {
     // How a product that enables teams binds the adapter.
-    $this->app->singleton(TeamContext::class, SpatieTeamContext::class);
+    $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     $user = userWithOrganisationOneEditorRoleCheckedInOrganisationTwo();
-    $teamContext = app(TeamContext::class);
+    $teamContext = app(TeamContextContract::class);
     $resolver = app(EffectivePermissionResolver::class);
 
     $teamContext->switchTo('org-1');
@@ -193,9 +193,9 @@ it('does not mint an instance super-admin from a team-local role named super-adm
         'organisation_id' => 'org-1',
     ]);
 
-    $this->app->singleton(TeamContext::class, SpatieTeamContext::class);
+    $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $teamContext = app(TeamContext::class);
+    $teamContext = app(TeamContextContract::class);
 
     $teamContext->switchTo('org-1');
     $user = SpatieUser::query()->create(['email' => 'org-admin@example.com']);
@@ -237,12 +237,12 @@ it('detects super-admin when the global role arrives only through an instance gr
     $user = SpatieUser::query()->create(['email' => 'group-admin@example.com']);
     $user->assignRole(Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => 'org-1']));
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     // Every group of the user: here the current-team and instance ones.
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturnUsing(fn (Authenticatable $user): array => [...$groupRoles->roleIdsFor($user), ...$groupRoles->instanceRoleIdsFor($user)]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([$superAdminRole->id, $organisationGroupRole->id]);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([$superAdminRole->id]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     $resolver = app(EffectivePermissionResolver::class);
@@ -263,12 +263,12 @@ it('ignores a team-local role named super-admin that arrives through an instance
     ]);
     $user = SpatieUser::query()->create(['email' => 'group-org-admin@example.com']);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     // Every group of the user: here the current-team and instance ones.
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturnUsing(fn (Authenticatable $user): array => [...$groupRoles->roleIdsFor($user), ...$groupRoles->instanceRoleIdsFor($user)]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([$teamLocalRoleId]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     expect(app(EffectivePermissionResolver::class)->isSuperAdmin($user))->toBeFalse();
@@ -297,9 +297,9 @@ it('withholds the bypass for a direct role in another organisation than the curr
     $registrar->setPermissionsTeamId('org-1');
     $user->assignRole(Role::create(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => null]));
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     $groupRoles->shouldReceive('roleIdsFor', 'instanceRoleIdsFor', 'allRoleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
     $resolver = app(EffectivePermissionResolver::class);
 

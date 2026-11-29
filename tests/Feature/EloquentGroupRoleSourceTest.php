@@ -7,8 +7,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\Laravel\NoTeamContext;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
@@ -45,8 +45,8 @@ afterEach(function (): void {
     Schema::dropIfExists('user_groups');
 });
 
-it('binds EloquentGroupRoleSource as the default GroupRoleSource', function (): void {
-    expect(app(GroupRoleSource::class))->toBeInstanceOf(EloquentGroupRoleSource::class);
+it('binds EloquentGroupRoleSource as the default GroupRoleSourceContract', function (): void {
+    expect(app(GroupRoleSourceContract::class))->toBeInstanceOf(EloquentGroupRoleSource::class);
 });
 
 it('returns role ids from active groups the user belongs to', function (): void {
@@ -69,7 +69,7 @@ it('returns role ids from active groups the user belongs to', function (): void 
         ['user_group_id' => 1, 'role_id' => 2],
     ]);
 
-    $roleIds = app(GroupRoleSource::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10]));
+    $roleIds = app(GroupRoleSourceContract::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10]));
 
     expect($roleIds)->toBe([2, 3]);
 })->group('engines');
@@ -103,7 +103,7 @@ it('excludes soft-deleted groups so they grant nothing (C7)', function (): void 
         ['user_group_id' => 2, 'role_id' => 99],
     ]);
 
-    $roleIds = app(GroupRoleSource::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10]));
+    $roleIds = app(GroupRoleSourceContract::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10]));
 
     expect($roleIds)->toBe([5])
         ->and($roleIds)->not->toContain(99);
@@ -150,7 +150,7 @@ it('ignores memberships whose expires_at is in the past (A2 / AC15)', function (
         ['user_group_id' => 3, 'role_id' => 3],
     ]);
 
-    $roleIds = app(GroupRoleSource::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10]));
+    $roleIds = app(GroupRoleSourceContract::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10]));
 
     expect($roleIds)->toBe([1, 3])
         ->and($roleIds)->not->toContain(2);
@@ -165,7 +165,7 @@ it('gives no instance role, so no super-admin, through an expired instance membe
     $connection->table('user_group_user')->insert(['user_id' => 10, 'user_group_id' => 1, 'expires_at' => '2026-11-22 11:59:59']);
     $connection->table('user_group_role')->insert(['user_group_id' => 1, 'role_id' => 1]);
     $member = (new SpatieUser)->forceFill(['id' => 10]);
-    $source = app(GroupRoleSource::class);
+    $source = app(GroupRoleSourceContract::class);
 
     expect($source->instanceRoleIdsFor($member))->toBe([])
         ->and($source->roleIdsFor($member))->toBe([]);
@@ -222,7 +222,7 @@ it('grants group roles from the start instant until the expiry instant', functio
 })->group('engines');
 
 it('returns an empty list when the user has no group memberships', function (): void {
-    expect(app(GroupRoleSource::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 1])))->toBe([]);
+    expect(app(GroupRoleSourceContract::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 1])))->toBe([]);
 })->group('engines');
 
 it('scopes organisation groups to the current team and always includes instance groups', function (): void {
@@ -264,7 +264,7 @@ it('scopes organisation groups to the current team and always includes instance 
         ['user_group_id' => 3, 'role_id' => 3],
     ]);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn('aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa');
 
     $source = new EloquentGroupRoleSource(app('db'), $teamContext, app('config'));
@@ -350,7 +350,7 @@ it('gives group roles only to the member model, not to another principal with th
             return 'remember_token';
         }
     };
-    $source = app(GroupRoleSource::class);
+    $source = app(GroupRoleSourceContract::class);
 
     expect($source->instanceRoleIdsFor((new SpatieUser)->forceFill(['id' => 10])))->toBe([1])
         ->and($source->instanceRoleIdsFor($otherGuardPrincipal))->toBe([])
@@ -398,7 +398,7 @@ it('gives no group roles to a subclass of the member model that has its own tabl
     $sameTableSubclass = (new class extends SpatieUser {})->forceFill(['id' => 1]);
     $ownTableAdmin = (new OwnTableAdmin)->forceFill(['id' => 1]);
     $otherConnectionUser = (new SpatieUser)->setConnection('replica')->forceFill(['id' => 1]);
-    $source = app(GroupRoleSource::class);
+    $source = app(GroupRoleSourceContract::class);
 
     expect($source->instanceRoleIdsFor($user))->toBe([1])
         // Exactly the member class: an STI product configures the subclass.
@@ -432,7 +432,7 @@ it('gives group roles to a user loaded from the database (beta.1 regression)', f
     // Loaded models carry their connection name; a new instance of the member
     // model has none. Both mean the same connection.
     $loadedUser = SpatieUser::query()->findOrFail(1);
-    $source = app(GroupRoleSource::class);
+    $source = app(GroupRoleSourceContract::class);
 
     expect($loadedUser->getConnectionName())->not->toBeNull()
         ->and($source->instanceRoleIdsFor($loadedUser))->toBe([1])
@@ -469,7 +469,7 @@ it('never reads the default connection memberships for a user of another databas
     // live on the default one, so user 1 there is somebody else.
     config()->set('access.group_member_model', TenantUser::class);
     $tenantUser = TenantUser::query()->findOrFail(1);
-    $source = app(GroupRoleSource::class);
+    $source = app(GroupRoleSourceContract::class);
 
     expect($source->instanceRoleIdsFor($tenantUser))->toBe([])
         ->and($source->roleIdsFor($tenantUser))->toBe([]);
@@ -486,7 +486,7 @@ it('gives group roles only to exactly the member model class on the default conn
     $connection->table('user_groups')->insert(['id' => 1, 'public_id' => '11111111-1111-7111-8111-111111111111', 'name' => 'instance-admins', 'organisation_id' => null, 'is_instance' => true, 'deleted_at' => null]);
     $connection->table('user_group_user')->insert(['user_id' => 1, 'user_group_id' => 1, 'expires_at' => null]);
     $connection->table('user_group_role')->insert(['user_group_id' => 1, 'role_id' => 1]);
-    $source = app(GroupRoleSource::class);
+    $source = app(GroupRoleSourceContract::class);
 
     $member = (new SpatieUser)->forceFill(['id' => 1]);
     $sameTableSubclass = (new class extends SpatieUser {})->forceFill(['id' => 1]);
@@ -527,5 +527,5 @@ it('lists the roles of every live group, every organisation included', function 
         ['user_group_id' => 2, 'role_id' => 1],
     ]);
 
-    expect(app(GroupRoleSource::class)->allRoleIdsFor((new SpatieUser)->forceFill(['id' => 10])))->toBe([1, 4]);
+    expect(app(GroupRoleSourceContract::class)->allRoleIdsFor((new SpatieUser)->forceFill(['id' => 10])))->toBe([1, 4]);
 })->group('engines');
