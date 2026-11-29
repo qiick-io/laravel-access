@@ -42,7 +42,7 @@ return new class implements ErasureFixture
             ],
             'user_groups' => array_fill_keys(['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'created_at', 'updated_at', 'deleted_at', 'organisation_key'], 'other'),
             'user_group_user' => [
-                ...array_fill_keys(['user_group_id', 'expires_at', 'created_at', 'updated_at'], 'other'),
+                ...array_fill_keys(['user_group_id', 'starts_at', 'expires_at', 'created_at', 'updated_at'], 'other'),
                 'user_id' => 'personal',
             ],
             'user_group_role' => array_fill_keys(['user_group_id', 'role_id', 'created_at', 'updated_at'], 'other'),
@@ -113,7 +113,7 @@ return new class implements ErasureFixture
             'name' => 'Members '.Str::uuid(),
             'organisation_id' => $organisationId,
         ]);
-        DB::table('user_group_user')->insert(['user_group_id' => $groupId, 'user_id' => $person->userId]);
+        DB::table('user_group_user')->insert(['user_group_id' => $groupId, 'user_id' => $person->userId, 'starts_at' => now('UTC')->addDay()]);
 
         $roleId = DB::table('roles')->insertGetId(['organisation_id' => $organisationId, 'name' => 'Member '.Str::uuid(), 'guard_name' => 'web']);
         $permissionId = DB::table('permissions')->insertGetId(['name' => (string) Str::uuid(), 'guard_name' => 'web']);

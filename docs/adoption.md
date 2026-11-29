@@ -40,7 +40,7 @@ honours that flag only when `app()->environment('testing')` is true.
 
 The package ships migrations for fixed table names `user_groups`,
 `user_group_user` and `user_group_role` (with `public_id`, `metadata`,
-membership `expires_at`, nullable `organisation_id`, and `is_instance`).
+membership `starts_at` and `expires_at`, nullable `organisation_id`, and `is_instance`).
 Names are not configurable (Q5). Spatie's tables stay Spatie's.
 `access.migrations.groups` defaults to `true`; externa 1.x sets it to `false`
 and adopts the same shape through an additive migration so its released
@@ -209,6 +209,15 @@ membership FK targets `access.users_table` when set, otherwise the table from
 group uses `is_instance = true` with `organisation_id` NULL; a CHECK forbids
 `is_instance = true` together with a non-null `organisation_id`.
 
+Set `user_group_user.starts_at` to schedule access. Convert `starts_at` and
+`expires_at` to UTC before writing them. Use `now('UTC')` for relative times
+and convert an input instant with
+`CarbonImmutable::instance($inputDateTime)->utc()` before passing it to
+the query builder. The start instant is inclusive and expiry is exclusive.
+A null start allows immediate access and a null expiry leaves it open-ended.
+Products that own their group tables and use the package group source need
+the nullable `starts_at` dateTime column.
+
 The resolver caches each decision for the request or job (C29 / AC6). It is
 cleared between requests and jobs, by `TeamContext::switchTo()`, by fresh
 checks, and for one user by Spatie's role and permission attach and detach
@@ -217,8 +226,8 @@ events on that user. After the product writes `user_group_user` or
 permissions (`Role::givePermissionTo()` fires no event on a user), it calls
 `app(EffectivePermissionResolver::class)->forget($user)` for every member it
 changed, or `flush()` for a group- or role-wide change, before it checks
-permissions again in the same request or job. A membership that expires
-while a job runs counts until then; the next request or job starts clean.
+permissions again in the same request or job. Use a fresh check to observe
+a membership start or expiry during a long-running job.
 
 Under Octane the Gate (package, legacy and shadow), the Spatie event
 clears and `switchTo()` use the container of the current request, so they
@@ -320,9 +329,12 @@ Product policies must use `EffectivePermissionResolver::isActorSuperAdmin($actor
 when granting super-admin authority, including in a policy's `before()` method.
 It uses the same actor resolution as `Gate::before` and returns `false` for API
 keys, OAuth grants and public API actors, even when their acting user has the
-role. For protected accounts, `SuperAdminGuard::isProtectedFrom($actor,
-$target)` combines actor authority with subject role membership. Use
-`isSuperAdmin($target)` in domain services that need role membership alone.
+role. `SuperAdminGuard::isProtectedFrom($actor, $target)` protects targets
+with effective or scheduled instance super-admin grants. Writes through
+`ExclusiveSuperAdmin::write()` require super-admin management authority to
+add or change a scheduled super-admin grant. The write rolls back if
+super-admin would coexist with another effective or scheduled role. Use
+`isSuperAdmin($target)` in domain services that need effective membership.
 
 Exercise each super-admin policy exception with the same user in a web session
 and behind a scoped API credential. Use `Gate::forUser($actor)->allows($ability,

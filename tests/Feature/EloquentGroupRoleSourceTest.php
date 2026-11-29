@@ -30,6 +30,7 @@ beforeEach(function (): void {
     Schema::create('user_group_user', function (Blueprint $table): void {
         $table->unsignedBigInteger('user_id');
         $table->unsignedBigInteger('user_group_id');
+        $table->dateTime('starts_at')->nullable();
         $table->dateTime('expires_at')->nullable();
     });
     Schema::create('user_group_role', function (Blueprint $table): void {
@@ -109,7 +110,7 @@ it('excludes soft-deleted groups so they grant nothing (C7)', function (): void 
 })->group('engines');
 
 it('ignores memberships whose expires_at is in the past (A2 / AC15)', function (): void {
-    $this->travelTo(now()->parse('2026-11-22 12:00:00'));
+    $this->travelTo(new DateTimeImmutable('2026-11-22T12:00:00Z'));
 
     $connection = app('db')->connection();
     $connection->table('user_groups')->insert([
@@ -156,7 +157,7 @@ it('ignores memberships whose expires_at is in the past (A2 / AC15)', function (
 })->group('engines');
 
 it('gives no instance role, so no super-admin, through an expired instance membership (AC15)', function (): void {
-    $this->travelTo(now()->parse('2026-11-22 12:00:00'));
+    $this->travelTo(new DateTimeImmutable('2026-11-22T12:00:00Z'));
     config()->set('auth.providers.users.model', SpatieUser::class);
 
     $connection = app('db')->connection();
@@ -172,6 +173,52 @@ it('gives no instance role, so no super-admin, through an expired instance membe
     $connection->table('user_group_user')->update(['expires_at' => '2026-11-22 12:00:01']);
 
     expect($source->instanceRoleIdsFor($member))->toBe([1]);
+})->group('engines');
+
+it('grants group roles from the start instant until the expiry instant', function (): void {
+    $startsAt = now('UTC')->startOfSecond();
+    $expiresAt = $startsAt->copy()->addMinute();
+
+    DB::table('user_groups')->insert([
+        'id' => 1,
+        'public_id' => '11111111-1111-7111-8111-111111111111',
+        'name' => 'scheduled instance group',
+        'is_instance' => true,
+    ]);
+    DB::table('user_group_user')->insert([
+        'user_id' => 10,
+        'user_group_id' => 1,
+        'starts_at' => $startsAt,
+        'expires_at' => $expiresAt,
+    ]);
+    DB::table('user_group_role')->insert(['user_group_id' => 1, 'role_id' => 5]);
+    $member = (new SpatieUser)->forceFill(['id' => 10]);
+    $source = app(EloquentGroupRoleSource::class);
+    $originalTimezone = date_default_timezone_get();
+
+    date_default_timezone_set('Europe/Berlin');
+
+    try {
+        $this->travelTo($startsAt->copy()->subSecond());
+
+        expect($source->roleIdsFor($member))->toBe([])
+            ->and($source->instanceRoleIdsFor($member))->toBe([])
+            ->and($source->allRoleIdsFor($member))->toBe([]);
+
+        $this->travelTo($startsAt);
+
+        expect($source->roleIdsFor($member))->toBe([5])
+            ->and($source->instanceRoleIdsFor($member))->toBe([5])
+            ->and($source->allRoleIdsFor($member))->toBe([5]);
+
+        $this->travelTo($expiresAt);
+
+        expect($source->roleIdsFor($member))->toBe([])
+            ->and($source->instanceRoleIdsFor($member))->toBe([])
+            ->and($source->allRoleIdsFor($member))->toBe([]);
+    } finally {
+        date_default_timezone_set($originalTimezone);
+    }
 })->group('engines');
 
 it('returns an empty list when the user has no group memberships', function (): void {

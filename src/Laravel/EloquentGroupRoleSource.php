@@ -16,9 +16,9 @@ use Qiick\Access\Contracts\TeamContext;
 
 /**
  * Group roles from the fixed package tables (user_groups / pivots). Soft-deleted
- * groups contribute nothing (C7). Memberships whose expires_at is in the past
- * contribute nothing (standards MUST A2 / AC15). Table names are fixed by the
- * package (Q5) — never configurable.
+ * groups contribute nothing (C7). Memberships grant roles from their start
+ * instant up to their expiry instant (A2 / AC15). The package fixes the
+ * table names (Q5).
  *
  * Applies instance groups always, organisation groups when
  * {@see TeamContext::currentId()} matches `organisation_id`, and legacy
@@ -71,9 +71,32 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
      */
     public function instanceRoleIdsFor(Authenticatable $user): array
     {
-        return $this->pluckRoleIds($user, function (Builder $query): void {
-            $query->where('user_groups.is_instance', true);
-        });
+        return $this->pluckRoleIds($user, self::whereInstanceGroup(...));
+    }
+
+    /**
+     * Finds future instance grants so an actor cannot schedule a super-admin
+     * promotion that they would be barred from making immediately.
+     *
+     * @internal
+     *
+     * @return list<int|string>
+     */
+    public function scheduledInstanceRoleIdsFor(Authenticatable $user): array
+    {
+        return $this->pluckRoleIds($user, self::whereInstanceGroup(...), self::whereScheduledMembership(...));
+    }
+
+    /**
+     * Pending roles in every organisation matter when checking write exclusivity.
+     *
+     * @internal
+     *
+     * @return list<int|string>
+     */
+    public function scheduledRoleIdsFor(Authenticatable $user): array
+    {
+        return $this->pluckRoleIds($user, static function (Builder $query): void {}, self::whereScheduledMembership(...));
     }
 
     /**
@@ -87,18 +110,49 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
     }
 
     /**
+     * Uses the same instant for both ends of a membership's effective window.
+     *
+     * @internal
+     */
+    public static function whereEffectiveMembership(Builder $query): void
+    {
+        $now = now('UTC');
+
+        $query->where(function (Builder $starts) use ($now): void {
+            $starts->whereNull('user_group_user.starts_at')
+                ->orWhere('user_group_user.starts_at', '<=', $now);
+        })->where(function (Builder $expires) use ($now): void {
+            $expires->whereNull('user_group_user.expires_at')
+                ->orWhere('user_group_user.expires_at', '>', $now);
+        });
+    }
+
+    private static function whereScheduledMembership(Builder $query): void
+    {
+        $query->where('user_group_user.starts_at', '>', now('UTC'))
+            ->where(function (Builder $expires): void {
+                $expires->whereNull('user_group_user.expires_at')
+                    ->orWhereColumn('user_group_user.expires_at', '>', 'user_group_user.starts_at');
+            });
+    }
+
+    private static function whereInstanceGroup(Builder $query): void
+    {
+        $query->where('user_groups.is_instance', true);
+    }
+
+    /**
      * @param  Closure(Builder): void  $constrainGroups
+     * @param  (Closure(Builder): void)|null  $constrainMembership
      * @return list<int|string>
      */
-    private function pluckRoleIds(Authenticatable $user, Closure $constrainGroups): array
+    private function pluckRoleIds(Authenticatable $user, Closure $constrainGroups, ?Closure $constrainMembership = null): array
     {
         $groupConnectionName = $this->database->getDefaultConnection();
 
         if (! $this->isGroupMember($user, $groupConnectionName)) {
             return [];
         }
-
-        $now = now();
 
         $query = $this->database->connection($groupConnectionName)
             ->table('user_group_user')
@@ -116,10 +170,7 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
             )
             ->where('user_group_user.user_id', $user->getAuthIdentifier())
             ->whereNull('user_groups.deleted_at')
-            ->where(function (Builder $expires) use ($now): void {
-                $expires->whereNull('user_group_user.expires_at')
-                    ->orWhere('user_group_user.expires_at', '>', $now);
-            });
+            ->tap($constrainMembership ?? self::whereEffectiveMembership(...));
 
         $constrainGroups($query);
 

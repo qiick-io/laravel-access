@@ -57,6 +57,16 @@ it('prints one line per missing table and exits 1 (F2)', function (string $missi
         ]);
 })->with(['roles', 'permissions', 'model_has_roles', 'model_has_permissions', 'role_has_permissions', 'user_groups', 'user_group_user']);
 
+it('names the missing membership start column on an earlier beta schema (F2)', function (): void {
+    Schema::table('user_group_user', function (Blueprint $table): void {
+        $table->dropColumn('starts_at');
+    });
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Column [user_group_user.starts_at] is missing')
+        ->assertFailed();
+});
+
 it('names the principals table after the others (F2)', function (): void {
     Schema::drop('principals');
 
@@ -285,6 +295,41 @@ it('passes with a super-admin who holds nothing else (C31)', function (): void {
     SpatieUser::query()->create()->roles()->attach(Role::create(['name' => 'super-admin', 'guard_name' => 'web']));
 
     $this->artisan('access:check')->assertSuccessful();
+});
+
+it('checks group super-admin candidates only during their membership window (C31)', function (): void {
+    config()->set('auth.providers.users.model', SpatieUser::class);
+    $this->freezeSecond();
+    $startsAt = now('UTC')->addMinute();
+    $expiresAt = $startsAt->copy()->addMinute();
+    $member = SpatieUser::query()->create();
+    $member->roles()->attach(Role::create(['name' => 'reader', 'guard_name' => 'web']));
+    $superAdmin = Role::create(['name' => 'super-admin', 'guard_name' => 'web']);
+    $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'admins', 'is_instance' => true]);
+    DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => $superAdmin->id]);
+    DB::table('user_group_user')->insert([
+        'user_group_id' => $groupId,
+        'user_id' => $member->id,
+        'starts_at' => $startsAt,
+        'expires_at' => $expiresAt,
+    ]);
+    $checkedMemberIds = [];
+    SpatieUser::retrieved(function (SpatieUser $candidate) use (&$checkedMemberIds): void {
+        $checkedMemberIds[] = $candidate->id;
+    });
+
+    $this->artisan('access:check')->assertSuccessful();
+    expect($checkedMemberIds)->toBe([]);
+
+    $this->travelTo($startsAt);
+    $this->artisan('access:check')
+        ->expectsOutputToContain("User [{$member->id}] holds super-admin together with other roles")
+        ->assertFailed();
+    expect($checkedMemberIds)->toBe([$member->id]);
+
+    $this->travelTo($expiresAt);
+    $this->artisan('access:check')->assertSuccessful();
+    expect($checkedMemberIds)->toBe([$member->id]);
 });
 
 it('lists a mixed holder through the groups of an STI member model (C31)', function (): void {

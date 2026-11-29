@@ -123,11 +123,12 @@ test named in [security-checklist.md](security-checklist.md).
   role, in any team, direct or through a live group. Such a holder keeps only
   the other roles, and `SuperAdminBypassWithheldEvent` is dispatched. With
   teams on, a group source without `ListsAllGroupRoles` withholds every
-  bypass. `SuperAdminGuard::isProtectedFrom()` follows the assignment
-  (`holdsSuperAdminRole()`). `ExclusiveSuperAdmin::write()` is the
-  supported write path. It locks every affected user and rolls back a
-  breaking write, or a promotion by an actor who may not manage
-  super-admins.
+  bypass. `SuperAdminGuard::isProtectedFrom()` protects both effective and
+  scheduled instance super-admin assignments. `ExclusiveSuperAdmin::write()`
+  locks every affected user and rolls back an unauthorised promotion or a
+  role conflict. A conflict includes effective and scheduled grants through
+  the package group source. An actor needs super-admin management authority
+  when a scheduled instance grant exists before or after the write.
 - **Owner ceiling of an API actor** (`isWithinOwnerCeiling()`): for an
   ordinary owner, the permissions assigned to them (direct and group). For a
   super-admin owner, the whole vocabulary: never the Gate bypass, and never
@@ -147,9 +148,10 @@ test named in [security-checklist.md](security-checklist.md).
   organisation or reaches an instance type first, and a missing user give
   an empty ceiling.
 - **Group memberships** count only for exactly the member model class on the
-  default connection, skip soft-deleted groups (C7) and memberships whose
-  `expires_at` has passed (AC15); super-admin through a group counts only
-  `is_instance` groups (C30).
+  default connection and for groups that are live (C7). On a fresh read,
+  `starts_at` must be null or at or before the current time, and `expires_at`
+  must be null or later than the current time (AC15). Group super-admin
+  grants require `is_instance` (C30).
 - **Principals:** `principals.user_id` is `ON DELETE RESTRICT`, so a user
   with principals is deleted only through erasure. `deactivate()` changes
   an active principal only and never rewrites an inactive one's reason or

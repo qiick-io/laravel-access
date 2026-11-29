@@ -41,7 +41,7 @@ afterEach(function (): void {
     Schema::dropIfExists('users');
 });
 
-it('creates the package group tables with expires_at public_id and metadata, leaving Spatie tables alone (AC17)', function (): void {
+it('creates the package group tables with membership windows, leaving Spatie tables alone (AC17)', function (): void {
     $rolesColumnsBefore = collect(app('db')->connection()->getSchemaBuilder()->getColumns('roles'))
         ->pluck('name')
         ->sort()
@@ -61,7 +61,7 @@ it('creates the package group tables with expires_at public_id and metadata, lea
             'is_instance',
             'deleted_at',
         ]))->toBeTrue()
-        ->and(Schema::hasColumns('user_group_user', ['user_id', 'user_group_id', 'expires_at']))->toBeTrue()
+        ->and(Schema::hasColumns('user_group_user', ['user_id', 'user_group_id', 'starts_at', 'expires_at']))->toBeTrue()
         ->and(Schema::hasColumns('user_group_role', ['user_group_id', 'role_id']))->toBeTrue();
 
     $rolesColumnsAfter = collect(app('db')->connection()->getSchemaBuilder()->getColumns('roles'))
@@ -90,6 +90,7 @@ it('creates the package group tables with expires_at public_id and metadata, lea
     $connection->table('user_group_user')->insert([
         'user_group_id' => $groupId,
         'user_id' => 1,
+        'starts_at' => null,
         'expires_at' => null,
         'created_at' => now(),
         'updated_at' => now(),

@@ -42,8 +42,9 @@ the value of the product's `PermissionEnum`; it has no `public_id`.
 
 No other column. Expiry and grantor columns are deliberately absent: Spatie's
 `hasRole()` and `assignRole()` ignore extra pivot columns, so an expiry there
-could not be enforced. Time-boxed access is a group membership with
-`user_group_user.expires_at`, which `EloquentGroupRoleSource` filters in SQL.
+could not be enforced. For time-boxed group access, use the nullable UTC
+dateTime columns `user_group_user.starts_at` (inclusive) and `expires_at`
+(exclusive). `EloquentGroupRoleSource` applies both bounds in SQL.
 
 ## Audit property shape (A5)
 

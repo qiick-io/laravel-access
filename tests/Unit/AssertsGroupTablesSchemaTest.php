@@ -62,6 +62,7 @@ it('fails AC17 when a required pivot index is missing', function (): void {
     Schema::create('user_group_user', function (Blueprint $table): void {
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+        $table->dateTime('starts_at')->nullable();
         $table->dateTime('expires_at')->nullable();
         $table->timestamps();
         $table->unique(['user_group_id', 'user_id']);
@@ -100,6 +101,7 @@ it('fails AC17 when a surrogate id appears on a pivot', function (): void {
         $table->id();
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+        $table->dateTime('starts_at')->nullable();
         $table->dateTime('expires_at')->nullable()->index();
         $table->timestamps();
         $table->unique(['user_group_id', 'user_id']);
@@ -150,6 +152,7 @@ function createGroupTablesWithNameUniqueness(string $nameUniqueness): void
     Schema::create('user_group_user', function (Blueprint $table): void {
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+        $table->dateTime('starts_at')->nullable();
         $table->dateTime('expires_at')->nullable()->index();
         $table->timestamps();
         $table->unique(['user_group_id', 'user_id']);
@@ -277,6 +280,7 @@ function createGroupTablesBreaking(string $break): void
 
         $column($table, 'user_group_user', 'user_group_id', fn (Blueprint $table) => $table->unsignedBigInteger('user_group_id'), false);
         $column($table, 'user_group_user', 'user_id', fn (Blueprint $table) => $table->unsignedBigInteger('user_id'), false);
+        $column($table, 'user_group_user', 'starts_at', fn (Blueprint $table) => $table->dateTime('starts_at'), true);
         $column($table, 'user_group_user', 'expires_at', fn (Blueprint $table) => $table->dateTime('expires_at'), true);
         $column($table, 'user_group_user', 'created_at', fn (Blueprint $table) => $table->timestamp('created_at'), true);
         $column($table, 'user_group_user', 'updated_at', fn (Blueprint $table) => $table->timestamp('updated_at'), true);
@@ -387,7 +391,7 @@ it('fails on each broken requirement of the group tables with its own message (A
         $cases["user_groups without {$column}"] = ["user_groups.missing:{$column}", "AC17: expected column [user_groups.{$column}]"];
     }
 
-    foreach (['user_group_id', 'user_id', 'expires_at', 'created_at', 'updated_at'] as $column) {
+    foreach (['user_group_id', 'user_id', 'starts_at', 'expires_at', 'created_at', 'updated_at'] as $column) {
         $cases["user_group_user without {$column}"] = ["user_group_user.missing:{$column}", "AC17: expected column [user_group_user.{$column}]"];
     }
 
@@ -401,7 +405,7 @@ it('fails on each broken requirement of the group tables with its own message (A
         }
     }
 
-    foreach (['user_groups' => ['description', 'metadata', 'organisation_id', 'deleted_at'], 'user_group_user' => ['expires_at']] as $table => $columns) {
+    foreach (['user_groups' => ['description', 'metadata', 'organisation_id', 'deleted_at'], 'user_group_user' => ['starts_at', 'expires_at']] as $table => $columns) {
         foreach ($columns as $column) {
             $cases["not nullable {$table}.{$column}"] = ["{$table}.notnull:{$column}", "AC17: column [{$table}.{$column}] must be nullable"];
         }
