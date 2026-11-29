@@ -10,7 +10,7 @@ use RuntimeException;
 
 /**
  * Conformance helper A4: the product-owned columns on Spatie's roles table
- * (docs/reference-schema.md, standards review §2.1), so every product
+ * (docs, reference-schema.md), so every product
  * asserts the same shape instead of writing its own test. Run it on a
  * freshly migrated database; the team column is AssertsSpatieTeamSchema's.
  *

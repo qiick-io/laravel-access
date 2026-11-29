@@ -8,7 +8,7 @@ use Qiick\Access\Contracts\TeamContextContract;
 
 /**
  * Default TeamContextContract when Spatie teams are off (all four products today).
- * switchTo is a no-op: there is no organisation id to track (design §4.3).
+ * switchTo is a no-op: there is no organisation id to track.
  *
  * @api
  */

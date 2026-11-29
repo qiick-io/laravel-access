@@ -18,7 +18,7 @@ use Throwable;
 
 /**
  * Builds the one Gate::before callback the provider registers (AC1), chosen
- * by the externa compatibility switches of design §9.2 step 6 and §9.4:
+ * by the externa compatibility switches:
  *
  * - access.use_package_gate (default true): GateBefore decides; false hands
  *   the decision to the product's LegacyGateBeforeContract;
@@ -29,7 +29,7 @@ use Throwable;
  *   decision: its exceptions are logged by class and swallowed.
  *
  * With the defaults the callback is GateBefore itself, with no wrapper.
- * Removed in v2 together with both switches (design §9.5).
+ * Removed in v2 together with both switches.
  *
  * @internal
  */
@@ -106,7 +106,7 @@ final class GateBeforeSelector
     }
 
     /**
-     * What design §9.4 allows in a shadow log: no user ids, names, argument
+     * What a shadow log may hold: no user ids, names, argument
      * values or credential secrets.
      *
      * @param  array<mixed>  $arguments

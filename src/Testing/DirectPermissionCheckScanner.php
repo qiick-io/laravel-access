@@ -14,12 +14,12 @@ use RecursiveIteratorIterator;
 use SplFileInfo;
 
 /**
- * The AC9 static check (design §6 / §7), run from a product's test suite:
+ * The AC9 static check (§7), run from a product's test suite:
  *
  * - inside a Policy (a class named `*Policy`, or in a `Policies` namespace),
  *   no Gate ability call (`can`, `cannot`, `cant`, `canAny`, `allows`,
  *   `denies`, `authorize`, `inspect`) may take a permission: Policies check
- *   permissions through the resolver (R5). An ability that cannot be read
+ *   permissions through the resolver. An ability that cannot be read
  *   statically (a variable, a constant, a spread) and any dynamically named
  *   call fail too. Role-only super-admin predicates and super-admin role
  *   checks fail because policies must account for the verified actor;
@@ -55,7 +55,7 @@ final class DirectPermissionCheckScanner
 
     private readonly DateTimeImmutable $today;
 
-    /** The one site allowed to read permissions directly: the Inertia share (design §6). */
+    /** The one site allowed to read permissions directly: the Inertia share. */
     private readonly string $inertiaShareSite;
 
     /**

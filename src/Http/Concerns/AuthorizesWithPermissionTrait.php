@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 use Qiick\Access\Http\Middleware\EnsureUserHasPermissionMiddleware;
 
 /**
- * FormRequest `authorize()` helper (design §6): the same decision and error
+ * FormRequest `authorize()` helper: the same decision and error
  * body as the `permission:` middleware, API-actor rules included.
  *
  *     public function authorize(): bool

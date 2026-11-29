@@ -10,7 +10,7 @@ use Qiick\Access\Principals\Principal;
 
 /**
  * Dispatched after PrincipalDirectory::deactivate(), markErased() or eraseUser() commits,
- * including any transaction the caller wraps them in (design §15.4).
+ * including any transaction the caller wraps them in.
  * Products revoke the API keys of the principal and of every owned principal
  * in a listener (qiick/laravel-api-keys reason `owner`); the two packages stay
  * independent.

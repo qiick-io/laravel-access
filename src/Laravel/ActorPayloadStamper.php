@@ -9,7 +9,7 @@ use Qiick\Access\Enums\ActorKindEnum;
 
 /**
  * Stamps the current API actor onto queued job payloads and rebinds it when
- * the worker starts the job (design §3.3 / AC5). Lives outside the service
+ * the worker starts the job (AC5). Lives outside the service
  * provider so mutation testing can cover sync vs async framing.
  *
  * @api

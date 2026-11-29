@@ -21,7 +21,7 @@ use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Resolves effective roles and permissions from direct Spatie assignments and
- * active group roles (design §4). Process-local cache keyed by user type,
+ * active group roles. Process-local cache keyed by user type,
  * identifier and team; scoped per request/job so a missed clear cannot outlive
  * one unit of work.
  *
@@ -137,7 +137,7 @@ final class EffectivePermissionResolver
 
         if ($isWithheld && ! ($this->withheldReported[$principalType][$identifier][$user::class] ?? false)) {
             $this->withheldReported[$principalType][$identifier][$user::class] = true;
-            // No user id in the log line (design §9.4); access:check lists them.
+            // No user id in the log line; access:check lists them.
             Container::getInstance()->make('log')->warning('qiick/laravel-access: a super-admin also holds other roles, so the super-admin bypass is withheld; run access:check.');
             Container::getInstance()->make('events')->dispatch(new SuperAdminBypassWithheldEvent($user));
         }
@@ -162,7 +162,7 @@ final class EffectivePermissionResolver
      * Direct Spatie assignment of the super-admin role only (no group path),
      * with the team filter off (C30 / P6). Break-glass policies in products use
      * this with TwoFactorPolicyContract::hasUsableFactor(); group-only super-admins are
-     * not break-glass eligible (Q3).
+     * not break-glass eligible.
      */
     public function isDirectSuperAdmin(Authenticatable $user): bool
     {
@@ -225,8 +225,8 @@ final class EffectivePermissionResolver
      * user may reach at most, before the credential's own scopes narrow it.
      * Assigned permissions, or, for an instance super-admin, every permission
      * of the vocabulary and nothing else (decision 2026-11-26): a super-admin
-     * alone can then issue a working key. Never the Gate bypass itself
-     * (design §3.1 step 2): a name outside the vocabulary stays out for a
+     * alone can then issue a working key. Never the Gate bypass itself:
+     * a name outside the vocabulary stays out for a
      * super-admin, even when assigned to them or to the super-admin role row.
      * It applies to every API actor with an owner (keys, OAuth and public API
      * credentials alike); their scopes narrow it. Pass `fresh` for use-time checks, so a demoted
@@ -594,7 +594,7 @@ final class EffectivePermissionResolver
      * Direct permissions and those of direct roles, except the super-admin
      * role's own: a super-admin's web grant is the whole vocabulary anyway,
      * and an API actor's owner ceiling must never include anything that comes
-     * from the super-admin role (design §6).
+     * from the super-admin role.
      *
      * @return list<string>
      */

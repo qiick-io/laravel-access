@@ -13,16 +13,16 @@ use Throwable;
 
 /**
  * Who may manage super-admins, which targets are protected, and whether a change
- * would leave zero active super-admins (completeness review §3.5 / A7).
+ * would leave zero active super-admins.
  *
  * Counts through {@see EffectivePermissionResolver::isSuperAdmin()} (direct and
  * group), scoped to {@see ActiveUsersContract}. Break-glass local sign-in stays in
- * products / laravel-oidc (R7); they combine {@see EffectivePermissionResolver::isDirectSuperAdmin()}
+ * products / laravel-oidc; they combine {@see EffectivePermissionResolver::isDirectSuperAdmin()}
  * with {@see TwoFactorPolicyContract::hasUsableFactor()}.
  *
  * `wouldLeaveNoActiveSuperAdmin` takes `SELECT … FOR UPDATE` locks on the
- * active-user set so concurrent demotions cannot both commit to zero (B1), and
- * recounts from the database with resolver/relation caches cleared (B2).
+ * active-user set so concurrent demotions cannot both commit to zero, and
+ * recounts from the database with resolver/relation caches cleared.
  *
  * @api
  */

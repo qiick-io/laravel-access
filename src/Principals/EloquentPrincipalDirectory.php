@@ -20,7 +20,7 @@ use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /**
- * PrincipalDirectory over the package principals table (design §15.4).
+ * PrincipalDirectory over the package principals table.
  *
  * Race safety: creation goes through createOrFirst(), so a concurrent insert
  * that wins the unique index (membership or instance singleton) is returned
@@ -53,7 +53,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         // Only an offboarding is undone by a new membership: an admin, owner
-        // or expiry deactivation outlives the next login (review N7). The
+        // or expiry deactivation outlives the next login. The
         // conditional update cannot undo an erasure committed meanwhile.
         $this->query()->whereKey($principal->id)
             ->where('deactivation_reason', DeactivationReasonEnum::Offboarded->value)
@@ -103,7 +103,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     public function instance(string $type, string $name): Principal
     {
         // Instance types exist only with required organisations, so the
-        // singleton index always backs this (review B5).
+        // singleton index always backs this.
         if (! in_array($type, MigrationSettings::instanceTypes(), true)) {
             throw new InvalidArgumentException("Principal type [{$type}] is not listed in access.principals.instance_types.");
         }
@@ -113,7 +113,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         // Read first so repeated calls do not hit the unique index (logged
-        // violations on PostgreSQL, review N17); the singleton index makes the
+        // violations on PostgreSQL); the singleton index makes the
         // insert idempotent under concurrency, returning a winning insert.
         $principal = $this->query()->where('type', $type)->whereNull('organisation_id')->first()
             ?? Principal::unguarded(fn (): Principal => $this->query()->createOrFirst(['type' => $type], ['name' => $name]));
@@ -174,7 +174,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         // The user delete waits on the principal rows this transaction locks:
-        // on a second connection it would wait for itself (review R5).
+        // on a second connection it would wait for itself.
         if ($this->database->connection((new (MigrationSettings::userModel()))->getConnectionName())->getName() !== $connection->getName()) {
             throw new LogicException('eraseUser() needs the users model and the principal model on one database connection.');
         }
@@ -335,7 +335,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * Fails closed on an instance-level row the organisation rule forbids,
-     * even if the schema lost the rule (review B6).
+     * even if the schema lost the rule.
      */
     private function isAllowedAtItsLevel(Principal $principal): bool
     {
@@ -369,8 +369,8 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
      */
     private function assertUsableOwner(Principal $owner, ?string $organisationId): void
     {
-        // Ownership never crosses tenants (API1 / BOLA, review B4). The stored
-        // organisation counts, never the in-memory model (review N16).
+        // Ownership never crosses tenants (API1, BOLA). The stored
+        // organisation counts, never the in-memory model.
         if ($this->query()->whereKey($owner->id)->value('organisation_id') !== $organisationId) {
             throw new InvalidArgumentException('A principal can only be owned by a principal of the same organisation.');
         }
@@ -386,7 +386,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * UUIDs compare case-insensitively on PostgreSQL and MySQL but not on
-     * SQLite, so one membership must never split by letter case (review N5).
+     * SQLite, so one membership must never split by letter case.
      *
      * @throws InvalidArgumentException when organisations are required and none is given
      */
@@ -400,7 +400,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     }
 
     /**
-     * The principal and its owners (design §15.7 P8).
+     * The principal and its owners.
      */
     private function maxOwnerChain(): int
     {

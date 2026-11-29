@@ -11,8 +11,7 @@ use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /**
- * The owner ceiling behind an API credential (design §15.4, decision
- * 2026-11-24): a key owned by a principal can never exceed what the person
+ * The owner ceiling behind an API credential (decision 2026-11-24): a key owned by a principal can never exceed what the person
  * behind it holds right now. Products call allows() from their key
  * authorizer, after the credential's own scopes.
  *

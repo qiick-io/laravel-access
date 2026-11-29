@@ -9,8 +9,6 @@ namespace Qiick\Access\Enums;
  *
  * @api
  */
-// @pest-arch-ignore-next-line — design §2.2: enum under Contracts/, not an *Contract interface
-// Pest's toBeInterfaces line-finder matches the word "class"; this comment anchors it.
 enum ActorKindEnum: string
 {
     case WebSession = 'web_session';

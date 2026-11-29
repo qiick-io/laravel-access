@@ -9,7 +9,7 @@ use Qiick\Access\Data\ActorContextData;
 /**
  * Request-scoped (and job-scoped) store for the verified actor.
  * Bound as a scoped container instance so Laravel flushes it per request,
- * per job and per test (design §3.3). Static enter/current/clear delegate
+ * per job and per test. Static enter/current/clear delegate
  * to that instance for the product call site.
  *
  * Nested job frames (sync dispatch inside a request, or CarriesActorContext)
@@ -90,7 +90,7 @@ final class AccessContext
         }
     }
 
-    /** Products call this after a credential verifies (design §3.3). */
+    /** Products call this after a credential verifies. */
     public static function enter(ActorContextData $context): void
     {
         self::store()->set($context);

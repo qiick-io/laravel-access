@@ -9,7 +9,7 @@ use Qiick\Access\Principals\Principal;
  * AuthorizationResponderContract). See docs/reference-contracts.md.
  *
  * Spatie's `permission.register_permission_check_method` must be false; the
- * package provider fails at boot otherwise (design R4 / AC1).
+ * package provider fails at boot otherwise (AC1).
  */
 
 return [
@@ -21,7 +21,7 @@ return [
     |
     | Guard names that mark the current actor as an API actor when that guard
     | is the default. Either this signal or a bound ActorContextData of kind
-    | ApiKey / OAuthGrant / PublicApi wins (design §3.3). Leave empty when the
+    | ApiKey / OAuthGrant / PublicApi wins. Leave empty when the
     | product never calls Auth::shouldUse() for keys (externa REST).
     |
     */
@@ -107,8 +107,8 @@ return [
     |   own (and any instance types).
     |
     | organisation_required and instance_types are read when the principals
-    | migration runs; changing them later changes nothing in the database
-    | (design §15.3).
+    | migration runs; changing them later changes nothing in the database.
+    |
     | - organisation_required: true in products with organisations. Adds a
     |   CHECK: every principal needs an organisation, except the
     |   instance_types, which must have none (and no user where the engine
@@ -157,8 +157,8 @@ return [
     | Two-factor exemption routes
     |--------------------------------------------------------------------------
     |
-    | Named routes skipped by EnsureTwoFactorIsEnabledMiddleware. This is the only grace
-    | (design R9). Products may append; they should not remove the defaults
+    | Named routes skipped by EnsureTwoFactorIsEnabledMiddleware. This is the only grace.
+    | Products may append; they should not remove the defaults
     | without a dated decision.
     |
     */
@@ -178,7 +178,8 @@ return [
     | Legacy Gate::before and shadow mode (externa only, removed in v2)
     |--------------------------------------------------------------------------
     |
-    | Design §9.2 step 6 / §9.4. use_package_gate = false lets the product's
+    | Compatibility switches for a product that adopts the package gate
+    | gradually. use_package_gate = false lets the product's
     | bound Qiick\Access\Contracts\LegacyGateBeforeContract decide instead of
     | GateBefore; gate_shadow = true runs the other callback too and logs each
     | disagreement (ability, actor kind, credential UUID, argument types; no

@@ -48,8 +48,8 @@ use Spatie\Permission\PermissionRegistrar;
  *
  * Boots Gate::before via GateBefore, scoped EffectivePermissionResolver,
  * required-binding checks (AC12), and refuses
- * permission.register_permission_check_method !== false (R4) and
- * permission.events_enabled !== true (A1). Also merges
+ * permission.register_permission_check_method !== false and
+ * permission.events_enabled !== true. Also merges
  * config, binds AccessContext / ContainerActorResolver, stamps API actors onto
  * queued jobs, clears context and resolver caches on Octane / request / job
  * boundaries, isolates Spatie team ids via SpatieTeamQueueBoundary, and loads
@@ -153,7 +153,7 @@ final class AccessServiceProvider extends ServiceProvider
         });
 
         // Singleton is safe: GateBefore resolves scoped deps from the container
-        // on each invoke (B1). Closing over concrete scoped instances at boot
+        // on each invoke. Closing over concrete scoped instances at boot
         // would pin a warm resolver across requests.
         $this->app->singleton(GateBefore::class, function (Application $app): GateBefore {
             return new GateBefore;
@@ -241,10 +241,10 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerReservedRoleNameGuard();
 
         // SQLite drops a table's triggers whenever a migration rebuilds it, so
-        // the package rules are restored after every migrate run (review R3).
-        // A dry run (--pretend) must not execute DDL (review N20). Only the
+        // the package rules are restored after every migrate run.
+        // A dry run (--pretend) must not execute DDL. Only the
         // default connection is restored, which is the migrated one under
-        // `migrate --database` (review N21).
+        // `migrate --database`.
         Event::listen(MigrationsEnded::class, static function (MigrationsEnded $event): void {
             if (($event->options['pretend'] ?? false) !== true) {
                 AccessSchema::ensureConstraints();
@@ -305,7 +305,7 @@ final class AccessServiceProvider extends ServiceProvider
         // String name — avoid importing Illuminate\Foundation\Http\Events\RequestHandled.
         // Flush the resolver immediately; clear AccessContext on terminate so
         // terminating/defer callbacks and nested app()->handle() sub-requests
-        // still see the actor (design §3.3 + actor-runtime invariant).
+        // still see the actor.
         $events = $this->app->make('events');
         $events->listen('Illuminate\\Foundation\\Http\\Events\\RequestHandled', function (): void {
             $this->flushResolver();

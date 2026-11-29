@@ -21,9 +21,9 @@ use RuntimeException;
 use Stringable;
 
 /**
- * Fail-closed boot assertions for the package (AC12, R4, A1). Extracted from
+ * Fail-closed boot assertions for the package (AC12). Extracted from
  * AccessServiceProvider so mutation targets cover the checks without mutating
- * the whole provider (design §11 / N4).
+ * the whole provider.
  *
  * @internal
  */
@@ -222,7 +222,7 @@ final class AccessBootChecks
     }
 
     /**
-     * The design §9 compatibility switches must be real booleans, as for
+     * The gate compatibility switches must be real booleans, as for
      * register_permission_check_method: an env string such as "false" would
      * otherwise read as a different gate than the one the product meant. The
      * legacy callback must be bound whenever it decides or is shadowed.
@@ -408,7 +408,7 @@ final class AccessBootChecks
      * Only boolean false is accepted: Spatie registers its own Gate::before for
      * any truthy value (1, "1", "false", "yes"), and an unset key falls back to
      * Spatie's default of true. Its callback would grant the Gate user's
-     * permissions to API actors, the gap GateBefore closes (R4 / AC1 / AC2).
+     * permissions to API actors, the gap GateBefore closes (AC1, AC2).
      *
      * @throws RuntimeException when the value is not exactly false
      */
@@ -429,7 +429,7 @@ final class AccessBootChecks
     /**
      * Every auth guard is either a web guard or an API guard. An unclassified
      * token guard would make its users look like web sessions, so API rules
-     * (no super-admin, scopes ∩ owner) would not apply to them (design §6).
+     * (no super-admin, scopes ∩ owner) would not apply to them.
      *
      * @throws RuntimeException naming the first unclassified guard
      */

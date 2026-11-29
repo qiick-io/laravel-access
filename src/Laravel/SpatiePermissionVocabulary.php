@@ -11,7 +11,7 @@ use UnitEnum;
 
 /**
  * PermissionVocabularyContract over a product string-backed PermissionEnum class
- * configured as access.permission_enum (design §2.2).
+ * configured as access.permission_enum.
  *
  * @api
  */

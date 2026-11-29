@@ -9,7 +9,7 @@ use InvalidArgumentException;
 use LogicException;
 
 /**
- * Config the package migrations read when they run (design §15.3: changing it
+ * Config the package migrations read when they run (changing it
  * later changes nothing in the database). Shared by the group and principal
  * migrations so both point their user foreign keys at the same table.
  *
@@ -86,7 +86,7 @@ final class MigrationSettings
         }
 
         // Without required organisations there is no singleton index, so an
-        // instance principal could not be kept unique (review N4 / B5).
+        // instance principal could not be kept unique.
         if ($instanceTypes !== [] && ! self::isOrganisationRequired()) {
             throw new InvalidArgumentException('access.principals.instance_types needs access.principals.organisation_required set to true.');
         }

@@ -8,7 +8,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 
 /**
- * Creates, finds and deactivates principals (design §15.4). Products call it
+ * Creates, finds and deactivates principals. Products call it
  * from their own membership, service-account and offboarding flows; it never
  * reacts to product events itself.
  *

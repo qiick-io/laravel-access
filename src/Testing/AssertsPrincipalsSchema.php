@@ -12,7 +12,7 @@ use Qiick\Access\Laravel\MigrationSettings;
 use RuntimeException;
 
 /**
- * Conformance helper for the principals table (design §15.6): run it on a
+ * Conformance helper for the principals table: run it on a
  * freshly migrated database so config and schema cannot drift silently (P9).
  *
  * assertShape() checks the columns. assertConstraints() proves with
@@ -146,7 +146,7 @@ final class AssertsPrincipalsSchema
      * Runs $setUp, then the forbidden write it returns, inside a transaction
      * that is always rolled back. Only an integrity refusal counts: a
      * failure of the set-up or any other database error propagates, so a
-     * broken probe can never pass (review N12).
+     * broken probe can never pass.
      *
      * @param  Closure(): (Closure(): mixed)  $setUp  prepares the rows and returns the forbidden write
      */

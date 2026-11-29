@@ -14,10 +14,10 @@ use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Enrolment gate when two-factor authentication is required (design §5 / AC10).
+ * Enrolment gate when two-factor authentication is required (AC10).
  *
  * Order: no user → exempt route → API actor → not required → usable factor →
- * no method enabled → enrol. The exempt list is the only grace (R9).
+ * no method enabled → enrol. The exempt list is the only grace.
  *
  * @api
  */
