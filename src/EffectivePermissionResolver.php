@@ -16,6 +16,7 @@ use Qiick\Access\Contracts\PermissionVocabulary;
 use Qiick\Access\Contracts\RoleCatalog;
 use Qiick\Access\Contracts\TeamContext;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
+use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -339,6 +340,21 @@ final class EffectivePermissionResolver
     public function holdsSuperAdminRole(Authenticatable $user): bool
     {
         return in_array($this->roleCatalog->superAdminRoleName(), $this->globalRoleNamesIgnoringTeamFilter($user), true);
+    }
+
+    /**
+     * Checks pending package memberships only when authorizing a write.
+     *
+     * @internal
+     */
+    public function hasScheduledSuperAdminRole(Authenticatable $user): bool
+    {
+        return $this->groupRoles instanceof EloquentGroupRoleSource
+            && in_array(
+                $this->roleCatalog->superAdminRoleName(),
+                $this->roleNamesForIds($this->groupRoles->scheduledInstanceRoleIdsFor($user), true),
+                true,
+            );
     }
 
     /**

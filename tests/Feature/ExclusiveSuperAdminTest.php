@@ -53,7 +53,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    foreach (['model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
+    foreach (['user_group_role', 'user_group_user', 'user_groups', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
         Schema::dropIfExists($table);
     }
 });
@@ -222,48 +222,86 @@ it('refuses a write for a user row that does not exist', function (): void {
     expect(fn () => writeRoles($ghost, fn (): null => null))->toThrow(LogicException::class, 'every user row to exist');
 });
 
-it('rolls a shared group write back for every member when one member breaks the rule', function (): void {
-    // Real group tables and the package's own group source.
-    Schema::create('user_groups', function (Blueprint $table): void {
-        $table->id();
-        $table->uuid('public_id');
-        $table->string('name');
-        $table->uuid('organisation_id')->nullable();
-        $table->boolean('is_instance')->default(false);
-        $table->softDeletes();
-    });
-    Schema::create('user_group_user', function (Blueprint $table): void {
-        $table->unsignedBigInteger('user_id');
-        $table->unsignedBigInteger('user_group_id');
-        $table->dateTime('expires_at')->nullable();
-    });
-    Schema::create('user_group_role', function (Blueprint $table): void {
-        $table->unsignedBigInteger('user_group_id');
-        $table->unsignedBigInteger('role_id');
-    });
+/** Uses the real group schema for writes that go through the package source. */
+function usePackageGroupsForExclusiveWrites(): void
+{
+    /** @var Migration $migration */
+    $migration = require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php';
+    $migration->up();
+
     app()->scoped(GroupRoleSource::class, fn (): GroupRoleSource => app()->build(EloquentGroupRoleSource::class));
     app()->forgetScopedInstances();
+    bindActiveUsers();
     expect(app(GroupRoleSource::class))->toBeInstanceOf(EloquentGroupRoleSource::class);
+}
 
-    $reader = exclusiveUser('reader');
+it('rolls a shared group write back for every member when one member breaks the rule', function (): void {
+    usePackageGroupsForExclusiveWrites();
+
     $plain = exclusiveUser();
+    $reader = exclusiveUser('reader');
 
-    try {
-        expect(fn () => app(ExclusiveSuperAdmin::class)->write([$plain, $reader], function () use ($reader, $plain): void {
-            $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'admins', 'is_instance' => true]);
-            DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => Role::findByName('super-admin')->id]);
-            DB::table('user_group_user')->insert([
-                ['user_group_id' => $groupId, 'user_id' => $plain->id],
-                ['user_group_id' => $groupId, 'user_id' => $reader->id],
-            ]);
-        }))->toThrow(ExclusiveSuperAdminException::class, "User [{$reader->id}]")
-            ->and(DB::table('user_groups')->count())->toBe(0)
-            ->and(DB::table('user_group_user')->count())->toBe(0);
-    } finally {
-        Schema::dropIfExists('user_group_role');
-        Schema::dropIfExists('user_group_user');
-        Schema::dropIfExists('user_groups');
-    }
+    expect(fn () => app(ExclusiveSuperAdmin::class)->write([$plain, $reader], function () use ($reader, $plain): void {
+        $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'admins', 'is_instance' => true]);
+        DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => Role::findByName('super-admin')->id]);
+        DB::table('user_group_user')->insert([
+            ['user_group_id' => $groupId, 'user_id' => $plain->id],
+            ['user_group_id' => $groupId, 'user_id' => $reader->id],
+        ]);
+    }))->toThrow(ExclusiveSuperAdminException::class, "User [{$reader->id}]")
+        ->and(DB::table('user_groups')->count())->toBe(0)
+        ->and(DB::table('user_group_user')->count())->toBe(0);
+});
+
+it('requires super-admin authority to schedule a super-admin grant', function (?int $expiryOffset): void {
+    usePackageGroupsForExclusiveWrites();
+    $this->freezeSecond();
+    $startsAt = now()->addDay();
+    $expiresAt = $expiryOffset === null ? null : $startsAt->copy()->addSeconds($expiryOffset);
+    $admin = exclusiveUser('admin');
+    $superAdmin = exclusiveUser('super-admin');
+    $member = exclusiveUser();
+    $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'admins', 'is_instance' => true]);
+    DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => Role::findByName('super-admin')->id]);
+
+    $write = fn (): bool => DB::table('user_group_user')->insert([
+        'user_group_id' => $groupId,
+        'user_id' => $member->id,
+        'starts_at' => $startsAt,
+        'expires_at' => $expiresAt,
+    ]);
+    $exclusive = app(ExclusiveSuperAdmin::class);
+
+    expect(fn () => $exclusive->write($member, $write, $admin))
+        ->toThrow(ExclusiveSuperAdminException::class, 'may not manage super-admins')
+        ->and(DB::table('user_group_user')->count())->toBe(0);
+
+    $exclusive->write($member, $write, $superAdmin);
+    $resolver = app(EffectivePermissionResolver::class);
+
+    expect($resolver->isSuperAdmin($member))->toBeFalse();
+
+    $this->travelTo($startsAt);
+    $resolver->forget($member);
+
+    expect($resolver->isSuperAdmin($member))->toBeTrue();
+})->with(['open-ended' => [null], 'finite' => [60]]);
+
+it('allows an ordinary admin to write a membership with an empty future window', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $startsAt = now()->addDay();
+    $member = exclusiveUser();
+    $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'admins', 'is_instance' => true]);
+    DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => Role::findByName('super-admin')->id]);
+
+    app(ExclusiveSuperAdmin::class)->write($member, fn (): bool => DB::table('user_group_user')->insert([
+        'user_group_id' => $groupId,
+        'user_id' => $member->id,
+        'starts_at' => $startsAt,
+        'expires_at' => $startsAt,
+    ]), exclusiveUser('admin'));
+
+    expect(DB::table('user_group_user')->count())->toBe(1);
 });
 
 it('names the user, or unknown, in both exceptions', function (): void {

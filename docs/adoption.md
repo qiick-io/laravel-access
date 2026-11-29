@@ -40,7 +40,7 @@ honours that flag only when `app()->environment('testing')` is true.
 
 The package ships migrations for fixed table names `user_groups`,
 `user_group_user` and `user_group_role` (with `public_id`, `metadata`,
-membership `expires_at`, nullable `organisation_id`, and `is_instance`).
+membership `starts_at` and `expires_at`, nullable `organisation_id`, and `is_instance`).
 Names are not configurable (Q5). Spatie's tables stay Spatie's.
 `access.migrations.groups` defaults to `true`; externa 1.x sets it to `false`
 and adopts the same shape through an additive migration so its released
@@ -209,6 +209,12 @@ membership FK targets `access.users_table` when set, otherwise the table from
 group uses `is_instance = true` with `organisation_id` NULL; a CHECK forbids
 `is_instance = true` together with a non-null `organisation_id`.
 
+Set `user_group_user.starts_at` to a UTC date and time to schedule access.
+The start instant is inclusive, and the expiry instant is exclusive.
+A null start allows immediate access and a null expiry leaves it open-ended.
+Products that own their group tables and use the package group source need
+the nullable `starts_at` dateTime column.
+
 The resolver caches each decision for the request or job (C29 / AC6). It is
 cleared between requests and jobs, by `TeamContext::switchTo()`, by fresh
 checks, and for one user by Spatie's role and permission attach and detach
@@ -217,8 +223,8 @@ events on that user. After the product writes `user_group_user` or
 permissions (`Role::givePermissionTo()` fires no event on a user), it calls
 `app(EffectivePermissionResolver::class)->forget($user)` for every member it
 changed, or `flush()` for a group- or role-wide change, before it checks
-permissions again in the same request or job. A membership that expires
-while a job runs counts until then; the next request or job starts clean.
+permissions again in the same request or job. Use a fresh check to observe
+a membership start or expiry during a long-running job.
 
 Under Octane the Gate (package, legacy and shadow), the Spatie event
 clears and `switchTo()` use the container of the current request, so they

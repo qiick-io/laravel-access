@@ -126,8 +126,9 @@ test named in [security-checklist.md](security-checklist.md).
   bypass. `SuperAdminGuard::isProtectedFrom()` follows the assignment
   (`holdsSuperAdminRole()`). `ExclusiveSuperAdmin::write()` is the
   supported write path. It locks every affected user and rolls back a
-  breaking write, or a promotion by an actor who may not manage
-  super-admins.
+  breaking write or an unauthorised promotion. A write that leaves a
+  scheduled instance super-admin grant through the package group source
+  also requires super-admin management authority.
 - **Owner ceiling of an API actor** (`isWithinOwnerCeiling()`): for an
   ordinary owner, the permissions assigned to them (direct and group). For a
   super-admin owner, the whole vocabulary: never the Gate bypass, and never
@@ -147,9 +148,10 @@ test named in [security-checklist.md](security-checklist.md).
   organisation or reaches an instance type first, and a missing user give
   an empty ceiling.
 - **Group memberships** count only for exactly the member model class on the
-  default connection, skip soft-deleted groups (C7) and memberships whose
-  `expires_at` has passed (AC15); super-admin through a group counts only
-  `is_instance` groups (C30).
+  default connection and for groups that are live (C7). On a fresh read,
+  `starts_at` must be null or at or before the current time, and `expires_at`
+  must be null or later than the current time (AC15). Group super-admin
+  grants require `is_instance` (C30).
 - **Principals:** `principals.user_id` is `ON DELETE RESTRICT`, so a user
   with principals is deleted only through erasure. `deactivate()` changes
   an active principal only and never rewrites an inactive one's reason or

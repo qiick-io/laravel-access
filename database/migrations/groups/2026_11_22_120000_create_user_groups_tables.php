@@ -61,6 +61,7 @@ return new class extends Migration
         Schema::create('user_group_user', function (Blueprint $table) use ($usersTable): void {
             $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
             $table->foreignId('user_id')->constrained($usersTable)->cascadeOnDelete();
+            $table->dateTime('starts_at')->nullable();
             $table->dateTime('expires_at')->nullable()->index();
             $table->timestamps();
 

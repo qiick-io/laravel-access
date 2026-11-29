@@ -10,7 +10,12 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
-Nothing yet.
+The group-table create migration now includes a nullable
+`user_group_user.starts_at` dateTime column. Fresh databases get it when
+they migrate. To preserve an existing beta database or upgrade product-owned
+tables used by the package group source, add the nullable column in the
+application before upgrading the package. Leaving it null preserves
+existing grants.
 
 ## 0.1.0-beta.3
 

@@ -90,6 +90,7 @@ final class ExclusiveSuperAdmin
                 ->where($roleModel->qualifyColumn('name'), $superAdminName)
                 ->where('user_groups.is_instance', true)
                 ->whereNull('user_groups.deleted_at')
+                ->tap(EloquentGroupRoleSource::whereEffectiveMembership(...))
                 ->pluck('user_group_user.user_id')
                 ->all();
 
@@ -138,8 +139,10 @@ final class ExclusiveSuperAdmin
      * Pass the acting user for a write someone asked for: a write that makes
      * a user an effective super-admin who was not one before (a promotion,
      * or a mixed holder cleaned up) is refused unless the actor may manage
-     * super-admins. Pass null only for trusted system writes (OIDC sync from
-     * the issuer's claims, the product's own commands).
+     * super-admins. The same authority is required for a write that leaves
+     * the user with a scheduled instance super-admin grant. Pass null only
+     * for trusted system writes (OIDC sync from the issuer's claims, the
+     * product's own commands).
      *
      * @template TResult
      *
@@ -189,7 +192,11 @@ final class ExclusiveSuperAdmin
                     // The write may have skipped Spatie's events (a raw pivot).
                     $this->resolver->forget($user);
 
-                    if (! $actorMayManage && ! $wasEffective[$index] && $this->resolver->isSuperAdmin($user)) {
+                    // Check pending first so a grant that starts between reads is still caught.
+                    if (! $actorMayManage
+                        && ($this->resolver->hasScheduledSuperAdminRole($user)
+                            || (! $wasEffective[$index] && $this->resolver->isSuperAdmin($user)))
+                    ) {
                         throw ExclusiveSuperAdminException::promotionBy($user);
                     }
                 }

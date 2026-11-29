@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Group memberships can schedule access with a nullable `starts_at`.
+  Existing beta databases need the column before upgrading. See
+  [UPGRADING.md](UPGRADING.md#unreleased).
+
 ## [0.1.0-beta.3] - 2026-11-27
 
 The 1.0 release-candidate groundwork: the frozen public API inventory and

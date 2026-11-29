@@ -94,7 +94,9 @@ final class CheckAccessCommand extends Command
         // Required when the package migrates them or its own source reads
         // them (Externa 1.x owns the same tables with the migrations off);
         // a product GroupRoleSource keeps its own store.
-        if ($config->get('access.migrations.groups') === true || $this->readsPackageGroupTables()) {
+        $hasPackageGroupSource = $this->readsPackageGroupTables();
+
+        if ($config->get('access.migrations.groups') === true || $hasPackageGroupSource) {
             $tables = [...$tables, 'user_groups', 'user_group_user', 'user_group_role'];
         }
 
@@ -115,6 +117,8 @@ final class CheckAccessCommand extends Command
                 foreach ($tables as $table) {
                     if (! $schema->hasTable($table)) {
                         $problems[] = "Table [{$table}] is missing on the default connection; run the migrations.";
+                    } elseif ($hasPackageGroupSource && $table === 'user_group_user' && ! $schema->hasColumn($table, 'starts_at')) {
+                        $problems[] = 'Column [user_group_user.starts_at] is missing on the default connection; see the package upgrade instructions.';
                     }
                 }
             } finally {
