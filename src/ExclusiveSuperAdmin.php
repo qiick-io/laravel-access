@@ -134,15 +134,16 @@ final class ExclusiveSuperAdmin
      * user's roles, or a group's roles or members (pass every member before
      * and after the change). One transaction on the users' connection, each
      * user row locked in key order; afterwards each user must hold
-     * super-admin alone or not at all, else everything rolls back.
+     * super-admin alone or not at all, else everything rolls back. Scheduled
+     * package group grants count as assignments for this check.
      *
      * Pass the acting user for a write someone asked for: a write that makes
      * a user an effective super-admin who was not one before (a promotion,
      * or a mixed holder cleaned up) is refused unless the actor may manage
-     * super-admins. The same authority is required for a write that leaves
-     * the user with a scheduled instance super-admin grant. Pass null only
-     * for trusted system writes (OIDC sync from the issuer's claims, the
-     * product's own commands).
+     * super-admins. The same authority is required when an affected user
+     * has a scheduled instance super-admin grant before or after the write.
+     * Pass null only for trusted system writes (OIDC sync from the issuer's
+     * claims, the product's own commands).
      *
      * @template TResult
      *
@@ -181,6 +182,10 @@ final class ExclusiveSuperAdmin
                 $wasEffective = [];
 
                 foreach ($users as $index => $user) {
+                    if (! $actorMayManage && $this->resolver->hasScheduledSuperAdminRole($user)) {
+                        throw ExclusiveSuperAdminException::scheduledChangeBy($user);
+                    }
+
                     $this->resolver->forget($user);
                     $wasEffective[$index] = $this->resolver->isSuperAdmin($user);
                 }
@@ -234,12 +239,11 @@ final class ExclusiveSuperAdmin
     }
 
     /**
-     * @throws ExclusiveSuperAdminException when the user holds super-admin with another role
+     * @throws ExclusiveSuperAdminException when effective or scheduled assignments conflict
      */
     public function assertHeldAlone(Authenticatable $user): void
     {
-        // A fresh read: holdsMixedSuperAdmin() forgets the user and its loaded roles.
-        if ($this->resolver->holdsMixedSuperAdmin($user)) {
+        if ($this->resolver->hasConflictingSuperAdminAssignments($user)) {
             throw ExclusiveSuperAdminException::forUser($user);
         }
     }

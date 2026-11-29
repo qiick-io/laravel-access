@@ -256,7 +256,7 @@ it('rolls a shared group write back for every member when one member breaks the 
 it('requires super-admin authority to schedule a super-admin grant', function (?int $expiryOffset): void {
     usePackageGroupsForExclusiveWrites();
     $this->freezeSecond();
-    $startsAt = now()->addDay();
+    $startsAt = now('UTC')->addDay();
     $expiresAt = $expiryOffset === null ? null : $startsAt->copy()->addSeconds($expiryOffset);
     $admin = exclusiveUser('admin');
     $superAdmin = exclusiveUser('super-admin');
@@ -287,9 +287,86 @@ it('requires super-admin authority to schedule a super-admin grant', function (?
     expect($resolver->isSuperAdmin($member))->toBeTrue();
 })->with(['open-ended' => [null], 'finite' => [60]]);
 
+/** Creates a membership write so the tests can exercise both assignment orders. */
+function scheduledExclusiveRole(SpatieUser $user, string $roleName): Closure
+{
+    $groupId = DB::table('user_groups')->insertGetId([
+        'public_id' => (string) Str::uuid(),
+        'name' => $roleName,
+        'is_instance' => true,
+    ]);
+    DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => Role::findByName($roleName)->id]);
+
+    return fn (): bool => DB::table('user_group_user')->insert([
+        'user_group_id' => $groupId,
+        'user_id' => $user->id,
+        'starts_at' => now('UTC')->addDay(),
+    ]);
+}
+
+it('rejects mixing scheduled super-admin and other roles in either write order', function (bool $isSuperAdminFirst, bool $isOtherRoleScheduled): void {
+    usePackageGroupsForExclusiveWrites();
+    $member = exclusiveUser();
+    $assignSuperAdmin = scheduledExclusiveRole($member, 'super-admin');
+    $assignOtherRole = $isOtherRoleScheduled
+        ? scheduledExclusiveRole($member, 'reader')
+        : fn () => $member->assignRole('reader');
+    $exclusive = app(ExclusiveSuperAdmin::class);
+
+    $exclusive->write($member, $isSuperAdminFirst ? $assignSuperAdmin : $assignOtherRole);
+
+    expect(fn () => $exclusive->write($member, $isSuperAdminFirst ? $assignOtherRole : $assignSuperAdmin))
+        ->toThrow(ExclusiveSuperAdminException::class, 'together with other roles')
+        ->and(DB::table('user_group_user')->count())->toBe((int) ($isSuperAdminFirst || $isOtherRoleScheduled))
+        ->and(directRoles($member))->toBe($isSuperAdminFirst || $isOtherRoleScheduled ? [] : ['reader']);
+})->with([
+    'scheduling super-admin for a reader' => [false, false],
+    'assigning a reader role to a scheduled super-admin' => [true, false],
+    'scheduling super-admin for a future reader' => [false, true],
+    'scheduling a reader role for a future super-admin' => [true, true],
+]);
+
+it('refuses a future role for an effective super-admin while reads still count only effective roles', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $member = exclusiveUser('super-admin');
+    $scheduleReader = scheduledExclusiveRole($member, 'reader');
+
+    expect(fn () => app(ExclusiveSuperAdmin::class)->write($member, $scheduleReader))
+        ->toThrow(ExclusiveSuperAdminException::class, 'together with other roles')
+        ->and(DB::table('user_group_user')->count())->toBe(0);
+
+    // A legacy write can leave this data behind. It only changes access once
+    // the reader membership takes effect.
+    $scheduleReader();
+
+    expect(app(EffectivePermissionResolver::class)->isSuperAdmin($member))->toBeTrue();
+});
+
+it('protects a scheduled super-admin and lets only a super-admin cancel the membership', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $member = exclusiveUser();
+    $admin = exclusiveUser('admin');
+    $superAdmin = exclusiveUser('super-admin');
+    $exclusive = app(ExclusiveSuperAdmin::class);
+    $exclusive->write($member, scheduledExclusiveRole($member, 'super-admin'), $superAdmin);
+    $guard = app(SuperAdminGuard::class);
+
+    expect($guard->isProtectedFrom($admin, $member))->toBeTrue()
+        ->and($guard->isProtectedFrom($superAdmin, $member))->toBeFalse()
+        ->and(app(EffectivePermissionResolver::class)->isSuperAdmin($member))->toBeFalse();
+
+    $cancel = fn (): int => DB::table('user_group_user')->where('user_id', $member->id)->delete();
+
+    expect(fn () => $exclusive->write($member, $cancel, $admin))
+        ->toThrow(ExclusiveSuperAdminException::class, "User [{$member->id}] has a scheduled super-admin grant, and the acting user may not manage super-admins.")
+        ->and(DB::table('user_group_user')->count())->toBe(1)
+        ->and($exclusive->write($member, $cancel, $superAdmin))->toBe(1)
+        ->and($guard->isProtectedFrom($admin, $member))->toBeFalse();
+});
+
 it('allows an ordinary admin to write a membership with an empty future window', function (): void {
     usePackageGroupsForExclusiveWrites();
-    $startsAt = now()->addDay();
+    $startsAt = now('UTC')->addDay();
     $member = exclusiveUser();
     $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'admins', 'is_instance' => true]);
     DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => Role::findByName('super-admin')->id]);

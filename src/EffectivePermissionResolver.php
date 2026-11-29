@@ -148,7 +148,7 @@ final class EffectivePermissionResolver
     /**
      * Whether the user holds super-admin together with another role in any
      * team, directly or through a live group: the state isSuperAdmin()
-     * refuses. Read fresh. ExclusiveSuperAdmin and access:check use it.
+     * refuses. Read fresh for access:check and other runtime callers.
      *
      * @api
      */
@@ -343,7 +343,7 @@ final class EffectivePermissionResolver
     }
 
     /**
-     * Checks pending package memberships only when authorizing a write.
+     * Finds pending package grants for write checks and target protection.
      *
      * @internal
      */
@@ -358,11 +358,23 @@ final class EffectivePermissionResolver
     }
 
     /**
+     * Writes reserve super-admin exclusivity from the moment a grant is
+     * scheduled. Read-time permissions still depend on effective roles only.
+     *
+     * @internal
+     */
+    public function hasConflictingSuperAdminAssignments(Authenticatable $user): bool
+    {
+        return ($this->hasScheduledSuperAdminRole($user) || $this->holdsSuperAdminRole($user))
+            && $this->holdsOtherRoles($user, shouldIncludeScheduledRoles: true);
+    }
+
+    /**
      * Any role but the global super-admin one, in every team: direct roles
      * with the team filter off, and the roles of every live group the user
      * belongs to (all organisations when the source can list them).
      */
-    private function holdsOtherRoles(Authenticatable $user): bool
+    private function holdsOtherRoles(Authenticatable $user, bool $shouldIncludeScheduledRoles = false): bool
     {
         if (! $this->groupRoles instanceof ListsAllGroupRoles && $this->registrar->teams) {
             // Organisation groups the source cannot list may hold other
@@ -370,6 +382,11 @@ final class EffectivePermissionResolver
             return true;
         }
 
+        // Load scheduled roles first so a membership starting between the
+        // two queries is present in at least one result.
+        $scheduledRoleIds = $shouldIncludeScheduledRoles && $this->groupRoles instanceof EloquentGroupRoleSource
+            ? $this->groupRoles->scheduledRoleIdsFor($user)
+            : [];
         $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRoles
             ? $this->groupRoles->allRoleIdsFor($user)
             // Without teams there are no organisation groups: the current
@@ -378,7 +395,7 @@ final class EffectivePermissionResolver
 
         $names = [
             ...$this->directRoleNamesInEveryTeam($user),
-            ...$this->roleNamesForIds($groupRoleIds),
+            ...$this->roleNamesForIds([...$scheduledRoleIds, ...$groupRoleIds]),
         ];
 
         return array_diff($names, [$this->roleCatalog->superAdminRoleName()]) !== [];

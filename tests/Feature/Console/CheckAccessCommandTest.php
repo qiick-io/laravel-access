@@ -300,7 +300,7 @@ it('passes with a super-admin who holds nothing else (C31)', function (): void {
 it('checks group super-admin candidates only during their membership window (C31)', function (): void {
     config()->set('auth.providers.users.model', SpatieUser::class);
     $this->freezeSecond();
-    $startsAt = now()->addMinute();
+    $startsAt = now('UTC')->addMinute();
     $expiresAt = $startsAt->copy()->addMinute();
     $member = SpatieUser::query()->create();
     $member->roles()->attach(Role::create(['name' => 'reader', 'guard_name' => 'web']));

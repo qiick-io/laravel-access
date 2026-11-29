@@ -17,6 +17,11 @@ tables used by the package group source, add the nullable column in the
 application before upgrading the package. Leaving it null preserves
 existing grants.
 
+Membership comparisons now use UTC. If an existing database stored
+`user_group_user.expires_at` as local wall time, interpret those non-null
+values in their original time zone and convert them to UTC before upgrading.
+New writes must convert both membership timestamps to UTC before saving them.
+
 ## 0.1.0-beta.3
 
 No schema change: a database migrated with `0.1.0-beta.2` needs no refresh.

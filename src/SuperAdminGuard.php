@@ -41,9 +41,10 @@ final class SuperAdminGuard
 
     public function isProtectedFrom(?Authenticatable $actor, Authenticatable $target): bool
     {
-        // The assignment, not the bypass: a mixed holder whose bypass is
-        // withheld stays out of an ordinary admin's reach.
-        return ! $this->canManageSuperAdmins($actor) && $this->resolver->holdsSuperAdminRole($target);
+        // Protect the assignment as soon as it is scheduled, including when
+        // an effective holder's bypass is withheld because of another role.
+        return ! $this->canManageSuperAdmins($actor)
+            && ($this->resolver->hasScheduledSuperAdminRole($target) || $this->resolver->holdsSuperAdminRole($target));
     }
 
     /**

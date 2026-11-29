@@ -209,8 +209,11 @@ membership FK targets `access.users_table` when set, otherwise the table from
 group uses `is_instance = true` with `organisation_id` NULL; a CHECK forbids
 `is_instance = true` together with a non-null `organisation_id`.
 
-Set `user_group_user.starts_at` to a UTC date and time to schedule access.
-The start instant is inclusive, and the expiry instant is exclusive.
+Set `user_group_user.starts_at` to schedule access. Convert `starts_at` and
+`expires_at` to UTC before writing them. Use `now('UTC')` for relative times
+and convert an input instant with
+`CarbonImmutable::instance($inputDateTime)->utc()` before passing it to
+the query builder. The start instant is inclusive and expiry is exclusive.
 A null start allows immediate access and a null expiry leaves it open-ended.
 Products that own their group tables and use the package group source need
 the nullable `starts_at` dateTime column.
@@ -326,9 +329,12 @@ Product policies must use `EffectivePermissionResolver::isActorSuperAdmin($actor
 when granting super-admin authority, including in a policy's `before()` method.
 It uses the same actor resolution as `Gate::before` and returns `false` for API
 keys, OAuth grants and public API actors, even when their acting user has the
-role. For protected accounts, `SuperAdminGuard::isProtectedFrom($actor,
-$target)` combines actor authority with subject role membership. Use
-`isSuperAdmin($target)` in domain services that need role membership alone.
+role. `SuperAdminGuard::isProtectedFrom($actor, $target)` protects targets
+with effective or scheduled instance super-admin grants. Writes through
+`ExclusiveSuperAdmin::write()` require super-admin management authority to
+add or change a scheduled super-admin grant. The write rolls back if
+super-admin would coexist with another effective or scheduled role. Use
+`isSuperAdmin($target)` in domain services that need effective membership.
 
 Exercise each super-admin policy exception with the same user in a web session
 and behind a scoped API credential. Use `Gate::forUser($actor)->allows($ability,

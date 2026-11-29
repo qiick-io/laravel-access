@@ -188,6 +188,7 @@ final class AssertsGroupTablesSchema
         $this->requireColumns('user_group_user', [
             'user_group_id',
             'user_id',
+            'starts_at',
             'expires_at',
             'created_at',
             'updated_at',
@@ -195,6 +196,7 @@ final class AssertsGroupTablesSchema
         $this->forbidColumn('user_group_user', 'id');
         $this->requireNotNullable('user_group_user', 'user_group_id');
         $this->requireNotNullable('user_group_user', 'user_id');
+        $this->requireNullable('user_group_user', 'starts_at');
         $this->requireNullable('user_group_user', 'expires_at');
         $this->requireUniqueCovering('user_group_user', 'user_group_id', 'user_id');
         $this->requireIndexCovering('user_group_user', 'user_id');

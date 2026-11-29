@@ -123,12 +123,12 @@ test named in [security-checklist.md](security-checklist.md).
   role, in any team, direct or through a live group. Such a holder keeps only
   the other roles, and `SuperAdminBypassWithheldEvent` is dispatched. With
   teams on, a group source without `ListsAllGroupRoles` withholds every
-  bypass. `SuperAdminGuard::isProtectedFrom()` follows the assignment
-  (`holdsSuperAdminRole()`). `ExclusiveSuperAdmin::write()` is the
-  supported write path. It locks every affected user and rolls back a
-  breaking write or an unauthorised promotion. A write that leaves a
-  scheduled instance super-admin grant through the package group source
-  also requires super-admin management authority.
+  bypass. `SuperAdminGuard::isProtectedFrom()` protects both effective and
+  scheduled instance super-admin assignments. `ExclusiveSuperAdmin::write()`
+  locks every affected user and rolls back an unauthorised promotion or a
+  role conflict. A conflict includes effective and scheduled grants through
+  the package group source. An actor needs super-admin management authority
+  when a scheduled instance grant exists before or after the write.
 - **Owner ceiling of an API actor** (`isWithinOwnerCeiling()`): for an
   ordinary owner, the permissions assigned to them (direct and group). For a
   super-admin owner, the whole vocabulary: never the Gate bypass, and never

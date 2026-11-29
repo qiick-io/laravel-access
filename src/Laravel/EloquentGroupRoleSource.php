@@ -88,6 +88,18 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
     }
 
     /**
+     * Pending roles in every organisation matter when checking write exclusivity.
+     *
+     * @internal
+     *
+     * @return list<int|string>
+     */
+    public function scheduledRoleIdsFor(Authenticatable $user): array
+    {
+        return $this->pluckRoleIds($user, static function (Builder $query): void {}, self::whereScheduledMembership(...));
+    }
+
+    /**
      * Every live group of the user, in every organisation.
      *
      * @return list<int|string>

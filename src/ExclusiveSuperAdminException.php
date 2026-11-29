@@ -8,8 +8,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use LogicException;
 
 /**
- * A write would leave a user with super-admin next to another role
- * (decision 2026-11-26). See ExclusiveSuperAdmin.
+ * A write would mix super-admin with another role or requires super-admin
+ * management authority. See ExclusiveSuperAdmin.
  *
  * @api
  */
@@ -23,6 +23,11 @@ final class ExclusiveSuperAdminException extends LogicException
     public static function promotionBy(Authenticatable $user): self
     {
         return new self('User ['.self::idOf($user).'] would become an effective super-admin, and the acting user may not manage super-admins.');
+    }
+
+    public static function scheduledChangeBy(Authenticatable $user): self
+    {
+        return new self('User ['.self::idOf($user).'] has a scheduled super-admin grant, and the acting user may not manage super-admins.');
     }
 
     private static function idOf(Authenticatable $user): string
