@@ -147,11 +147,16 @@ resolve it from the container need no change; code that calls
 
 `wouldLeaveNoActiveSuperAdmin($change, $lock = null, $authorize = null, $attempts = 1)`
 now owns its transaction and throws a `LogicException`, before any callback
-runs, when it is called inside a transaction on the active users'
-connection, or when that connection's primary runs PostgreSQL REPEATABLE
-READ or READ UNCOMMITTED. Keep the PostgreSQL default READ COMMITTED or use
-SERIALIZABLE, and write every super-admin demotion on the active users'
-connection, through the guard.
+runs, when the active users' connection's primary runs PostgreSQL REPEATABLE
+READ or READ UNCOMMITTED. Inside another transaction on that connection
+(a test transaction, a caller's own `DB::transaction()`) it runs in a
+savepoint, at READ COMMITTED or SERIALIZABLE only, or on SQLite: at
+REPEATABLE READ, MySQL's default, an earlier read of the outer transaction
+fixes the snapshot and the recount could miss a concurrent demotion, so it
+refuses. A product that calls it nested on MySQL or MariaDB sets
+`'isolation_level' => 'READ COMMITTED'` on the connection, or calls it
+outside any transaction. Write every super-admin demotion on the active
+users' connection, through the guard.
 
 A product that wrapped the guard in its own retryable transaction (lock the
 rows the write hangs on, lock the users, re-authorise, then call the guard)

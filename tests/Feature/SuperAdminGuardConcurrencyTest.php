@@ -423,3 +423,126 @@ it('authorises after its locks, so the recount sees a demotion committed while i
         Schema::dropIfExists('guard_race_users');
     }
 })->group('engines');
+
+/**
+ * Two-session race with the guard nested in an outer transaction that has
+ * already read: the child demotes the second admin and holds its locks, the
+ * parent opens its transaction, reads, then demotes the first admin through
+ * the guard. Returns the parent's verdict, the child's exit code and the
+ * super-admins left, with the outer transaction committed.
+ *
+ * @return array{parentRolledBack: bool, childCode: int, superAdminsLeft: int}
+ */
+function raceNestedDemotions(string $isolationStatement): array
+{
+    createGuardRaceSchema();
+    [$firstId, $secondId] = seedTwoSuperAdmins();
+    $signalPath = sys_get_temp_dir().'/qiick-access-sa-nested-'.getmypid();
+    @unlink($signalPath);
+    $childPid = pcntl_fork();
+
+    if ($childPid === 0) {
+        try {
+            DB::purge(DB::getDefaultConnection());
+            DB::reconnect();
+            $rolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static function () use ($secondId, $signalPath): void {
+                demoteGuardRaceUser($secondId);
+                file_put_contents($signalPath, 'locked');
+                usleep(800_000);
+            });
+            exit($rolledBack ? 10 : 20);
+        } catch (Throwable $throwable) {
+            fwrite(STDERR, $throwable->getMessage().PHP_EOL);
+            exit(30);
+        }
+    }
+
+    $deadline = microtime(true) + 5;
+
+    while (! is_file($signalPath) && microtime(true) < $deadline) {
+        usleep(5_000);
+    }
+
+    DB::purge(DB::getDefaultConnection());
+    DB::reconnect();
+    DB::statement($isolationStatement);
+    DB::beginTransaction();
+    // The outer transaction reads first, as a test transaction or a caller would.
+    countGuardRaceSuperAdmins();
+    $parentRolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(
+        change: static fn () => demoteGuardRaceUser($firstId),
+        lock: static fn () => null,
+        authorize: static fn () => countGuardRaceSuperAdmins(),
+    );
+    $outerLevel = DB::transactionLevel();
+    DB::commit();
+
+    $status = 0;
+    pcntl_waitpid($childPid, $status);
+    @unlink($signalPath);
+
+    expect($outerLevel)->toBe(1);
+
+    return [
+        'parentRolledBack' => $parentRolledBack,
+        'childCode' => pcntl_wifexited($status) ? pcntl_wexitstatus($status) : 30,
+        'superAdminsLeft' => countGuardRaceSuperAdmins(),
+    ];
+}
+
+it('runs nested at READ COMMITTED and still sees a demotion committed while it waited', function (): void {
+    if (! function_exists('pcntl_fork')) {
+        $this->markTestSkipped('pcntl is required for the concurrent demotion race');
+    }
+
+    $readCommitted = match (DB::connection()->getDriverName()) {
+        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED',
+        'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED',
+        default => null,
+    };
+
+    if ($readCommitted === null) {
+        $this->markTestSkipped('The nested race needs MySQL, MariaDB or PostgreSQL row locks');
+    }
+
+    try {
+        $race = raceNestedDemotions($readCommitted);
+
+        // The child's demotion commits; the parent's would leave none, so only its savepoint rolls back.
+        expect($race)->toBe(['parentRolledBack' => true, 'childCode' => 20, 'superAdminsLeft' => 1]);
+    } finally {
+        DB::purge();
+        Schema::dropIfExists('guard_race_roles');
+        Schema::dropIfExists('guard_race_users');
+    }
+})->group('engines');
+
+it('refuses to run nested at REPEATABLE READ, where the outer read fixed the snapshot', function (): void {
+    $repeatableRead = match (DB::connection()->getDriverName()) {
+        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+        'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+        default => null,
+    };
+
+    if ($repeatableRead === null) {
+        $this->markTestSkipped('Only MySQL, MariaDB and PostgreSQL have a session isolation level to refuse.');
+    }
+
+    createGuardRaceSchema();
+    seedTwoSuperAdmins();
+    DB::statement($repeatableRead);
+    DB::beginTransaction();
+
+    try {
+        countGuardRaceSuperAdmins();
+
+        expect(fn () => makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
+            ->toThrow(LogicException::class, 'could read an older snapshot')
+            ->and(DB::transactionLevel())->toBe(1);
+    } finally {
+        DB::rollBack();
+        DB::purge();
+        Schema::dropIfExists('guard_race_roles');
+        Schema::dropIfExists('guard_race_users');
+    }
+})->group('engines');

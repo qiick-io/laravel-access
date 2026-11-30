@@ -55,11 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   users connection is undone when it would leave no super-admin.
 - `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks each active user's
   role pivots and package group memberships before its recount reads them,
-  and refuses (`LogicException`, before any callback runs) to run inside a
-  transaction it did not open or at an isolation level whose snapshot can
-  predate its locks (PostgreSQL REPEATABLE READ, READ UNCOMMITTED, read on
-  the primary): there, two pivot-only demotions could both commit and leave
-  no super-admin. It now owns the transaction: an optional `$lock` callback
+  and refuses (`LogicException`, before any callback runs) an isolation
+  level whose snapshot can predate its locks, read on the primary:
+  PostgreSQL REPEATABLE READ, READ UNCOMMITTED, and REPEATABLE READ inside
+  another transaction, where an earlier read may have fixed the snapshot
+  (there, two pivot-only demotions could both commit and leave no
+  super-admin). Inside another transaction at READ COMMITTED or SERIALIZABLE
+  (any level on SQLite) it runs in a savepoint and rolls back only that. It
+  now owns its transaction: an optional `$lock` callback
   takes the caller's locks (locking reads only) first, the guard then locks
   the active users and their roles, an optional `$authorize` callback
   re-authorises against that locked state, and `$attempts` retries the whole

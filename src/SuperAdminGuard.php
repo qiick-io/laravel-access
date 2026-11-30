@@ -76,14 +76,19 @@ final class SuperAdminGuard
      *    reads are safe from here on, and throwing refuses the write;
      * 4. the guard counts, runs `$change`, and counts again.
      *
-     * Never call it inside another transaction: it refuses.
+     * Inside another transaction on that connection it runs in a savepoint,
+     * which it rolls back alone when the change would leave no super-admin.
+     * That needs READ COMMITTED or SERIALIZABLE (any level on SQLite): at
+     * REPEATABLE READ an earlier plain read of the outer transaction may have
+     * fixed the snapshot, so it refuses. Nested, `$attempts` does not retry:
+     * a deadlock aborts the outer transaction, and its owner retries it.
      *
      * @param  callable(): mixed  $change
      * @param  (callable(): mixed)|null  $lock  the caller's locks, locking reads only
      * @param  (callable(): mixed)|null  $authorize  re-authorisation against the locked state
      * @param  positive-int  $attempts
      *
-     * @throws LogicException before any callback runs, inside another transaction on that connection or under an unsupported isolation level
+     * @throws LogicException before any callback runs, under an isolation level whose recount could read an older snapshot
      */
     public function wouldLeaveNoActiveSuperAdmin(callable $change, ?callable $lock = null, ?callable $authorize = null, int $attempts = 1): bool
     {
@@ -125,17 +130,17 @@ final class SuperAdminGuard
     }
 
     /**
-     * The guard's snapshot must start after its locks: no transaction open
-     * yet, and an isolation level whose plain reads see what a lock waited for.
+     * The recount's plain reads must see what the guard's locks waited for.
+     * At top level the snapshot starts after the locks, so MySQL REPEATABLE
+     * READ is safe there; inside another transaction an earlier read may
+     * have fixed it, so only levels whose plain reads are current (READ
+     * COMMITTED) or that fail closed on a conflict (SERIALIZABLE, SQLite)
+     * are accepted.
      *
      * @throws LogicException when the recount could read an older snapshot
      */
     private function assertFreshSnapshot(ConnectionInterface $connection): void
     {
-        if ($connection->transactionLevel() > 0) {
-            throw new LogicException('SuperAdminGuard::wouldLeaveNoActiveSuperAdmin() must open the transaction itself: inside another one, the recount could read an older snapshot. Pass the caller\'s locks as $lock and its authorisation as $authorize instead.');
-        }
-
         // A connection that is not Laravel's names no driver, so it is refused.
         $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
         $isolation = match ($driver) {
@@ -147,17 +152,23 @@ final class SuperAdminGuard
         $level = is_object($isolation) && property_exists($isolation, 'isolation') && is_string($isolation->isolation)
             ? str_replace('-', ' ', strtolower($isolation->isolation))
             : '';
+        // Inside another transaction an earlier plain read may already have
+        // fixed a REPEATABLE READ snapshot; the recount's plain reads would see it.
+        $isNested = $connection->transactionLevel() > 0;
         $isSupported = match ($driver) {
-            // SQLite has one writer at a time and reads what it committed.
+            // SQLite has one writer at a time, and a stale reader cannot write.
             'sqlite' => true,
-            'mysql', 'mariadb' => in_array($level, ['read committed', 'repeatable read', 'serializable'], true),
-            // PostgreSQL REPEATABLE READ fixes the snapshot before the first lock is granted.
+            // SERIALIZABLE turns InnoDB's plain reads into locking (current) reads.
+            'mysql', 'mariadb' => in_array($level, $isNested ? ['read committed', 'serializable'] : ['read committed', 'repeatable read', 'serializable'], true),
+            // REPEATABLE READ fixes the snapshot before the first lock is granted.
             'pgsql' => in_array($level, ['read committed', 'serializable'], true),
             default => false,
         };
 
         if (! $isSupported) {
-            throw new LogicException("SuperAdminGuard does not support the [{$driver}] connection at isolation level [{$level}]: the recount could read an older snapshot.");
+            $where = $isNested ? 'inside another transaction on' : 'on';
+
+            throw new LogicException("SuperAdminGuard does not run {$where} the [{$driver}] connection at isolation level [{$level}]: the recount could read an older snapshot. Use READ COMMITTED (or SERIALIZABLE), or call it outside any transaction.");
         }
     }
 

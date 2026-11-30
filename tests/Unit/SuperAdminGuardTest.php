@@ -265,28 +265,41 @@ it('detects a demotion when Spatie role names were warmed before the change', fu
     Schema::drop('super_admin_guard_probe');
 });
 
-it('refuses to run inside a transaction it did not open', function (): void {
+it('runs inside a transaction in a savepoint, rolling back only its own work', function (): void {
+    Schema::create('super_admin_guard_probe', function (Blueprint $table): void {
+        $table->string('name')->primary();
+    });
     $admin = new PermissionedFakeUser(1, ['super-admin']);
     $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]));
-    $hasChangeRun = false;
+    $levels = [];
 
-    DB::transaction(function () use ($guard, &$hasChangeRun): void {
-        expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static function () use (&$hasChangeRun): void {
-            $hasChangeRun = true;
-        }))->toThrow(LogicException::class, 'must open the transaction itself');
+    DB::transaction(function () use ($guard, $admin, &$levels): void {
+        DB::table('super_admin_guard_probe')->insert(['name' => 'outer']);
+
+        $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function () use ($admin, &$levels): void {
+            $levels[] = DB::transactionLevel();
+            DB::table('super_admin_guard_probe')->insert(['name' => 'demoted']);
+            $admin->setRoleNames([]);
+        });
+
+        expect($wouldLeave)->toBeTrue()
+            ->and(DB::transactionLevel())->toBe(1);
     });
 
-    expect($hasChangeRun)->toBeFalse();
+    expect($levels)->toBe([2])
+        ->and(DB::table('super_admin_guard_probe')->pluck('name')->all())->toBe(['outer']);
+
+    Schema::drop('super_admin_guard_probe');
 });
 
 /**
  * A connection whose primary reports this isolation level; its transaction
  * runs the callback so a supported level reaches the recount.
  */
-function connectionAtIsolation(string $driver, ?string $isolation): Connection
+function connectionAtIsolation(string $driver, ?string $isolation, int $transactionLevel = 0): Connection
 {
     $connection = Mockery::mock(Connection::class);
-    $connection->shouldReceive('transactionLevel')->andReturn(0);
+    $connection->shouldReceive('transactionLevel')->andReturn($transactionLevel);
     $connection->shouldReceive('getDriverName')->andReturn($driver);
     // On the primary: the third argument turns the read PDO off.
     $connection->shouldReceive('selectOne')->with(Mockery::type('string'), [], false)->andReturn($isolation === null ? null : (object) ['isolation' => $isolation]);
@@ -460,3 +473,24 @@ it('retries the whole guarded transaction after a deadlock, up to its attempts',
     expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, lock: $deadlockOnFirstAttempt))
         ->toThrow(RuntimeException::class, 'Deadlock found');
 });
+
+it('runs inside another transaction only where the recount reads current rows', function (string $driver, string $isolation): void {
+    expect(guardOnConnection(connectionAtIsolation($driver, $isolation, transactionLevel: 1))->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))->toBeFalse();
+})->with([
+    'MySQL READ COMMITTED' => ['mysql', 'READ-COMMITTED'],
+    'MariaDB SERIALIZABLE' => ['mariadb', 'SERIALIZABLE'],
+    'PostgreSQL read committed' => ['pgsql', 'read committed'],
+    'PostgreSQL serializable' => ['pgsql', 'serializable'],
+]);
+
+it('refuses REPEATABLE READ inside another transaction, where an earlier read may have fixed the snapshot', function (string $driver, string $isolation, string $message): void {
+    $hasChangeRun = false;
+
+    expect(fn () => guardOnConnection(connectionAtIsolation($driver, $isolation, transactionLevel: 1))->wouldLeaveNoActiveSuperAdmin(static function () use (&$hasChangeRun): void {
+        $hasChangeRun = true;
+    }))->toThrow(LogicException::class, $message)
+        ->and($hasChangeRun)->toBeFalse();
+})->with([
+    'MySQL' => ['mysql', 'REPEATABLE-READ', 'inside another transaction on the [mysql] connection at isolation level [repeatable read]'],
+    'MariaDB' => ['mariadb', 'REPEATABLE-READ', 'inside another transaction on the [mariadb] connection at isolation level [repeatable read]'],
+]);
