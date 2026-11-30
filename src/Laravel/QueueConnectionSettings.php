@@ -19,10 +19,8 @@ namespace Qiick\Access\Laravel;
  */
 final class QueueConnectionSettings
 {
-    private const array IN_PROCESS_DRIVERS = ['sync', 'deferred', 'background'];
-
     public static function isAsync(string $connectionName): bool
     {
-        return ! in_array(config("queue.connections.{$connectionName}.driver"), self::IN_PROCESS_DRIVERS, true);
+        return ! in_array(config("queue.connections.{$connectionName}.driver"), ['sync', 'deferred', 'background'], true);
     }
 }
