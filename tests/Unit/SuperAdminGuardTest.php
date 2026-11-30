@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -260,4 +263,113 @@ it('detects a demotion when Spatie role names were warmed before the change', fu
         ->and(DB::table('super_admin_guard_probe')->count())->toBe(0);
 
     Schema::drop('super_admin_guard_probe');
+});
+
+it('refuses to run inside a transaction it did not open', function (): void {
+    $admin = new PermissionedFakeUser(1, ['super-admin']);
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]));
+    $hasChangeRun = false;
+
+    DB::transaction(function () use ($guard, &$hasChangeRun): void {
+        expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static function () use (&$hasChangeRun): void {
+            $hasChangeRun = true;
+        }))->toThrow(LogicException::class, 'must open the transaction itself');
+    });
+
+    expect($hasChangeRun)->toBeFalse();
+});
+
+/**
+ * A connection whose driver reports this isolation level; the transaction
+ * calls are allowed so a supported level reaches the recount.
+ */
+function connectionAtIsolation(string $driver, ?string $isolation): Connection
+{
+    $connection = Mockery::mock(Connection::class);
+    $connection->shouldReceive('transactionLevel')->andReturn(0);
+    $connection->shouldReceive('getDriverName')->andReturn($driver);
+    $connection->shouldReceive('selectOne')->andReturn($isolation === null ? null : (object) ['isolation' => $isolation]);
+    $connection->shouldReceive('beginTransaction', 'commit', 'rollBack');
+
+    return $connection;
+}
+
+function guardOnConnection(ConnectionInterface $connection): SuperAdminGuard
+{
+    $builder = Mockery::mock(Builder::class);
+    $builder->shouldReceive('getConnection')->andReturn($connection);
+    $builder->shouldReceive('lockForUpdate')->andReturnSelf();
+    $builder->shouldReceive('get')->andReturn(collect());
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturn($builder);
+
+    return new SuperAdminGuard(resolverForGuardUsers(), $activeUsers);
+}
+
+it('runs at an isolation level whose reads follow its locks', function (string $driver, string $isolation): void {
+    expect(guardOnConnection(connectionAtIsolation($driver, $isolation))->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))->toBeFalse();
+})->with([
+    'MySQL REPEATABLE READ' => ['mysql', 'REPEATABLE-READ'],
+    'MySQL READ COMMITTED' => ['mysql', 'READ-COMMITTED'],
+    'MariaDB SERIALIZABLE' => ['mariadb', 'SERIALIZABLE'],
+    'PostgreSQL read committed' => ['pgsql', 'read committed'],
+    'PostgreSQL serializable' => ['pgsql', 'serializable'],
+]);
+
+it('refuses an isolation level whose snapshot can predate its locks', function (string $driver, ?string $isolation, string $message): void {
+    $hasChangeRun = false;
+
+    expect(fn () => guardOnConnection(connectionAtIsolation($driver, $isolation))->wouldLeaveNoActiveSuperAdmin(static function () use (&$hasChangeRun): void {
+        $hasChangeRun = true;
+    }))->toThrow(LogicException::class, $message)
+        ->and($hasChangeRun)->toBeFalse();
+})->with([
+    'PostgreSQL repeatable read' => ['pgsql', 'repeatable read', 'the [pgsql] connection at isolation level [repeatable read]'],
+    'MySQL READ UNCOMMITTED' => ['mysql', 'READ-UNCOMMITTED', 'the [mysql] connection at isolation level [read uncommitted]'],
+    'MySQL without an answer' => ['mysql', null, 'the [mysql] connection at isolation level []'],
+    'an unknown driver' => ['sqlsrv', 'READ COMMITTED', 'the [sqlsrv] connection at isolation level []'],
+]);
+
+it('refuses a connection that is not a Laravel database connection', function (): void {
+    $connection = Mockery::mock(ConnectionInterface::class);
+    $connection->shouldReceive('transactionLevel')->andReturn(0);
+
+    expect(fn () => guardOnConnection($connection)->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
+        ->toThrow(LogicException::class, 'the [] connection');
+});
+
+it('locks every active user\'s role assignments before the first role read', function (): void {
+    $events = new ArrayObject;
+    $lockingUser = static fn (int $id, array $roleNames): PermissionedFakeUser => new class($id, $roleNames, $events) extends PermissionedFakeUser
+    {
+        public function __construct(private int $userId, array $roleNames, private ArrayObject $events)
+        {
+            parent::__construct($userId, $roleNames);
+        }
+
+        public function roles(): Relation
+        {
+            $relation = Mockery::mock(Relation::class);
+            $relation->shouldReceive('lockForUpdate')->andReturnUsing(function () use ($relation): Relation {
+                $this->events[] = "lock:{$this->userId}";
+
+                return $relation;
+            });
+            $relation->shouldReceive('get')->andReturn(collect());
+
+            return $relation;
+        }
+
+        public function getRoleNames(): array
+        {
+            $this->events[] = "read:{$this->userId}";
+
+            return parent::getRoleNames();
+        }
+    };
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$lockingUser(1, ['super-admin']), $lockingUser(2, ['super-admin'])]));
+
+    $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null);
+
+    expect(array_slice($events->getArrayCopy(), 0, 3))->toBe(['lock:1', 'lock:2', 'read:1']);
 });

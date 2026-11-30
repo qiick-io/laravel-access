@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\Laravel\NoTeamContext;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
@@ -528,4 +529,40 @@ it('lists the roles of every live group, every organisation included', function 
     ]);
 
     expect(app(GroupRoleSourceContract::class)->allRoleIdsFor((new SpatieUser)->forceFill(['id' => 10])))->toBe([1, 4]);
+})->group('engines');
+
+it('locks a member\'s memberships with a locking read, and reads nothing for a non-member', function (): void {
+    $source = app(EloquentGroupRoleSource::class);
+    DB::enableQueryLog();
+
+    $source->lockMembershipsOf((new SpatieUser)->forceFill(['id' => 10]));
+    $source->lockMembershipsOf(new GenericUser(['id' => 10]));
+
+    $queries = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    expect($queries)->toHaveCount(1)
+        ->and($queries[0]['query'])->toContain('user_group_user')
+        ->and($queries[0]['bindings'])->toBe([10]);
+
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        expect(strtolower($queries[0]['query']))->toContain('for update');
+    }
+})->group('engines');
+
+it('locks the direct role pivots and the group memberships for the super-admin recount', function (): void {
+    $spatieMigration = require dirname(__DIR__, 2).'/vendor/spatie/laravel-permission/database/migrations/create_permission_tables.php.stub';
+    $spatieMigration->up();
+    DB::enableQueryLog();
+
+    app(EffectivePermissionResolver::class)->lockRoleAssignments((new SpatieUser)->forceFill(['id' => 10]));
+
+    $queries = array_column(DB::getQueryLog(), 'query');
+    DB::disableQueryLog();
+
+    expect($queries)->toHaveCount(2)
+        ->and($queries[0])->toContain('model_has_roles')
+        ->and($queries[1])->toContain('user_group_user');
+
+    $spatieMigration->down();
 })->group('engines');

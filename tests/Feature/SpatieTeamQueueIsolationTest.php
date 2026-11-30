@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Laravel\SpatieTeamContext;
@@ -80,6 +81,19 @@ it('restores the request Spatie team after a sync-connection nested job', functi
     expect(app(TeamContextContract::class)->currentId())->toBe('org-A');
 
     SwitchTeamJob::dispatch('org-B');
+
+    expect(app(TeamContextContract::class)->currentId())->toBe('org-A')
+        ->and(app(PermissionRegistrar::class)->getPermissionsTeamId())->toBe('org-A');
+});
+
+it('restores the request Spatie team after a job on the deferred connection runs', function (): void {
+    config()->set('queue.connections.deferred', ['driver' => 'deferred']);
+    config()->set('queue.default', 'deferred');
+    app(TeamContextContract::class)->switchTo('org-A');
+
+    SwitchTeamJob::dispatch('org-B');
+    // What Laravel runs after the response is sent, in the same process.
+    app(DeferredCallbackCollection::class)->invoke();
 
     expect(app(TeamContextContract::class)->currentId())->toBe('org-A')
         ->and(app(PermissionRegistrar::class)->getPermissionsTeamId())->toBe('org-A');

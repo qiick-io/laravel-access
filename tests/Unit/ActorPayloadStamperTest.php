@@ -95,6 +95,18 @@ it('decides sync by the connection driver, not its name', function (): void {
         ->and($stamper->isAsyncConnection('undefined'))->toBeTrue();
 });
 
+it('treats the in-process deferred and background drivers like sync', function (string $driver): void {
+    config(['queue.connections.in_process' => ['driver' => $driver]]);
+
+    expect((new ActorPayloadStamper)->isAsyncConnection('in_process'))->toBeFalse();
+})->with(['deferred', 'background']);
+
+it('keeps a worker driver async', function (): void {
+    config(['queue.connections.worker' => ['driver' => 'redis']]);
+
+    expect((new ActorPayloadStamper)->isAsyncConnection('worker'))->toBeTrue();
+});
+
 it('beginJob and endJob on a sync connection nest under the request actor', function (): void {
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request'));
     $stamper = new ActorPayloadStamper;

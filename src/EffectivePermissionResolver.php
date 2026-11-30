@@ -8,6 +8,7 @@ use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
@@ -370,6 +371,27 @@ final class EffectivePermissionResolver
     }
 
     /**
+     * Locks the user's direct role assignments in every team, and the
+     * package group memberships, with locking reads. A locking read is a
+     * current read: it waits for a demotion in flight and sees it committed,
+     * so SuperAdminGuard takes these locks before any plain read of roles.
+     *
+     * @internal
+     */
+    public function lockRoleAssignments(Authenticatable $user): void
+    {
+        $relation = $this->rolesRelationInEveryTeam($user);
+
+        if ($relation instanceof Relation) {
+            $relation->lockForUpdate()->get();
+        }
+
+        if ($this->groupRoles instanceof EloquentGroupRoleSource) {
+            $this->groupRoles->lockMembershipsOf($user);
+        }
+    }
+
+    /**
      * Any role but the global super-admin one, in every team: direct roles
      * with the team filter off, and the roles of every live group the user
      * belongs to (all organisations when the source can list them).
@@ -408,21 +430,27 @@ final class EffectivePermissionResolver
      */
     private function directRoleNamesInEveryTeam(Authenticatable $user): array
     {
-        // Spatie applies the team filter when it builds the relation.
-        $isTeamFiltered = $this->registrar->teams;
-        $this->registrar->teams = false;
-
-        try {
-            $relation = method_exists($user, 'roles') ? $user->roles() : null;
-        } finally {
-            $this->registrar->teams = $isTeamFiltered;
-        }
+        $relation = $this->rolesRelationInEveryTeam($user);
 
         if (! $relation instanceof BelongsToMany) {
             return $this->pluckRoleNames($user);
         }
 
         return $this->stringsOnly($relation->pluck($relation->getRelated()->qualifyColumn('name'))->all());
+    }
+
+    /** The user's roles relation built without Spatie's team filter, or null without one. */
+    private function rolesRelationInEveryTeam(Authenticatable $user): mixed
+    {
+        // Spatie applies the team filter when it builds the relation.
+        $isTeamFiltered = $this->registrar->teams;
+        $this->registrar->teams = false;
+
+        try {
+            return method_exists($user, 'roles') ? $user->roles() : null;
+        } finally {
+            $this->registrar->teams = $isTeamFiltered;
+        }
     }
 
     /**

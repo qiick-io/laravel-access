@@ -90,9 +90,12 @@ final class GuardRaceRole extends Model
 
 final class GuardRaceActiveUsers implements ActiveUsersContract
 {
+    public function __construct(private readonly ?string $connectionName = null) {}
+
     public function query(): Builder
     {
-        return GuardRaceUser::query()->where('is_active', true);
+        // The roles relation follows the user onto this connection.
+        return GuardRaceUser::on($this->connectionName)->where('is_active', true);
     }
 }
 
@@ -124,7 +127,7 @@ function seedTwoSuperAdmins(): array
     return [$first->id, $second->id];
 }
 
-function makeConcurrencyGuard(): SuperAdminGuard
+function makeConcurrencyGuard(?string $connectionName = null): SuperAdminGuard
 {
     $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
@@ -151,12 +154,13 @@ function makeConcurrencyGuard(): SuperAdminGuard
         $registrar,
     );
 
-    return new SuperAdminGuard($resolver, new GuardRaceActiveUsers, app('db'));
+    return new SuperAdminGuard($resolver, new GuardRaceActiveUsers($connectionName));
 }
 
-function demoteGuardRaceUser(int $userId): void
+/** A pivot-only demotion: the role row goes, the user row is not touched. */
+function demoteGuardRaceUser(int $userId, ?string $connectionName = null): void
 {
-    GuardRaceRole::query()->where('user_id', $userId)->where('name', 'super-admin')->delete();
+    GuardRaceRole::on($connectionName)->where('user_id', $userId)->where('name', 'super-admin')->delete();
 }
 
 function countGuardRaceSuperAdmins(): int
@@ -168,7 +172,7 @@ function countGuardRaceSuperAdmins(): int
  * Two concurrent demotions of different super-admins must not both commit
  * when that would leave zero. Requires real row locks (MySQL / PostgreSQL).
  */
-it('serializes concurrent demotions so at least one active super-admin remains', function (): void {
+it('serializes concurrent demotions so at least one active super-admin remains', function (?string $connectionName): void {
     if (! function_exists('pcntl_fork') || ! function_exists('pcntl_waitpid')) {
         $this->markTestSkipped('pcntl is required for the concurrent demotion race');
     }
@@ -177,6 +181,11 @@ it('serializes concurrent demotions so at least one active super-admin remains',
 
     if (! in_array($driver, ['mysql', 'mariadb', 'pgsql'], true)) {
         $this->markTestSkipped('The concurrent demotion race needs MySQL or PostgreSQL row locks');
+    }
+
+    if ($connectionName !== null) {
+        // The same database under another name: the guard must lock and write there.
+        config(["database.connections.{$connectionName}" => config('database.connections.'.DB::getDefaultConnection())]);
     }
 
     createGuardRaceSchema();
@@ -190,7 +199,7 @@ it('serializes concurrent demotions so at least one active super-admin remains',
     $goPath = $readyDir.'/go';
     @unlink($goPath);
 
-    $waitForSiblingThenDemote = static function (int $userId, string $selfToken) use ($readyDir, $goPath): void {
+    $waitForSiblingThenDemote = static function (int $userId, string $selfToken) use ($readyDir, $goPath, $connectionName): void {
         file_put_contents($readyDir.'/'.$selfToken, 'ready');
         // Brief sync window: long enough for two unlocked TXs to both pass the
         // pre-count, short enough that a FOR UPDATE holder is not stuck waiting
@@ -215,7 +224,7 @@ it('serializes concurrent demotions so at least one active super-admin remains',
             usleep(5_000);
         }
 
-        demoteGuardRaceUser($userId);
+        demoteGuardRaceUser($userId, $connectionName);
     };
 
     $childPid = pcntl_fork();
@@ -227,8 +236,9 @@ it('serializes concurrent demotions so at least one active super-admin remains',
     if ($childPid === 0) {
         try {
             DB::purge(DB::getDefaultConnection());
+            DB::purge($connectionName);
             DB::reconnect();
-            $guard = makeConcurrencyGuard();
+            $guard = makeConcurrencyGuard($connectionName);
             $rolledBack = $guard->wouldLeaveNoActiveSuperAdmin(
                 static fn () => $waitForSiblingThenDemote($firstId, 'child'),
             );
@@ -240,8 +250,9 @@ it('serializes concurrent demotions so at least one active super-admin remains',
     }
 
     DB::purge(DB::getDefaultConnection());
+    DB::purge($connectionName);
     DB::reconnect();
-    $guard = makeConcurrencyGuard();
+    $guard = makeConcurrencyGuard($connectionName);
     $parentRolledBack = $guard->wouldLeaveNoActiveSuperAdmin(
         static fn () => $waitForSiblingThenDemote($secondId, 'parent'),
     );
@@ -259,4 +270,33 @@ it('serializes concurrent demotions so at least one active super-admin remains',
 
     Schema::dropIfExists('guard_race_roles');
     Schema::dropIfExists('guard_race_users');
+})->with([
+    'the default connection' => [null],
+    'a named connection' => ['guard_named'],
+])->group('engines');
+
+it('refuses a real session whose isolation level could hide a concurrent demotion', function (): void {
+    $connection = DB::connection();
+    $unsafeIsolation = match ($connection->getDriverName()) {
+        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+        'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED',
+        default => null,
+    };
+
+    if ($unsafeIsolation === null) {
+        $this->markTestSkipped('Only MySQL, MariaDB and PostgreSQL have a session isolation level to refuse.');
+    }
+
+    createGuardRaceSchema();
+    seedTwoSuperAdmins();
+    $connection->statement($unsafeIsolation);
+
+    try {
+        expect(fn () => makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
+            ->toThrow(LogicException::class, 'could read an older snapshot');
+    } finally {
+        DB::purge();
+        Schema::dropIfExists('guard_race_roles');
+        Schema::dropIfExists('guard_race_users');
+    }
 })->group('engines');

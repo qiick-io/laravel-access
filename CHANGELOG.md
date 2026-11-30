@@ -35,8 +35,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks, recounts and
   rolls back on the active users' connection, so a change on a non-default
   users connection is undone when it would leave no super-admin.
+- `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks each active user's
+  role pivots and package group memberships before its recount reads them,
+  and refuses (`LogicException`, before the change runs) to run inside a
+  transaction it did not open or at an isolation level whose snapshot can
+  predate its locks (PostgreSQL REPEATABLE READ, READ UNCOMMITTED): there, two
+  pivot-only demotions could both commit and leave no super-admin.
 - The actor stamp and the Spatie team boundary treat a queue connection as
-  synchronous by its `sync` driver, not by the name `sync`.
+  in-process by its driver (`sync`, `deferred`, `background`), not by the
+  name `sync`, so a deferred job restores the request actor and team.
 - `PrincipalDeactivatedEvent` carries the stored reason when the principal
   was already deactivated, not the reason of the no-op call.
 - A team-local role cannot take the reserved super-admin name in another

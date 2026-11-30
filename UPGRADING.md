@@ -17,6 +17,14 @@ transacts on the connection of `ActiveUsersContract::query()`. Products that
 resolve it from the container need no change; code that calls
 `new SuperAdminGuard($resolver, $activeUsers, $database)` drops `$database`.
 
+`wouldLeaveNoActiveSuperAdmin()` now throws a `LogicException` before running
+the change when it is called inside a transaction on the active users'
+connection, or when that connection runs PostgreSQL REPEATABLE READ or READ
+UNCOMMITTED. Call it outside any transaction (open your own transaction
+inside the change if you need one), and keep the PostgreSQL default READ
+COMMITTED or use SERIALIZABLE. Write every super-admin demotion on the active
+users' connection, through the guard.
+
 ### Role suffixes and clearer names
 
 Every public type now ends with its role suffix. Nothing else changed: config
