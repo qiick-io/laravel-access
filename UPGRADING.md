@@ -17,13 +17,39 @@ transacts on the connection of `ActiveUsersContract::query()`. Products that
 resolve it from the container need no change; code that calls
 `new SuperAdminGuard($resolver, $activeUsers, $database)` drops `$database`.
 
-`wouldLeaveNoActiveSuperAdmin()` now throws a `LogicException` before running
-the change when it is called inside a transaction on the active users'
-connection, or when that connection runs PostgreSQL REPEATABLE READ or READ
-UNCOMMITTED. Call it outside any transaction (open your own transaction
-inside the change if you need one), and keep the PostgreSQL default READ
-COMMITTED or use SERIALIZABLE. Write every super-admin demotion on the active
-users' connection, through the guard.
+`wouldLeaveNoActiveSuperAdmin($change, $prepare = null, $attempts = 1)` now
+owns its transaction and throws a `LogicException`, before any callback runs,
+when it is called inside a transaction on the active users' connection, or
+when that connection's primary runs PostgreSQL REPEATABLE READ or READ
+UNCOMMITTED. Keep the PostgreSQL default READ COMMITTED or use SERIALIZABLE,
+and write every super-admin demotion on the active users' connection,
+through the guard.
+
+A product that wrapped the guard in its own retryable transaction (lock the
+rows the write hangs on, lock the users, re-authorise, then call the guard)
+moves that work into `$prepare` and its retry count into `$attempts`:
+
+```php
+// Before
+DB::transaction(function () use ($user, $actor): void {
+    $this->lockUsers([$user->id]);
+    Gate::forUser($actor)->authorize('delete', $user);
+    $guard->wouldLeaveNoActiveSuperAdmin(fn () => $this->delete($user));
+}, 3);
+
+// After
+$guard->wouldLeaveNoActiveSuperAdmin(
+    change: fn () => $this->delete($user),
+    prepare: function () use ($user, $actor): void {
+        $this->lockUsers([$user->id]);
+        Gate::forUser($actor)->authorize('delete', $user);
+    },
+    attempts: 3,
+);
+```
+
+`$prepare` takes every lock before its first plain read, and neither callback
+keeps state across attempts.
 
 ### Role suffixes and clearer names
 

@@ -11,7 +11,7 @@ use Illuminate\Support\Collection;
 use LogicException;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
-use Throwable;
+use RuntimeException;
 
 /**
  * Who may manage super-admins, which targets are protected, and whether a change
@@ -58,41 +58,59 @@ final class SuperAdminGuard
     }
 
     /**
-     * Runs `$change` in a transaction. When the instance already had an active
-     * super-admin and would have none afterwards, rolls back and returns true.
-     * Otherwise commits and returns false. Re-throws other failures after rollback.
+     * Runs `$prepare`, then `$change`, in one transaction the guard opens on
+     * the active users' connection. When the instance had an active
+     * super-admin and would have none afterwards, rolls back and returns
+     * true; otherwise commits and returns false. Other failures roll back and
+     * are re-thrown; a deadlock or serialization failure retries the whole
+     * transaction up to `$attempts` times, so neither callback may keep
+     * state across attempts.
+     *
+     * This is the one supported pattern for a guarded write. `$prepare` is
+     * where the caller takes its own locks (the rows the write hangs on, the
+     * users it touches) and re-authorises against the locked state; it must
+     * take every lock before its first plain read, which fixes the InnoDB
+     * snapshot. The guard then locks every active user and their role
+     * assignments, counts, runs `$change`, and counts again. Never call it
+     * inside another transaction: it refuses.
      *
      * @param  callable(): mixed  $change
+     * @param  (callable(): mixed)|null  $prepare  locks and authorisation, run first inside the transaction
+     * @param  positive-int  $attempts
      *
-     * @throws LogicException before `$change` runs, inside another transaction on that connection or under an unsupported isolation level
+     * @throws LogicException before any callback runs, inside another transaction on that connection or under an unsupported isolation level
      */
-    public function wouldLeaveNoActiveSuperAdmin(callable $change): bool
+    public function wouldLeaveNoActiveSuperAdmin(callable $change, ?callable $prepare = null, int $attempts = 1): bool
     {
         // The connection the active users are locked and recounted on, so the
         // rollback undoes the change where those rows live.
         $connection = $this->activeUsers->query()->getConnection();
         $this->assertFreshSnapshot($connection);
-        $connection->beginTransaction();
+        // Thrown inside the transaction to roll it back, caught below: not a concurrency error, so never retried.
+        $wouldLeaveNoSuperAdmin = new RuntimeException('The change would leave no active super-admin.');
 
         try {
-            $hadActiveSuperAdmin = $this->hasActiveSuperAdminUnderLock();
-            $change();
-            $wouldLeave = $hadActiveSuperAdmin && ! $this->hasActiveSuperAdminUnderLock();
+            $connection->transaction(function () use ($change, $prepare, $wouldLeaveNoSuperAdmin): void {
+                if ($prepare !== null) {
+                    $prepare();
+                }
 
-            if ($wouldLeave) {
-                $connection->rollBack();
+                $hadActiveSuperAdmin = $this->hasActiveSuperAdminUnderLock();
+                $change();
 
-                return true;
+                if ($hadActiveSuperAdmin && ! $this->hasActiveSuperAdminUnderLock()) {
+                    throw $wouldLeaveNoSuperAdmin;
+                }
+            }, $attempts);
+        } catch (RuntimeException $exception) {
+            if ($exception !== $wouldLeaveNoSuperAdmin) {
+                throw $exception;
             }
 
-            $connection->commit();
-
-            return false;
-        } catch (Throwable $throwable) {
-            $connection->rollBack();
-
-            throw $throwable;
+            return true;
         }
+
+        return false;
     }
 
     /**
@@ -104,14 +122,15 @@ final class SuperAdminGuard
     private function assertFreshSnapshot(ConnectionInterface $connection): void
     {
         if ($connection->transactionLevel() > 0) {
-            throw new LogicException('SuperAdminGuard::wouldLeaveNoActiveSuperAdmin() must open the transaction itself: inside another one, the recount could read an older snapshot.');
+            throw new LogicException('SuperAdminGuard::wouldLeaveNoActiveSuperAdmin() must open the transaction itself: inside another one, the recount could read an older snapshot. Pass the caller\'s locks and authorisation as $prepare instead.');
         }
 
         // A connection that is not Laravel's names no driver, so it is refused.
         $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
         $isolation = match ($driver) {
-            'mysql', 'mariadb' => $connection->selectOne('select @@transaction_isolation as isolation'),
-            'pgsql' => $connection->selectOne("select current_setting('transaction_isolation') as isolation"),
+            // On the primary: the transaction runs there, and a replica's session can differ.
+            'mysql', 'mariadb' => $connection->selectOne('select @@transaction_isolation as isolation', [], false),
+            'pgsql' => $connection->selectOne("select current_setting('transaction_isolation') as isolation", [], false),
             default => null,
         };
         $level = is_object($isolation) && property_exists($isolation, 'isolation') && is_string($isolation->isolation)

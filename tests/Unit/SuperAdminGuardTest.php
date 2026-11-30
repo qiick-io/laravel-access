@@ -280,16 +280,17 @@ it('refuses to run inside a transaction it did not open', function (): void {
 });
 
 /**
- * A connection whose driver reports this isolation level; the transaction
- * calls are allowed so a supported level reaches the recount.
+ * A connection whose primary reports this isolation level; its transaction
+ * runs the callback so a supported level reaches the recount.
  */
 function connectionAtIsolation(string $driver, ?string $isolation): Connection
 {
     $connection = Mockery::mock(Connection::class);
     $connection->shouldReceive('transactionLevel')->andReturn(0);
     $connection->shouldReceive('getDriverName')->andReturn($driver);
-    $connection->shouldReceive('selectOne')->andReturn($isolation === null ? null : (object) ['isolation' => $isolation]);
-    $connection->shouldReceive('beginTransaction', 'commit', 'rollBack');
+    // On the primary: the third argument turns the read PDO off.
+    $connection->shouldReceive('selectOne')->with(Mockery::type('string'), [], false)->andReturn($isolation === null ? null : (object) ['isolation' => $isolation]);
+    $connection->shouldReceive('transaction')->andReturnUsing(static fn (callable $callback): mixed => $callback());
 
     return $connection;
 }
@@ -372,4 +373,86 @@ it('locks every active user\'s role assignments before the first role read', fun
     $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null);
 
     expect(array_slice($events->getArrayCopy(), 0, 3))->toBe(['lock:1', 'lock:2', 'read:1']);
+});
+
+it('runs the caller\'s preparation inside its transaction, before its own locks', function (): void {
+    $events = new ArrayObject;
+    $admin = new class(1, ['super-admin'], $events) extends PermissionedFakeUser
+    {
+        public function __construct(int $id, array $roleNames, private ArrayObject $events)
+        {
+            parent::__construct($id, $roleNames);
+        }
+
+        public function roles(): Relation
+        {
+            $relation = Mockery::mock(Relation::class);
+            $relation->shouldReceive('lockForUpdate')->andReturnUsing(function () use ($relation): Relation {
+                $this->events[] = 'guard lock';
+
+                return $relation;
+            });
+            $relation->shouldReceive('get')->andReturn(collect());
+
+            return $relation;
+        }
+    };
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]));
+
+    $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(
+        static function () use ($events): void {
+            $events[] = 'change';
+        },
+        static function () use ($events): void {
+            $events[] = 'prepare at level '.DB::transactionLevel();
+        },
+    );
+
+    expect($wouldLeave)->toBeFalse()
+        ->and($events->getArrayCopy())->toBe(['prepare at level 1', 'guard lock', 'change', 'guard lock']);
+});
+
+it('rolls back the change when the preparation refuses', function (): void {
+    Schema::create('super_admin_guard_probe', function (Blueprint $table): void {
+        $table->string('name')->primary();
+    });
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([new PermissionedFakeUser(1, ['super-admin'])]));
+    $hasChangeRun = false;
+
+    expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(
+        static function () use (&$hasChangeRun): void {
+            $hasChangeRun = true;
+        },
+        static function (): void {
+            DB::table('super_admin_guard_probe')->insert(['name' => 'prepared']);
+
+            throw new RuntimeException('The actor may no longer change this user.');
+        },
+    ))->toThrow(RuntimeException::class, 'may no longer change');
+
+    expect($hasChangeRun)->toBeFalse()
+        ->and(DB::table('super_admin_guard_probe')->count())->toBe(0)
+        ->and(DB::transactionLevel())->toBe(0);
+
+    Schema::drop('super_admin_guard_probe');
+});
+
+it('retries the whole guarded transaction after a deadlock, up to its attempts', function (): void {
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([new PermissionedFakeUser(1, ['super-admin'])]));
+    $preparations = 0;
+    $deadlockOnFirstAttempt = static function () use (&$preparations): void {
+        $preparations++;
+
+        if ($preparations === 1) {
+            throw new RuntimeException('Deadlock found when trying to get lock; try restarting transaction');
+        }
+    };
+
+    expect($guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, $deadlockOnFirstAttempt, attempts: 2))->toBeFalse()
+        ->and($preparations)->toBe(2);
+
+    $preparations = 0;
+
+    expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, $deadlockOnFirstAttempt))
+        ->toThrow(RuntimeException::class, 'Deadlock found');
 });

@@ -37,10 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   users connection is undone when it would leave no super-admin.
 - `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks each active user's
   role pivots and package group memberships before its recount reads them,
-  and refuses (`LogicException`, before the change runs) to run inside a
+  and refuses (`LogicException`, before any callback runs) to run inside a
   transaction it did not open or at an isolation level whose snapshot can
-  predate its locks (PostgreSQL REPEATABLE READ, READ UNCOMMITTED): there, two
-  pivot-only demotions could both commit and leave no super-admin.
+  predate its locks (PostgreSQL REPEATABLE READ, READ UNCOMMITTED, read on
+  the primary): there, two pivot-only demotions could both commit and leave
+  no super-admin. It now owns the transaction: an optional `$prepare`
+  callback takes the caller's locks and re-authorises first, inside it, and
+  `$attempts` retries the whole transaction after a deadlock.
 - The actor stamp and the Spatie team boundary treat a queue connection as
   in-process by its driver (`sync`, `deferred`, `background`), not by the
   name `sync`, so a deferred job restores the request actor and team.

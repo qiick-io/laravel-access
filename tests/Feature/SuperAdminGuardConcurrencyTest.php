@@ -300,3 +300,42 @@ it('refuses a real session whose isolation level could hide a concurrent demotio
         Schema::dropIfExists('guard_race_users');
     }
 })->group('engines');
+
+it('probes the isolation level on the primary of a split read / write connection', function (): void {
+    $default = DB::connection();
+    $unsafeIsolation = match ($default->getDriverName()) {
+        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+        'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED',
+        default => null,
+    };
+
+    if ($unsafeIsolation === null) {
+        $this->markTestSkipped('Only MySQL, MariaDB and PostgreSQL have a session isolation level to probe.');
+    }
+
+    // The same server as reader and writer, but two PDO sessions.
+    $connectionConfig = config('database.connections.'.DB::getDefaultConnection());
+    config(['database.connections.guard_split' => [
+        ...$connectionConfig,
+        'read' => ['host' => [$connectionConfig['host']]],
+        'write' => ['host' => [$connectionConfig['host']]],
+    ]]);
+    createGuardRaceSchema();
+    seedTwoSuperAdmins();
+
+    try {
+        DB::connection('guard_split')->getReadPdo()->exec($unsafeIsolation);
+
+        // The replica session's level is not the one the transaction runs at.
+        expect(makeConcurrencyGuard('guard_split')->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))->toBeFalse();
+
+        DB::connection('guard_split')->getPdo()->exec($unsafeIsolation);
+
+        expect(fn () => makeConcurrencyGuard('guard_split')->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
+            ->toThrow(LogicException::class, 'could read an older snapshot');
+    } finally {
+        DB::purge('guard_split');
+        Schema::dropIfExists('guard_race_roles');
+        Schema::dropIfExists('guard_race_users');
+    }
+})->group('engines');
