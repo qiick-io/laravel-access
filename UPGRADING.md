@@ -10,6 +10,24 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Fresh database for the 1.0 schema
+
+The `create_` migrations of the group and principal tables changed before
+the freeze: every date column is `dateTime` (MySQL `TIMESTAMP` ends in 2038),
+and `user_groups` has a stored `deletion_key` that both unique keys end with,
+so a soft-deleted group no longer reserves its name or `external_id`. A
+database migrated with a beta needs `php artisan migrate:fresh --seed` (local
+data is disposable before 1.0). A product that owns these tables (migration
+switches off) may keep its own shape: `Testing\AssertsGroupTablesSchema`
+accepts the unique keys with or without `deletion_key`.
+
+### Export
+
+`Export\AccessExporter::export($userId, $userPublicId, $publicIds,
+$organisationId)` returns this package's part of a person's data export. The
+product's export orchestrator calls it with the arguments it passes to
+`AccessEraser::erase()` and merges it with the other packages' exports.
+
 ### SuperAdminGuard constructor
 
 `SuperAdminGuard` drops its third argument (`DatabaseManager`): the guard now

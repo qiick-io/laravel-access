@@ -4,20 +4,17 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Erasure;
 
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SubjectErasedEvent;
-use Qiick\Access\Laravel\MigrationSettings;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use RuntimeException;
 use Spatie\Permission\PermissionRegistrar;
@@ -60,30 +57,16 @@ final class AccessEraser
         ?string $organisationId = null,
         bool $dryRun = false,
     ): ErasureReport {
-        $this->assertValidArguments($mode, $userPublicId, $publicIds, $identifiers, $organisationId);
-
-        $user = new (MigrationSettings::userModel());
-
-        if (! $user instanceof Authenticatable) {
-            throw new LogicException('Access erasure requires an authenticatable Eloquent users model.');
+        if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)) {
+            throw new InvalidArgumentException('Invalid access erasure arguments.');
         }
 
-        $key = $this->subjectKey($user, $userId);
-
-        // Build the identity for Spatie and the resolver without reading a user row.
-        // The product can resume with only its encrypted subject snapshot.
-        $user->setRawAttributes([$user->getAuthIdentifierName() => $key]);
-        $connection = $this->principals->erasureConnection();
-
-        if ($connection->getName() !== $user->getConnection()->getName() || $connection->getName() !== $this->database->getDefaultConnection()) {
-            throw new LogicException('Access erasure requires principals, users, groups and Spatie grants on the default connection.');
-        }
-
-        $publicIds = array_map(strtolower(...), $publicIds);
-        $organisationId = $organisationId === null ? null : strtolower($organisationId);
+        $subject = ErasureSubject::resolve('erasure', $userId, $userPublicId, $publicIds, $identifiers, $organisationId, $this->principals, $this->database);
+        $connection = $subject->connection;
+        $user = $subject->user;
 
         try {
-            $stores = $connection->transaction(fn (): array => $this->eraseDatabaseStores($connection, $key, $user->getMorphClass(), $publicIds, $organisationId, $dryRun));
+            $stores = $connection->transaction(fn (): array => $this->eraseDatabaseStores($connection, $subject->key, $user->getMorphClass(), $subject->publicIds, $subject->organisationId, $dryRun));
         } catch (QueryException) {
             // Laravel includes SQL bindings in QueryException messages.
             throw new RuntimeException('Access erasure database operation failed.');
@@ -100,52 +83,6 @@ final class AccessEraser
         }
 
         return $report;
-    }
-
-    /**
-     * @param  list<string>  $publicIds
-     * @param  list<string>  $identifiers
-     *
-     * @throws InvalidArgumentException when the erasure inputs are invalid
-     */
-    private function assertValidArguments(string $mode, string $userPublicId, array $publicIds, array $identifiers, ?string $organisationId): void
-    {
-        if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)
-            || ! Str::isUuid($userPublicId)
-            || ($organisationId !== null && ! Str::isUuid($organisationId))
-            || ! array_is_list($publicIds) || ! array_is_list($identifiers)) {
-            throw new InvalidArgumentException('Invalid access erasure arguments.');
-        }
-
-        foreach ($publicIds as $publicId) {
-            if (! is_string($publicId) || ! Str::isUuid($publicId)) {
-                throw new InvalidArgumentException('Invalid access erasure public identifier.');
-            }
-        }
-
-        foreach ($identifiers as $identifier) {
-            if (! is_string($identifier) || trim($identifier) === '') {
-                throw new InvalidArgumentException('Invalid access erasure free-text identifier.');
-            }
-        }
-    }
-
-    /**
-     * Bind numeric keys as integers to avoid a lossy string comparison against bigint.
-     *
-     * @throws InvalidArgumentException when the user key is neither a UUID nor a non-negative integer
-     */
-    private function subjectKey(Model $user, string $userId): int|string
-    {
-        $key = Str::isUuid($userId) && $user->getKeyType() === 'string'
-            ? strtolower($userId)
-            : filter_var($userId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-
-        if ($key === false) {
-            throw new InvalidArgumentException('Invalid access erasure user key.');
-        }
-
-        return $key;
     }
 
     /**

@@ -40,7 +40,7 @@ return new class implements ErasureFixture
                 ...array_fill_keys(['user_id', 'owner_principal_id', 'name', 'created_by', 'metadata'], 'personal'),
                 'id' => 'retained',
             ],
-            'user_groups' => array_fill_keys(['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'source', 'external_id', 'created_at', 'updated_at', 'deleted_at', 'organisation_key'], 'other'),
+            'user_groups' => array_fill_keys(['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'source', 'external_id', 'created_at', 'updated_at', 'deleted_at', 'organisation_key', 'deletion_key'], 'other'),
             'user_group_user' => [
                 ...array_fill_keys(['user_group_id', 'starts_at', 'expires_at', 'source', 'created_at', 'updated_at'], 'other'),
                 ...array_fill_keys(['user_id', 'granted_by'], 'personal'),

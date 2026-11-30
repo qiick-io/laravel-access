@@ -8,7 +8,9 @@ the normative shape of those product-owned tables. Products assert it with `Test
 (the `roles` columns) and `Testing\AssertsSpatieTeamSchema` (the team
 columns, A3).
 
-Timestamps are stored in UTC. Future-dated columns are `dateTime`.
+Timestamps are stored in UTC. Future-dated columns are `dateTime`; the
+package's own tables use `dateTime` for every date (see `docs/public-api.md`,
+Tables).
 
 ## `roles`
 

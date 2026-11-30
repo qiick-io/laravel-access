@@ -26,6 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The migrations publish under the fleet tag `access-migrations`. The two
   migration switches stay, as a written exception to the fleet's single
   `migrations.load` (docs/decisions/2026-11-29-migration-switches.md) (#94).
+- **Breaking (schema):** every date column of `user_groups`,
+  `user_group_user`, `user_group_role` and `principals` is `dateTime`
+  instead of MySQL `TIMESTAMP` (2038), and `user_groups` gains the stored
+  `deletion_key` that both unique keys end with, so a soft-deleted group's
+  name and `external_id` can be used again. The `create_` migrations
+  changed: a beta database needs `migrate:fresh` (see
+  [UPGRADING.md](UPGRADING.md#unreleased)).
+- The 2026-11-29 renames shipped without aliases, so nothing deprecated
+  remains to remove before 1.0.
 - **Breaking:** `SuperAdminGuard` no longer takes a `DatabaseManager`; it
   runs its transaction on the connection of `ActiveUsersContract::query()`.
   See [UPGRADING.md](UPGRADING.md#unreleased).
@@ -56,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Export\AccessExporter`: the GDPR Art. 15 / 20 export (fleet F37) of one
+  person's principals, group memberships and direct Spatie grants, from the
+  stores `AccessEraser` writes, with the same arguments and scope.
 - Group memberships can schedule access with a nullable `starts_at`.
   Existing beta databases need the column before upgrading. See
   [UPGRADING.md](UPGRADING.md#unreleased).

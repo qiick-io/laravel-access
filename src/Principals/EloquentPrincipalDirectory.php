@@ -227,10 +227,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
      */
     public function erasePrincipals(int|string $userId, array $publicIds, ?string $organisationId, bool $isDryRun, ?Closure $onErased = null): array
     {
-        $principals = $this->query()
-            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
-            ->where(fn (Builder $query) => $query->where('user_id', $userId)->orWhereIn('id', $publicIds))
-            ->orderBy('id')->lockForUpdate()->get();
+        $principals = $this->subjectPrincipals($userId, $publicIds, $organisationId)->lockForUpdate()->get();
         $principalIds = $principals->modelKeys();
         $ownedIdsByPrincipal = [];
         $anonymised = 0;
@@ -265,12 +262,91 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
         // The person may have created principals they do not own. Preserve those
         // accounts and explicitly unlink their creator before the user is deleted.
-        $creatorReferences = $this->query()->where('created_by', $userId)
-            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
-            ->whereNotIn('id', [...$principalIds, ...$ownedIds]);
+        $creatorReferences = $this->createdPrincipals($userId, $organisationId, [...$principalIds, ...$ownedIds]);
         $anonymised += $isDryRun ? $creatorReferences->count() : $creatorReferences->toBase()->update(['created_by' => null]);
 
         return ['anonymised' => $anonymised, 'tombstones' => $principals->count()];
+    }
+
+    /**
+     * The principals erasePrincipals() reaches, read without writing: the
+     * subject's own and the ones they own down the chain in full, and the
+     * ones they only created as a reference (id, type, when), without that
+     * record's data. Each row names its relation to the person; user ids
+     * stay out (the export is keyed by public ids), metadata is its JSON text.
+     *
+     * @internal The fleet exporter reads what the eraser writes.
+     *
+     * @param  list<string>  $publicIds
+     * @return list<array<string, scalar|null>>
+     */
+    public function exportPrincipals(int|string $userId, array $publicIds, ?string $organisationId): array
+    {
+        $principals = $this->subjectPrincipals($userId, $publicIds, $organisationId)->get();
+        $principalIds = $principals->modelKeys();
+        $ownedIds = array_merge([], ...array_map(fn (string $principalId): array => $this->ownedIds($principalId, $organisationId), $principalIds));
+        $rows = [];
+
+        foreach ([
+            'subject' => $principals,
+            'owned' => $this->query()->whereIn('id', array_diff($ownedIds, $principalIds))->orderBy('id')->get(),
+        ] as $relation => $relatedPrincipals) {
+            foreach ($relatedPrincipals as $principal) {
+                $rows[] = [
+                    'id' => $principal->id,
+                    'relation' => $relation,
+                    'type' => $principal->type,
+                    'name' => $principal->name,
+                    'organisation_id' => $principal->organisation_id,
+                    'owner_principal_id' => $principal->owner_principal_id,
+                    'expires_at' => $principal->expires_at?->toIso8601ZuluString(),
+                    'deactivated_at' => $principal->deactivated_at?->toIso8601ZuluString(),
+                    'deactivation_reason' => $principal->deactivation_reason?->value,
+                    'metadata' => $principal->metadata === null ? null : json_encode($principal->metadata, JSON_THROW_ON_ERROR),
+                    'created_at' => $principal->created_at?->toIso8601ZuluString(),
+                ];
+            }
+        }
+
+        // Created for someone else: a reference to what the person did and
+        // when, never the record's own data.
+        foreach ($this->createdPrincipals($userId, $organisationId, [...$principalIds, ...$ownedIds])->orderBy('id')->get() as $principal) {
+            $rows[] = [
+                'id' => $principal->id,
+                'relation' => 'created',
+                'type' => $principal->type,
+                'created_at' => $principal->created_at?->toIso8601ZuluString(),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The subject's own principals: linked to the user or named by public id.
+     *
+     * @param  list<string>  $publicIds
+     * @return Builder<Principal>
+     */
+    private function subjectPrincipals(int|string $userId, array $publicIds, ?string $organisationId): Builder
+    {
+        return $this->query()
+            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
+            ->where(fn (Builder $query) => $query->where('user_id', $userId)->orWhereIn('id', $publicIds))
+            ->orderBy('id');
+    }
+
+    /**
+     * Principals the person created without owning them.
+     *
+     * @param  list<string>  $excludedIds  the subject's own principals and their owned subtree
+     * @return Builder<Principal>
+     */
+    private function createdPrincipals(int|string $userId, ?string $organisationId, array $excludedIds): Builder
+    {
+        return $this->query()->where('created_by', $userId)
+            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
+            ->whereNotIn('id', $excludedIds);
     }
 
     /** Writes a tombstone without model events that could expose the original fields. */

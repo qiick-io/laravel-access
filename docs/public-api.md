@@ -58,6 +58,10 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `AccessEraser` (class)
 - `ErasureReport` (class)
 
+### `Qiick\Access\Export`
+
+- `AccessExporter` (class)
+
 ### `Qiick\Access\Events`
 
 - `PrincipalCreatedEvent` (class)
@@ -168,6 +172,16 @@ test named in [security-checklist.md](security-checklist.md).
   principal, so restoring the user does not bring its principals back.
   Erasure itself anonymises the row and clears that link. `isActive()` follows at
   most eight principals, the subject included.
+- **Export (F37):** `Export\AccessExporter::export($userId, $userPublicId,
+  $publicIds = [], $organisationId = null)` takes the eraser's arguments
+  (without mode and free-text identifiers) and reads the stores
+  `AccessEraser` writes, with the same organisation scope. It returns
+  `store => {basis, rows}` with `basis` `observed` for every store, rows of
+  JSON scalars, dates in RFC 3339 UTC, and no other person's user id. Records
+  that belong to the person are exported in full; records they only acted on
+  for someone else (a principal they created, a membership they granted) are
+  references: public id, what they did, when. No store holds a secret. It
+  writes and logs nothing.
 - **`PrincipalDirectory::eraseUser()`** is deprecated and stays until 2.0:
   products erase users through their erasure orchestrator, which calls
   `Erasure\AccessEraser`.
@@ -266,6 +280,23 @@ The package owns `user_groups`, `user_group_user`, `user_group_role` and
 package never creates or alters them. Products own the columns they add to
 `roles` (`public_id`, …), asserted by `Testing\AssertsRolesSchema`.
 
+- **Dates:** every date column of the four tables (`created_at`,
+  `updated_at`, `deleted_at`, `starts_at`, `expires_at`, `deactivated_at`)
+  is `dateTime`, never MySQL `TIMESTAMP`, which ends on 2038-01-19. Values
+  are UTC.
+- **Soft-deleted groups free their keys:** `user_groups.deletion_key` is a
+  stored generated column, `''` while a group is active and its `public_id`
+  once `deleted_at` is set. Both unique keys end with it
+  (`organisation_key, name, deletion_key` and
+  `organisation_key, source, external_id, deletion_key`), so a deleted
+  group's name and identity-provider `external_id` can be used again.
+  `Testing\AssertsGroupTablesSchema` accepts the keys with or without it: a
+  product that owns these tables may keep deleted names reserved.
+- **Case-exact identifiers:** `user_groups.external_id` uses a NO PAD binary
+  collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`),
+  so `'abc'` and `'abc '` differ on every engine, as on PostgreSQL and
+  SQLite. The other string columns hold enum values or UUID text.
+
 ## Error codes
 
 The package defines no HTTP error codes: denials go through the product's
@@ -284,6 +315,15 @@ From `1.0.0` the public API is everything this page lists. Code tagged
 - A security fix may tighten behaviour in a patch or minor (a boot check
   that now fails, a check that now denies). It is listed under `Security` in
   the CHANGELOG with the steps to adopt it in `UPGRADING.md`.
+- **Interfaces evolve by addition only.** Every interface in
+  `Qiick\Access\Contracts` is *implemented by the app* (bound in the
+  product's container, some with a package default it may replace): adding
+  a method to one breaks every implementation, so it is a major change. A new
+  capability comes as a new optional interface the implementation may also
+  implement, as `ListsAllGroupRolesContract` does for
+  `GroupRoleSourceContract`. `Principals\PrincipalDirectory` is *consumed
+  only* (the package implements it; products call it), so a new method there
+  is a minor change; products never implement it.
 - Migrations are forward-only after `1.0.0`: a schema change is a new
   migration, never an edit.
 - Before `1.0.0` (`0.x`), a minor may break; each break is recorded in
