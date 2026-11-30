@@ -247,3 +247,48 @@ it('keys identity-provider groups by source and external id within an organisati
         ->and($connection->table('user_groups')->count())->toBe(8)
         ->and($connection->table('user_groups')->where('external_id', 'engineering ')->count())->toBe(1);
 })->group('engines');
+
+it('frees the name and external id of a soft-deleted group', function (): void {
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $connection = app('db')->connection();
+    $organisationId = (string) Str::uuid();
+    $insertGroup = static function () use ($connection, $organisationId): string {
+        $publicId = (string) Str::uuid7();
+        $connection->table('user_groups')->insert([
+            'public_id' => $publicId, 'name' => 'Editors', 'organisation_id' => $organisationId, 'is_instance' => false,
+            'source' => 'scim', 'external_id' => 'editors', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $publicId;
+    };
+    $softDelete = static fn (string $publicId): int => $connection->table('user_groups')->where('public_id', $publicId)->update(['deleted_at' => now()]);
+
+    // Two deleted groups of one name coexist: each deletion_key is its own public_id.
+    $softDelete($insertGroup());
+    $softDelete($insertGroup());
+    $activePublicId = $insertGroup();
+
+    expect(fn () => $insertGroup())->toThrow(QueryException::class)
+        ->and($connection->table('user_groups')->where('name', 'Editors')->count())->toBe(3)
+        ->and($connection->table('user_groups')->where('public_id', $activePublicId)->value('deletion_key'))->toBe('');
+})->group('engines');
+
+it('stores every group date as DATETIME, never the 2038-bound TIMESTAMP', function (): void {
+    if (app('db')->connection()->getDriverName() === 'pgsql') {
+        $this->markTestSkipped('PostgreSQL maps dateTime() and timestamp() to the same type.');
+    }
+
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $dateColumnTypes = [];
+
+    foreach (['user_groups', 'user_group_user', 'user_group_role'] as $table) {
+        foreach (Schema::getColumns($table) as $column) {
+            if (str_ends_with($column['name'], '_at')) {
+                $dateColumnTypes["{$table}.{$column['name']}"] = $column['type_name'];
+            }
+        }
+    }
+
+    expect($dateColumnTypes)->toHaveCount(9)
+        ->and(array_unique(array_values($dateColumnTypes)))->toBe(['datetime']);
+})->group('engines');

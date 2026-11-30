@@ -19,7 +19,6 @@ that enable Spatie teams. This page is the name and duty list for adopters.
 | `AuthorizationResponderContract` | `forbidden` HTTP response for permission middleware |
 | `ApiActorScopeCheckContract` | Optional. `allows(ActorContextData, permission)`: whether an API actor's credential scopes cover the permission, for `EnsureUserHasPermissionMiddleware` / `AuthorizesWithPermissionTrait`. Unbound → every API actor is denied |
 | `ActiveUsersContract` | `query(): Builder` of users that count as active for `SuperAdminGuard` |
-| `LegacyGateBeforeContract` | Deprecated, removed in v2 (externa only). `decide(?Authenticatable, ability, arguments): ?bool`, the product's pre-package `Gate::before`. Required when `access.use_package_gate` is false or `access.gate_shadow` is true |
 
 Required product bindings (boot fails otherwise): `ActorResolverContract`,
 `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorResponderContract`,

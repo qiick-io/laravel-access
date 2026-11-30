@@ -92,10 +92,7 @@ final class AssertsGroupTablesSchema
      */
     private function requireGroupNameUniqueness(): void
     {
-        $uniqueColumnLists = array_column(array_filter(
-            $this->connection->getSchemaBuilder()->getIndexes('user_groups'),
-            static fn (array $index): bool => $index['unique'],
-        ), 'columns');
+        $uniqueColumnLists = $this->groupUniqueColumnLists();
 
         if (! in_array(['organisation_key', 'name'], $uniqueColumnLists, true) && ! in_array(['name'], $uniqueColumnLists, true)) {
             throw new RuntimeException(
@@ -119,10 +116,7 @@ final class AssertsGroupTablesSchema
      */
     private function requireExternalIdUniqueness(): void
     {
-        $uniqueColumnLists = array_column(array_filter(
-            $this->connection->getSchemaBuilder()->getIndexes('user_groups'),
-            static fn (array $index): bool => $index['unique'],
-        ), 'columns');
+        $uniqueColumnLists = $this->groupUniqueColumnLists();
 
         if (! in_array(['organisation_key', 'source', 'external_id'], $uniqueColumnLists, true) && ! in_array(['source', 'external_id'], $uniqueColumnLists, true)) {
             throw new RuntimeException(
@@ -138,6 +132,35 @@ final class AssertsGroupTablesSchema
             [...$this->probeGroupRow('__ac17_external_duplicate__', $organisationId, false), ...$externalGroup],
             'AC17: two groups of one organisation were saved with the same source and external_id.',
         );
+    }
+
+    /**
+     * The column lists of the unique indexes on user_groups, each without a
+     * trailing deletion_key: the package adds it so a soft-deleted group
+     * frees its name and external_id, and a product that keeps them reserved
+     * (its own tables, no deletion_key) satisfies the same rule.
+     *
+     * @return list<list<string>>
+     */
+    private function groupUniqueColumnLists(): array
+    {
+        $uniqueColumnLists = [];
+
+        foreach ($this->connection->getSchemaBuilder()->getIndexes('user_groups') as $index) {
+            if (! $index['unique']) {
+                continue;
+            }
+
+            $columns = $index['columns'];
+
+            if (end($columns) === 'deletion_key') {
+                array_pop($columns);
+            }
+
+            $uniqueColumnLists[] = $columns;
+        }
+
+        return $uniqueColumnLists;
     }
 
     /**

@@ -608,66 +608,13 @@ it('keeps the model guarded against mass assignment', function (): void {
         ->toThrow(MassAssignmentException::class);
 });
 
-it('erases a user: principals erased and unlinked, then the user deleted, in one transaction (decision 2026-11-24)', function (): void {
-    config()->set('auth.providers.users.model', ErasableUser::class);
-    migratePrincipals();
-    Event::fake([PrincipalDeactivatedEvent::class]);
-    $organisationId = (string) Str::uuid();
-    $member = directory()->forMember(member(), $organisationId);
-    $instanceLevel = directory()->forMember(member(), null);
-    $agent = directory()->createService('agent', $organisationId, 'Agent', $member);
-    directory()->deactivate($instanceLevel, DeactivationReasonEnum::Offboarded);
-    $offboardedAt = $instanceLevel->refresh()->deactivated_at;
-    $erasedEarlier = directory()->forMember(member(), (string) Str::uuid());
-    directory()->deactivate($erasedEarlier, DeactivationReasonEnum::Erased);
-    $erasedEarlierAt = Principal::query()->findOrFail($erasedEarlier->id)->deactivated_at;
-    $this->travel(5)->minutes();
-    $other = directory()->forMember(member(2), $organisationId);
-
-    directory()->eraseUser(ErasableUser::query()->findOrFail(1)->setKeyType('string'), static function (ErasableUser $user): void {
-        $user->delete();
-    });
-
-    $rows = Principal::query()->get()->keyBy('id');
-
-    expect(DB::table('users')->where('id', 1)->exists())->toBeFalse()
-        ->and($rows[$member->id]->user_id)->toBeNull()
-        ->and($rows[$member->id]->deactivation_reason)->toBe(DeactivationReasonEnum::Erased)
-        ->and($rows[$member->id]->name)->toBe('Erased user')
-        ->and($rows[$instanceLevel->id]->deactivation_reason)->toBe(DeactivationReasonEnum::Erased)
-        ->and($rows[$instanceLevel->id]->user_id)->toBeNull()
-        ->and($rows[$agent->id]->deactivation_reason)->toBe(DeactivationReasonEnum::OwnerDeactivated)
-        ->and($rows[$erasedEarlier->id]->deactivated_at->equalTo($erasedEarlierAt))->toBeTrue()
-        ->and($rows[$erasedEarlier->id]->user_id)->toBeNull()
-        ->and($rows[$instanceLevel->id]->deactivated_at->equalTo($offboardedAt))->toBeTrue()
-        ->and($rows[$other->id]->deactivated_at)->toBeNull()
-        ->and(directory()->isActive($member->id))->toBeFalse();
-
-    Event::assertDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->principal->is($member)
-        && $event->reason === DeactivationReasonEnum::Erased && $event->ownedIds === [$agent->id]);
-})->group('engines');
-
-it('rolls the erasure back when deleting the user fails', function (): void {
-    migratePrincipals();
-    $principal = directory()->forMember(member(), null);
-
-    expect(fn () => directory()->eraseUser(member(), static function (): void {
-        throw new RuntimeException('user deletion failed');
-    }))->toThrow(RuntimeException::class, 'user deletion failed');
-
-    $row = Principal::query()->findOrFail($principal->id);
-
-    expect($row->user_id)->toBe(1)
-        ->and($row->deactivated_at)->toBeNull();
-})->group('engines');
-
 it('explains that a user with principals must be erased, not deleted (decision 2026-11-24)', function (): void {
     config()->set('auth.providers.users.model', ErasableUser::class);
     migratePrincipals();
     directory()->forMember(member(), null);
 
     expect(fn () => ErasableUser::query()->findOrFail(1)->delete())
-        ->toThrow(UserHasPrincipalsException::class, 'User [1] still has principals; delete it through PrincipalDirectory::eraseUser()')
+        ->toThrow(UserHasPrincipalsException::class, 'User [1] still has principals; delete it through the erasure orchestrator')
         ->and(DB::table('users')->where('id', 1)->exists())->toBeTrue()
         ->and(ErasableUser::query()->findOrFail(2)->delete())->toBeTrue();
 });
@@ -793,43 +740,6 @@ it('refuses to mark a stored service principal erased through the membership tom
     Event::assertNotDispatched(PrincipalDeactivatedEvent::class);
 })->group('engines');
 
-it('refuses an erasure that leaves the user row in place, and rolls it back', function (Closure $deleteUser): void {
-    Schema::table('users', function (Blueprint $table): void {
-        $table->softDeletes();
-    });
-    config()->set('auth.providers.users.model', SoftDeletingUser::class);
-    migratePrincipals();
-    $organisationId = (string) Str::uuid();
-    $principal = directory()->forMember(member(), $organisationId);
-
-    expect(fn () => directory()->eraseUser(SoftDeletingUser::query()->findOrFail(1), $deleteUser))
-        ->toThrow(LogicException::class, 'still exists');
-
-    $row = Principal::query()->findOrFail($principal->id);
-
-    expect($row->user_id)->toBe(1)
-        ->and($row->deactivated_at)->toBeNull()
-        ->and(DB::table('users')->where('id', 1)->value('deleted_at'))->toBeNull()
-        ->and(directory()->forMember(member(), $organisationId)->id)->toBe($principal->id);
-})->with([
-    'soft delete' => [static fn (SoftDeletingUser $user): ?bool => $user->delete()],
-    'no delete at all' => [static fn (): null => null],
-]);
-
-it('erases a soft-deleting user through a hard delete', function (): void {
-    Schema::table('users', function (Blueprint $table): void {
-        $table->softDeletes();
-    });
-    config()->set('auth.providers.users.model', SoftDeletingUser::class);
-    migratePrincipals();
-    $principal = directory()->forMember(member(), null);
-
-    directory()->eraseUser(SoftDeletingUser::query()->findOrFail(1), static fn (SoftDeletingUser $user): ?bool => $user->forceDelete());
-
-    expect(DB::table('users')->where('id', 1)->exists())->toBeFalse()
-        ->and(Principal::query()->findOrFail($principal->id)->deactivation_reason)->toBe(DeactivationReasonEnum::Erased);
-});
-
 it('checks the owner organisation stored in the database, not the in-memory model', function (): void {
     migratePrincipals(true);
     $organisationA = (string) Str::uuid();
@@ -840,25 +750,6 @@ it('checks the owner organisation stored in the database, not the in-memory mode
     expect(fn () => directory()->createService('agent', $organisationB, 'Agent', $owner))
         ->toThrow(InvalidArgumentException::class, 'same organisation');
 });
-
-it('refuses an erasure when users and principals use different connections', function (): void {
-    migratePrincipals();
-    $principal = directory()->forMember(member(), null);
-    config()->set('database.connections.users_connection', config('database.connections.'.config('database.default')));
-    config()->set('auth.providers.users.model', UsersOnAnotherConnection::class);
-
-    expect(fn () => directory()->eraseUser(member(), static fn (): null => null))
-        ->toThrow(LogicException::class, 'one database connection')
-        ->and(Principal::query()->findOrFail($principal->id)->deactivated_at)->toBeNull();
-});
-
-/**
- * A users model on a connection name other than the principals'.
- */
-class UsersOnAnotherConnection extends ErasableUser
-{
-    protected $connection = 'users_connection';
-}
 
 it('announces a new principal only once the surrounding transaction commits (AC-c)', function (): void {
     migratePrincipals();

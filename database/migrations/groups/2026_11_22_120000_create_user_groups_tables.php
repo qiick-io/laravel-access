@@ -36,6 +36,15 @@ use Qiick\Access\Laravel\MigrationSettings;
  * would collide there but not on SQLite or PostgreSQL. user_group_user.granted_by names the user who
  * granted the membership; it is nulled on user deletion and by erasure, so
  * the membership itself survives its grantor.
+ *
+ * Soft deletes do not reserve a name or an external_id: deletion_key is ''
+ * while a group is active and its public_id once deleted, and both unique
+ * keys end with it. An admin can reuse a deleted group's name, and an
+ * identity provider sync can create a group again after a soft delete.
+ * public_id, not id: MySQL refuses an AUTO_INCREMENT column in a generated one.
+ *
+ * Every date column is DATETIME, not TIMESTAMP: MySQL's TIMESTAMP ends on
+ * 2038-01-19, and these tables are frozen at 1.0 (pre-freeze decision 2026-11-30).
  */
 return new class extends Migration
 {
@@ -45,10 +54,10 @@ return new class extends Migration
         $rolesTable = is_string($rolesTable) && $rolesTable !== '' ? $rolesTable : 'roles';
         $usersTable = MigrationSettings::usersTable();
         // Text on every engine, as for principals: MariaDB's uuid type refuses ''.
-        $organisationIdText = match (Schema::getConnection()->getDriverName()) {
-            'pgsql' => 'organisation_id::text',
-            'mysql', 'mariadb' => 'CAST(organisation_id AS CHAR(36))',
-            default => 'organisation_id',
+        $uuidAsText = static fn (string $column): string => match (Schema::getConnection()->getDriverName()) {
+            'pgsql' => "{$column}::text",
+            'mysql', 'mariadb' => "CAST({$column} AS CHAR(36))",
+            default => $column,
         };
         $connection = Schema::getConnection();
         $caseExactCollation = match (true) {
@@ -57,7 +66,7 @@ return new class extends Migration
             default => null,
         };
 
-        Schema::create('user_groups', function (Blueprint $table) use ($organisationIdText, $caseExactCollation): void {
+        Schema::create('user_groups', function (Blueprint $table) use ($uuidAsText, $caseExactCollation): void {
             $table->id();
             $table->uuid('public_id')->unique();
             $table->string('name');
@@ -67,12 +76,13 @@ return new class extends Migration
             $table->boolean('is_instance')->default(false);
             $table->string('source', 16)->nullable();
             $table->string('external_id')->nullable()->collation($caseExactCollation);
-            $table->timestamps();
-            $table->softDeletes();
-            $table->string('organisation_key', 36)->storedAs("COALESCE({$organisationIdText}, '')");
+            $table->datetimes();
+            $table->softDeletesDatetime();
+            $table->string('organisation_key', 36)->storedAs("COALESCE({$uuidAsText('organisation_id')}, '')");
+            $table->string('deletion_key', 36)->storedAs("CASE WHEN deleted_at IS NULL THEN '' ELSE {$uuidAsText('public_id')} END");
 
-            $table->unique(['organisation_key', 'name'], 'user_groups_organisation_name_unique');
-            $table->unique(['organisation_key', 'source', 'external_id'], 'user_groups_organisation_source_external_unique');
+            $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
+            $table->unique(['organisation_key', 'source', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
         });
 
         // is_instance only with a NULL organisation (AC17 / C75).
@@ -85,7 +95,7 @@ return new class extends Migration
             $table->dateTime('expires_at')->nullable()->index();
             $table->string('source', 16)->nullable();
             $table->foreignId('granted_by')->nullable()->index()->constrained($usersTable)->nullOnDelete();
-            $table->timestamps();
+            $table->datetimes();
 
             $table->unique(['user_group_id', 'user_id']);
             $table->index('user_id');
@@ -94,7 +104,7 @@ return new class extends Migration
         Schema::create('user_group_role', function (Blueprint $table) use ($rolesTable): void {
             $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
             $table->unsignedBigInteger('role_id');
-            $table->timestamps();
+            $table->datetimes();
 
             $table->unique(['user_group_id', 'role_id']);
             $table->index('role_id');

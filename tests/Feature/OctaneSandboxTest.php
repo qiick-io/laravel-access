@@ -4,16 +4,13 @@ declare(strict_types=1);
 
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
-use Qiick\Access\Contracts\LegacyGateBeforeContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
-use Qiick\Access\Laravel\GateBeforeSelector;
 use Qiick\Access\Laravel\SpatieTeamContext;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Spatie\Permission\Models\Role;
@@ -113,26 +110,4 @@ it('lets a team switch clear the resolver of the request, with an adapter built 
     $sandbox->make(TeamContextContract::class)->switchTo(null);
 
     expect($resolver->isSuperAdmin($user))->toBeFalse();
-});
-
-it('resolves the legacy Gate of the request, not the boot container', function (): void {
-    config()->set('access.use_package_gate', false);
-    $legacy = fn (bool $verdict): LegacyGateBeforeContract => new class($verdict) implements LegacyGateBeforeContract
-    {
-        public function __construct(private readonly bool $verdict) {}
-
-        public function decide(?Authenticatable $user, string $ability, array $arguments = []): ?bool
-        {
-            return $this->verdict;
-        }
-    };
-    app()->instance(LegacyGateBeforeContract::class, $legacy(true));
-    $gate = app(Gate::class);
-    $gate->before(app(GateBeforeSelector::class)->callback());
-    $user = SpatieUser::query()->create(['email' => 'user@example.com']);
-
-    $sandbox = enterOctaneSandbox();
-    $sandbox->instance(LegacyGateBeforeContract::class, $legacy(false));
-
-    expect($gate->forUser($user)->allows('anything'))->toBeFalse();
 });

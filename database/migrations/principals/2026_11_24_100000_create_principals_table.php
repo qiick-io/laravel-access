@@ -33,6 +33,9 @@ use Qiick\Access\Laravel\MigrationSettings;
  *   unique when organisations are required: instance principals are
  *   singletons.
  *
+ * Every date column is DATETIME, not TIMESTAMP: MySQL's TIMESTAMP ends on
+ * 2038-01-19 (pre-freeze decision 2026-11-30).
+ *
  * When access.principals.organisation_required is true, AccessSchema adds the
  * organisation rule (a CHECK, triggers on SQLite). The config is read when
  * this migration runs.
@@ -62,10 +65,10 @@ return new class extends Migration
             $table->string('name');
             $table->foreignId('created_by')->nullable()->index()->constrained($usersTable)->nullOnDelete();
             $table->dateTime('expires_at')->nullable()->index();
-            $table->timestamp('deactivated_at')->nullable()->index();
+            $table->dateTime('deactivated_at')->nullable()->index();
             $table->string('deactivation_reason', 32)->nullable();
             $table->json('metadata')->nullable();
-            $table->timestamps();
+            $table->datetimes();
             $table->string('organisation_key', 36)->storedAs("COALESCE({$organisationIdText}, '')");
             $table->string('instance_type', 32)->nullable()
                 ->storedAs('CASE WHEN organisation_id IS NULL AND user_id IS NULL THEN type END');

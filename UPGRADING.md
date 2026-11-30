@@ -10,6 +10,134 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Nothing deprecated ships in 1.0
+
+- `PrincipalDirectory::eraseUser()` is removed. Delete users only through the
+  product's erasure orchestrator, which runs `Erasure\AccessEraser` (it
+  erases and unlinks the principals) before it hard-deletes the user row.
+  `UserHasPrincipalsException` still refuses an Eloquent hard delete of a
+  user who has principals.
+- The externa compatibility gate is removed: `Contracts\LegacyGateBeforeContract`
+  and the config keys `access.use_package_gate`, `access.gate_shadow` and
+  `access.gate_shadow_log_channel` (env `ACCESS_USE_PACKAGE_GATE`,
+  `ACCESS_GATE_SHADOW`, `ACCESS_GATE_SHADOW_LOG_CHANNEL`). `GateBefore` is
+  always the one `Gate::before`. Delete the three keys from a published
+  `config/access.php`: one left at its old default is ignored, one that asks
+  for the legacy gate (`use_package_gate` not `true`, `gate_shadow` not
+  `false`) stops the boot.
+
+### The 1.0 schema
+
+The `create_` migrations of the group and principal tables changed before
+the freeze:
+
+- every date column of `user_groups`, `user_group_user`, `user_group_role`
+  and `principals` is `dateTime` (MySQL `TIMESTAMP` ends in 2038);
+- `user_groups` has a stored `deletion_key` (`''` while a group is active,
+  its `public_id` once soft-deleted), and both unique keys end with it, so a
+  soft-deleted group no longer reserves its name or `external_id`.
+
+Beta adopters run `php artisan migrate:fresh --seed` (local data is
+disposable before 1.0), or keep their data with one application migration
+that brings a `v0.1.0-beta.3` database (or a later beta) to the 1.0 schema.
+Run it in the deploy that upgrades the package, before serving traffic:
+`AccessEraser` writes `user_group_user.granted_by`, and `access:check` fails
+until the column exists. It is safe to run twice and on a fresh install
+(every step checks first). On MySQL and MariaDB, run it with the
+connection's time zone at UTC (`'timezone' => '+00:00'`), so the `TIMESTAMP`
+values convert unchanged. SQLite cannot add a stored generated column: use
+`migrate:fresh` there. Verified from the `v0.1.0-beta.3` migrations with data
+on MySQL 8.4, MariaDB 10.11 and PostgreSQL 18.
+
+```php
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+$connection = DB::connection();
+// The NO PAD binary collation for the case-exact external_id (null elsewhere).
+$caseExactCollation = $connection instanceof MySqlConnection
+    ? ($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin')
+    : null;
+$publicIdText = $connection->getDriverName() === 'pgsql' ? 'public_id::text' : 'CAST(public_id AS CHAR(36))';
+
+Schema::table('user_groups', function (Blueprint $table) use ($caseExactCollation, $publicIdText): void {
+    if (! Schema::hasColumn('user_groups', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('user_groups', 'external_id')) {
+        $table->string('external_id')->nullable()->collation($caseExactCollation);
+    }
+
+    if (! Schema::hasColumn('user_groups', 'deletion_key')) {
+        $table->string('deletion_key', 36)->storedAs("CASE WHEN deleted_at IS NULL THEN '' ELSE {$publicIdText} END");
+    }
+});
+
+Schema::table('user_group_user', function (Blueprint $table): void {
+    if (! Schema::hasColumn('user_group_user', 'starts_at')) {
+        $table->dateTime('starts_at')->nullable();
+    }
+
+    if (! Schema::hasColumn('user_group_user', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('user_group_user', 'granted_by')) {
+        // Your users table (access.users_table, else the users model's table).
+        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
+    }
+});
+
+// Both unique keys end with deletion_key. beta.3 has only the name key, a
+// later beta both: drop whichever exists, then create both.
+Schema::table('user_groups', function (Blueprint $table): void {
+    foreach (['user_groups_organisation_name_unique', 'user_groups_organisation_source_external_unique'] as $index) {
+        if (Schema::hasIndex('user_groups', $index)) {
+            $table->dropUnique($index);
+        }
+    }
+
+    $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
+    $table->unique(['organisation_key', 'source', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
+});
+
+// TIMESTAMP to DATETIME; PostgreSQL already stores both as timestamp(0).
+if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+    $dateColumns = [
+        'user_groups' => ['created_at', 'updated_at', 'deleted_at'],
+        'user_group_user' => ['created_at', 'updated_at'],
+        'user_group_role' => ['created_at', 'updated_at'],
+        'principals' => ['deactivated_at', 'created_at', 'updated_at'],
+    ];
+
+    foreach ($dateColumns as $tableName => $columns) {
+        Schema::table($tableName, function (Blueprint $table) use ($columns): void {
+            foreach ($columns as $column) {
+                $table->dateTime($column)->nullable()->change();
+            }
+        });
+    }
+}
+```
+
+A product that owns these tables (migration switches off) may keep its own
+shape: `Testing\AssertsGroupTablesSchema` accepts the unique keys with or
+without `deletion_key`.
+
+### Export
+
+`Export\AccessExporter::export($userId, $userPublicId, $publicIds = [],
+$organisationId = null)` returns this package's part of a person's data
+export. It takes no mode and no free-text identifiers. `$publicIds` are
+checked like the eraser's but never make a record the person's: principals
+belong to the person through their stored user link only, so passing ids
+cannot export someone else's data. The product's export orchestrator calls
+it with the person's ids and organisation scope and merges the result with
+the other packages' exports.
+
 ### SuperAdminGuard constructor
 
 `SuperAdminGuard` drops its third argument (`DatabaseManager`): the guard now
@@ -69,7 +197,7 @@ enough), then clear the config and route caches.
 | `Contracts\ApiActorScopeCheck` | `Contracts\ApiActorScopeCheckContract` |
 | `Contracts\AuthorizationResponder` | `Contracts\AuthorizationResponderContract` |
 | `Contracts\GroupRoleSource` | `Contracts\GroupRoleSourceContract` |
-| `Contracts\LegacyGateBefore` | `Contracts\LegacyGateBeforeContract` |
+| `Contracts\LegacyGateBefore` | removed (see "Nothing deprecated ships in 1.0") |
 | `Contracts\ListsAllGroupRoles` | `Contracts\ListsAllGroupRolesContract` |
 | `Contracts\PermissionVocabulary` | `Contracts\PermissionVocabularyContract` |
 | `Contracts\RoleCatalog` | `Contracts\RoleCatalogContract` |
@@ -100,10 +228,8 @@ it does not run twice.
 
 The group-table create migration now includes a nullable
 `user_group_user.starts_at` dateTime column. Fresh databases get it when
-they migrate. To preserve an existing beta database or upgrade product-owned
-tables used by the package group source, add the nullable column in the
-application before upgrading the package. Leaving it null preserves
-existing grants.
+they migrate; an existing beta database gets it from the cutover in "The 1.0
+schema" above. Leaving it null preserves existing grants.
 
 Membership comparisons now use UTC. If an existing database stored
 `user_group_user.expires_at` as local wall time, interpret those non-null
@@ -118,47 +244,16 @@ columns. This is schema only: nothing reads them before 1.0.
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`)
   so `'abc'` and `'abc '` stay distinct as on SQLite and PostgreSQL.
 - The unique index `user_groups_organisation_source_external_unique` on
-  (`organisation_key`, `source`, `external_id`).
+  (`organisation_key`, `source`, `external_id`, `deletion_key`) (see "The 1.0
+  schema").
 - `user_group_user.source`: string(16), nullable.
 - `user_group_user.granted_by`: nullable, indexed, foreign key to the users
   table with `ON DELETE SET NULL`.
 
-Null in all of them keeps today's behaviour. `AccessEraser` now writes
-`user_group_user.granted_by`, so add it before upgrading: `access:check`
-fails while it is missing, because every erasure would roll back. Products
-that own their group tables add the same, or `AssertsGroupTablesSchema`
-fails.
-
-Beta adopters run `migrate:fresh --seed`, or keep their data with an
-application migration. On a fresh install the package migration runs first
-and already creates the columns, so guard every step:
-
-```php
-Schema::table('user_groups', function (Blueprint $table): void {
-    if (! Schema::hasColumn('user_groups', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('user_groups', 'external_id')) {
-        // MySQL: utf8mb4_0900_bin; MariaDB: utf8mb4_nopad_bin; omit on SQLite and PostgreSQL.
-        $table->string('external_id')->nullable()->collation('utf8mb4_0900_bin');
-    }
-
-    if (! Schema::hasIndex('user_groups', 'user_groups_organisation_source_external_unique')) {
-        $table->unique(['organisation_key', 'source', 'external_id'], 'user_groups_organisation_source_external_unique');
-    }
-});
-
-Schema::table('user_group_user', function (Blueprint $table): void {
-    if (! Schema::hasColumn('user_group_user', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('user_group_user', 'granted_by')) {
-        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
-    }
-});
-```
+Null in all of them keeps today's behaviour. An existing beta database gets
+every column, the NO PAD collation and the unique key from the cutover in
+"The 1.0 schema" above. Products that own their group tables add the same,
+or `AssertsGroupTablesSchema` fails.
 
 ## 0.1.0-beta.3
 

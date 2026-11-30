@@ -237,3 +237,21 @@ it('restores the organisation rule after a product rebuilds the table to add its
     Schema::dropIfExists('principals');
     Schema::dropIfExists('organisations');
 })->group('engines');
+
+it('stores every principal date as DATETIME, never the 2038-bound TIMESTAMP', function (): void {
+    if (DB::connection()->getDriverName() === 'pgsql') {
+        $this->markTestSkipped('PostgreSQL maps dateTime() and timestamp() to the same type.');
+    }
+
+    principalsMigration()->up();
+    $dateColumnTypes = [];
+
+    foreach (Schema::getColumns('principals') as $column) {
+        if (str_ends_with($column['name'], '_at')) {
+            $dateColumnTypes[$column['name']] = $column['type_name'];
+        }
+    }
+
+    expect($dateColumnTypes)->toHaveCount(4)
+        ->and(array_unique(array_values($dateColumnTypes)))->toBe(['datetime']);
+})->group('engines');

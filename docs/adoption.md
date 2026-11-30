@@ -118,10 +118,6 @@ by writing rows directly; the `Principal` model is fully guarded.
   the owned ids) is dispatched after the surrounding transaction commits.
   **Revoke their API keys in a listener** (qiick/laravel-api-keys reason
   `owner`);
-- `eraseUser($user, $deleteUser)`: the existing directory entry point for
-  products that use its hard-delete callback. It shares the principal
-  scrub with the fleet eraser and keeps the `PrincipalDeactivatedEvent` events.
-  If the callback leaves the user row in place, the transaction rolls back;
 - `isActive($principalId)`: the use-time check behind a key: not deactivated,
   not expired, a `user` principal still has its user, an instance-level row
   is one the organisation rule allows, and every owner up the chain is active.
@@ -263,7 +259,7 @@ changed, or `flush()` for a group- or role-wide change, before it checks
 permissions again in the same request or job. Use a fresh check to observe
 a membership start or expiry during a long-running job.
 
-Under Octane the Gate (package, legacy and shadow), the Spatie event
+Under Octane the Gate, the Spatie event
 clears and `switchTo()` use the container of the current request, so they
 reach the resolver the request reads (#69).
 
@@ -492,50 +488,5 @@ strings such as `return 'can';` are not flagged.
 `SuperAdminGuard` last-admin protection relies on `SELECT … FOR UPDATE`.
 SQLite does not honour those locks; production deployments must use MySQL,
 MariaDB or PostgreSQL.
-
-## Legacy `Gate::before` and shadow mode (externa only)
-
-`externa-core` switches to the package `Gate::before` behind a flag, after a
-shadow comparison. Other products leave both
-switches at their defaults. Both are removed in v2.
-
-- Bind `Qiick\Access\Contracts\LegacyGateBeforeContract` to the product's old
-  `Gate::before` logic.
-- `access.use_package_gate` (`ACCESS_USE_PACKAGE_GATE`, default `true`)
-  chooses which callback decides. The package still registers exactly one
-  `Gate::before`.
-- `access.gate_shadow` (`ACCESS_GATE_SHADOW`, default `false`) also runs the
-  other callback and logs each disagreement as `access.gate_shadow_mismatch`
-  on `access.gate_shadow_log_channel` (default channel when null). The log
-  holds the ability, actor kind, credential UUID, argument types and both
-  decisions, never user ids or argument values. An exception in the shadowed
-  callback is logged as `access.gate_shadow_failed` (exception class only)
-  and never changes the decision.
-- With `access.use_package_gate` false the legacy callback decides alone,
-  exactly as before the package: `GateBefore`'s API-actor rules (no
-  super-admin pass for keys, grants and the public door) do not apply until
-  the switch flips. The shadow log shows each place where the package would
-  decide differently. The legacy callback receives the Gate's arguments
-  untouched, named keys included.
-- Shadow mode runs the other callback for real, so it must be a pure
-  decision: no team switch, cache flush, write or log of its own, and no
-  call back into the Gate (`Gate::allows()`, `$user->can()`), which would
-  run the shadow again and recurse. The package fences its answer and its
-  exceptions off from the decision, not its side effects.
-- Delete the product's own `Gate::before` registration when binding
-  `LegacyGateBeforeContract`. The package registers exactly one callback but
-  cannot see or remove one the product still registers by hand; two would
-  both run, and the shadow comparison would no longer describe production.
-- Both switches must be booleans (`true` / `false` in `.env`; `1` / `0` are
-  strings and fail at boot), and boot fails when either needs the legacy
-  callback and it is not bound.
-
-The rule stands: the default flips only after a full minor of shadow
-logs with no mismatch other than the ones the design predicts. A failure of
-the shadow log itself is swallowed silently (its message could carry
-secrets), so an empty log proves nothing on its own: before counting, provoke
-one known mismatch in each environment (for example a legacy callback that
-answers differently for a test-only ability) and check that it reaches the
-channel.
 
 Feature PRs fill the package surface; this page tracks the product-side steps.

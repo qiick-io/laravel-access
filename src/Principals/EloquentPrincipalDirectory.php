@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Principals;
 
-use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -168,46 +167,6 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         $this->events->dispatch(new PrincipalDeactivatedEvent($principal, $principal->deactivation_reason ?? $reason, $ownedIds));
     }
 
-    public function eraseUser(Authenticatable $user, Closure $deleteUser): void
-    {
-        $connection = $this->erasureConnection();
-        $userId = $user->getAuthIdentifier();
-
-        if (! is_int($userId) && ! is_string($userId)) {
-            throw new InvalidArgumentException('A persisted user is required for erasure.');
-        }
-
-        // The user delete waits on the principal rows this transaction locks:
-        // on a second connection it would wait for itself.
-        if ($this->database->connection((new (MigrationSettings::userModel()))->getConnectionName())->getName() !== $connection->getName()) {
-            throw new LogicException('eraseUser() needs the users model and the principal model on one database connection.');
-        }
-
-        $erased = $connection->transaction(function () use ($connection, $user, $userId, $deleteUser): array {
-            $erased = [];
-
-            $this->erasePrincipals($userId, [], null, false, static function (Principal $principal, array $ownedIds) use (&$erased): void {
-                $erased[] = [$principal, $ownedIds];
-            });
-
-            $deleteUser($user);
-
-            // A soft delete (or no delete) would leave the person's data in
-            // place behind an "erased" audit trail, and a restore would let
-            // forMember() mint a fresh principal past the tombstone (C17).
-            // The raw query ignores soft-delete scopes.
-            if ($connection->table(MigrationSettings::usersTable())->where((new (MigrationSettings::userModel()))->getKeyName(), $userId)->exists()) {
-                throw new LogicException('The user row still exists after the erasure callback; erasure needs a hard delete (forceDelete() on a soft-deleting model).');
-            }
-
-            return $erased;
-        });
-
-        foreach ($erased as [$principal, $ownedIds]) {
-            $this->events->dispatch(new PrincipalDeactivatedEvent($principal, DeactivationReasonEnum::Erased, $ownedIds));
-        }
-    }
-
     /** @internal The fleet eraser shares the directory's configured model and transaction. */
     public function erasureConnection(): Connection
     {
@@ -216,21 +175,16 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * Scrubs principal data while retaining its UUID for the audit and credential foreign keys.
-     * Call within the transaction that owns the erasure. The callback supports the legacy
-     * directory event and is never supplied by the fleet eraser.
+     * Call within the transaction that owns the erasure.
      *
      * @internal
      *
      * @param  list<string>  $publicIds
-     * @param  (Closure(Principal, list<string>): void)|null  $onErased
      * @return array{anonymised: int, tombstones: int}
      */
-    public function erasePrincipals(int|string $userId, array $publicIds, ?string $organisationId, bool $isDryRun, ?Closure $onErased = null): array
+    public function erasePrincipals(int|string $userId, array $publicIds, ?string $organisationId, bool $isDryRun): array
     {
-        $principals = $this->query()
-            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
-            ->where(fn (Builder $query) => $query->where('user_id', $userId)->orWhereIn('id', $publicIds))
-            ->orderBy('id')->lockForUpdate()->get();
+        $principals = $this->subjectPrincipals($userId, $publicIds, $organisationId)->lockForUpdate()->get();
         $principalIds = $principals->modelKeys();
         $ownedIdsByPrincipal = [];
         $anonymised = 0;
@@ -240,14 +194,8 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         foreach ($principals as $principal) {
-            if (! $this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
-                continue;
-            }
-
-            $anonymised++;
-
-            if (! $isDryRun) {
-                $onErased?->__invoke($principal, $ownedIdsByPrincipal[$principal->id]);
+            if ($this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
+                $anonymised++;
             }
         }
 
@@ -265,12 +213,92 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
         // The person may have created principals they do not own. Preserve those
         // accounts and explicitly unlink their creator before the user is deleted.
-        $creatorReferences = $this->query()->where('created_by', $userId)
-            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
-            ->whereNotIn('id', [...$principalIds, ...$ownedIds]);
+        $creatorReferences = $this->createdPrincipals($userId, $organisationId, [...$principalIds, ...$ownedIds]);
         $anonymised += $isDryRun ? $creatorReferences->count() : $creatorReferences->toBase()->update(['created_by' => null]);
 
         return ['anonymised' => $anonymised, 'tombstones' => $principals->count()];
+    }
+
+    /**
+     * The person's principals, read without writing: the ones linked to
+     * them by the stored user_id and the ones those own down the chain in full, and the
+     * ones they only created as a reference (id, type, when), without that
+     * record's data. Each row names its relation to the person; user ids
+     * stay out (the export is keyed by public ids), metadata is its JSON text.
+     * Ownership comes only from the stored links, never from ids a caller
+     * supplies: a supplied id could name someone else's principal.
+     *
+     * @internal The fleet exporter reads what the eraser writes.
+     *
+     * @return list<array<string, scalar|null>>
+     */
+    public function exportPrincipals(int|string $userId, ?string $organisationId): array
+    {
+        $principals = $this->subjectPrincipals($userId, [], $organisationId)->get();
+        $principalIds = $principals->modelKeys();
+        $ownedIds = array_merge([], ...array_map(fn (string $principalId): array => $this->ownedIds($principalId, $organisationId), $principalIds));
+        $rows = [];
+
+        foreach ([
+            'subject' => $principals,
+            'owned' => $this->query()->whereIn('id', array_diff($ownedIds, $principalIds))->orderBy('id')->get(),
+        ] as $relation => $relatedPrincipals) {
+            foreach ($relatedPrincipals as $principal) {
+                $rows[] = [
+                    'id' => $principal->id,
+                    'relation' => $relation,
+                    'type' => $principal->type,
+                    'name' => $principal->name,
+                    'organisation_id' => $principal->organisation_id,
+                    'owner_principal_id' => $principal->owner_principal_id,
+                    'expires_at' => $principal->expires_at?->toIso8601ZuluString(),
+                    'deactivated_at' => $principal->deactivated_at?->toIso8601ZuluString(),
+                    'deactivation_reason' => $principal->deactivation_reason?->value,
+                    'metadata' => $principal->metadata === null ? null : json_encode($principal->metadata, JSON_THROW_ON_ERROR),
+                    'created_at' => $principal->created_at?->toIso8601ZuluString(),
+                ];
+            }
+        }
+
+        // Created for someone else: a reference to what the person did and
+        // when, never the record's own data.
+        foreach ($this->createdPrincipals($userId, $organisationId, [...$principalIds, ...$ownedIds])->orderBy('id')->get() as $principal) {
+            $rows[] = [
+                'id' => $principal->id,
+                'relation' => 'created',
+                'type' => $principal->type,
+                'created_at' => $principal->created_at?->toIso8601ZuluString(),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The subject's own principals: linked to the user or named by public id.
+     *
+     * @param  list<string>  $publicIds
+     * @return Builder<Principal>
+     */
+    private function subjectPrincipals(int|string $userId, array $publicIds, ?string $organisationId): Builder
+    {
+        return $this->query()
+            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
+            ->where(fn (Builder $query) => $query->where('user_id', $userId)->orWhereIn('id', $publicIds))
+            ->orderBy('id');
+    }
+
+    /**
+     * Principals the person created without owning them.
+     *
+     * @param  list<string>  $excludedIds  the subject's own principals and their owned subtree
+     * @return Builder<Principal>
+     */
+    private function createdPrincipals(int|string $userId, ?string $organisationId, array $excludedIds): Builder
+    {
+        return $this->query()->where('created_by', $userId)
+            ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
+            ->whereNotIn('id', $excludedIds);
     }
 
     /** Writes a tombstone without model events that could expose the original fields. */
