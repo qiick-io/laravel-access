@@ -38,35 +38,74 @@ the freeze:
   soft-deleted group no longer reserves its name or `external_id`.
 
 Beta adopters run `php artisan migrate:fresh --seed` (local data is
-disposable before 1.0), or keep their data with an application migration run
-after the package upgrade, on a database that already has the beta.3 columns
-(see the beta.3 notes below for those). On MySQL and MariaDB, run it with the
+disposable before 1.0), or keep their data with one application migration
+that brings a `v0.1.0-beta.3` database (or a later beta) to the 1.0 schema.
+Run it in the deploy that upgrades the package, before serving traffic:
+`AccessEraser` writes `user_group_user.granted_by`, and `access:check` fails
+until the column exists. It is safe to run twice and on a fresh install
+(every step checks first). On MySQL and MariaDB, run it with the
 connection's time zone at UTC (`'timezone' => '+00:00'`), so the `TIMESTAMP`
 values convert unchanged. SQLite cannot add a stored generated column: use
-`migrate:fresh` there.
+`migrate:fresh` there. Verified from the `v0.1.0-beta.3` migrations with data
+on MySQL 8.4, MariaDB 10.11 and PostgreSQL 18.
 
 ```php
-$publicIdText = match (DB::connection()->getDriverName()) {
-    'pgsql' => 'public_id::text',
-    default => 'CAST(public_id AS CHAR(36))',
-};
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
-Schema::table('user_groups', function (Blueprint $table) use ($publicIdText): void {
+$connection = DB::connection();
+// The NO PAD binary collation for the case-exact external_id (null elsewhere).
+$caseExactCollation = $connection instanceof MySqlConnection
+    ? ($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin')
+    : null;
+$publicIdText = $connection->getDriverName() === 'pgsql' ? 'public_id::text' : 'CAST(public_id AS CHAR(36))';
+
+Schema::table('user_groups', function (Blueprint $table) use ($caseExactCollation, $publicIdText): void {
+    if (! Schema::hasColumn('user_groups', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('user_groups', 'external_id')) {
+        $table->string('external_id')->nullable()->collation($caseExactCollation);
+    }
+
     if (! Schema::hasColumn('user_groups', 'deletion_key')) {
         $table->string('deletion_key', 36)->storedAs("CASE WHEN deleted_at IS NULL THEN '' ELSE {$publicIdText} END");
     }
 });
 
-// Both unique keys end with deletion_key; the index names stay the same.
+Schema::table('user_group_user', function (Blueprint $table): void {
+    if (! Schema::hasColumn('user_group_user', 'starts_at')) {
+        $table->dateTime('starts_at')->nullable();
+    }
+
+    if (! Schema::hasColumn('user_group_user', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('user_group_user', 'granted_by')) {
+        // Your users table (access.users_table, else the users model's table).
+        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
+    }
+});
+
+// Both unique keys end with deletion_key. beta.3 has only the name key, a
+// later beta both: drop whichever exists, then create both.
 Schema::table('user_groups', function (Blueprint $table): void {
-    $table->dropUnique('user_groups_organisation_name_unique');
-    $table->dropUnique('user_groups_organisation_source_external_unique');
+    foreach (['user_groups_organisation_name_unique', 'user_groups_organisation_source_external_unique'] as $index) {
+        if (Schema::hasIndex('user_groups', $index)) {
+            $table->dropUnique($index);
+        }
+    }
+
     $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
     $table->unique(['organisation_key', 'source', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
 });
 
-// PostgreSQL already stores both as timestamp(0) without time zone.
-if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+// TIMESTAMP to DATETIME; PostgreSQL already stores both as timestamp(0).
+if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
     $dateColumns = [
         'user_groups' => ['created_at', 'updated_at', 'deleted_at'],
         'user_group_user' => ['created_at', 'updated_at'],
@@ -189,10 +228,8 @@ it does not run twice.
 
 The group-table create migration now includes a nullable
 `user_group_user.starts_at` dateTime column. Fresh databases get it when
-they migrate. To preserve an existing beta database or upgrade product-owned
-tables used by the package group source, add the nullable column in the
-application before upgrading the package. Leaving it null preserves
-existing grants.
+they migrate; an existing beta database gets it from the cutover in "The 1.0
+schema" above. Leaving it null preserves existing grants.
 
 Membership comparisons now use UTC. If an existing database stored
 `user_group_user.expires_at` as local wall time, interpret those non-null
@@ -213,41 +250,10 @@ columns. This is schema only: nothing reads them before 1.0.
 - `user_group_user.granted_by`: nullable, indexed, foreign key to the users
   table with `ON DELETE SET NULL`.
 
-Null in all of them keeps today's behaviour. `AccessEraser` now writes
-`user_group_user.granted_by`, so add it before upgrading: `access:check`
-fails while it is missing, because every erasure would roll back. Products
-that own their group tables add the same, or `AssertsGroupTablesSchema`
-fails.
-
-Beta adopters run `migrate:fresh --seed`, or keep their data with an
-application migration. On a fresh install the package migration runs first
-and already creates the columns, so guard every step:
-
-```php
-Schema::table('user_groups', function (Blueprint $table): void {
-    if (! Schema::hasColumn('user_groups', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('user_groups', 'external_id')) {
-        // MySQL: utf8mb4_0900_bin; MariaDB: utf8mb4_nopad_bin; omit on SQLite and PostgreSQL.
-        $table->string('external_id')->nullable()->collation('utf8mb4_0900_bin');
-    }
-
-    // The unique key on the identity-provider columns: see "The 1.0 schema"
-    // above, which creates it with deletion_key.
-});
-
-Schema::table('user_group_user', function (Blueprint $table): void {
-    if (! Schema::hasColumn('user_group_user', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('user_group_user', 'granted_by')) {
-        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
-    }
-});
-```
+Null in all of them keeps today's behaviour. An existing beta database gets
+every column, the NO PAD collation and the unique key from the cutover in
+"The 1.0 schema" above. Products that own their group tables add the same,
+or `AssertsGroupTablesSchema` fails.
 
 ## 0.1.0-beta.3
 
