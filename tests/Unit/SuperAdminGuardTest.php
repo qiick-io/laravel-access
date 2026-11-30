@@ -375,7 +375,7 @@ it('locks every active user\'s role assignments before the first role read', fun
     expect(array_slice($events->getArrayCopy(), 0, 3))->toBe(['lock:1', 'lock:2', 'read:1']);
 });
 
-it('runs the caller\'s preparation inside its transaction, before its own locks', function (): void {
+it('runs the caller\'s locks, its own locks, then the authorisation, inside its transaction', function (): void {
     $events = new ArrayObject;
     $admin = new class(1, ['super-admin'], $events) extends PermissionedFakeUser
     {
@@ -400,19 +400,22 @@ it('runs the caller\'s preparation inside its transaction, before its own locks'
     $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]));
 
     $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(
-        static function () use ($events): void {
+        change: static function () use ($events): void {
             $events[] = 'change';
         },
-        static function () use ($events): void {
-            $events[] = 'prepare at level '.DB::transactionLevel();
+        lock: static function () use ($events): void {
+            $events[] = 'caller lock at level '.DB::transactionLevel();
+        },
+        authorize: static function () use ($events): void {
+            $events[] = 'authorize';
         },
     );
 
     expect($wouldLeave)->toBeFalse()
-        ->and($events->getArrayCopy())->toBe(['prepare at level 1', 'guard lock', 'change', 'guard lock']);
+        ->and($events->getArrayCopy())->toBe(['caller lock at level 1', 'guard lock', 'authorize', 'change', 'guard lock']);
 });
 
-it('rolls back the change when the preparation refuses', function (): void {
+it('rolls back the caller\'s writes when the authorisation refuses', function (): void {
     Schema::create('super_admin_guard_probe', function (Blueprint $table): void {
         $table->string('name')->primary();
     });
@@ -420,12 +423,13 @@ it('rolls back the change when the preparation refuses', function (): void {
     $hasChangeRun = false;
 
     expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(
-        static function () use (&$hasChangeRun): void {
+        change: static function () use (&$hasChangeRun): void {
             $hasChangeRun = true;
         },
-        static function (): void {
-            DB::table('super_admin_guard_probe')->insert(['name' => 'prepared']);
-
+        lock: static function (): void {
+            DB::table('super_admin_guard_probe')->insert(['name' => 'locked']);
+        },
+        authorize: static function (): void {
             throw new RuntimeException('The actor may no longer change this user.');
         },
     ))->toThrow(RuntimeException::class, 'may no longer change');
@@ -448,11 +452,11 @@ it('retries the whole guarded transaction after a deadlock, up to its attempts',
         }
     };
 
-    expect($guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, $deadlockOnFirstAttempt, attempts: 2))->toBeFalse()
+    expect($guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, lock: $deadlockOnFirstAttempt, attempts: 2))->toBeFalse()
         ->and($preparations)->toBe(2);
 
     $preparations = 0;
 
-    expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, $deadlockOnFirstAttempt))
+    expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null, lock: $deadlockOnFirstAttempt))
         ->toThrow(RuntimeException::class, 'Deadlock found');
 });

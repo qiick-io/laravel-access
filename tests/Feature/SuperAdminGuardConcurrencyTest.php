@@ -339,3 +339,87 @@ it('probes the isolation level on the primary of a split read / write connection
         Schema::dropIfExists('guard_race_users');
     }
 })->group('engines');
+
+/**
+ * The authorisation's plain read must come after the guard's locks: on
+ * InnoDB REPEATABLE READ the first plain read fixes the snapshot, so one
+ * taken while a concurrent demotion still holds its locks would hide it from
+ * the recount, and both demotions would commit.
+ */
+it('authorises after its locks, so the recount sees a demotion committed while it waited', function (): void {
+    if (! function_exists('pcntl_fork') || ! function_exists('pcntl_waitpid')) {
+        $this->markTestSkipped('pcntl is required for the concurrent demotion race');
+    }
+
+    if (! in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb', 'pgsql'], true)) {
+        $this->markTestSkipped('The ordering race needs MySQL or PostgreSQL row locks');
+    }
+
+    createGuardRaceSchema();
+    Schema::dropIfExists('guard_race_anchors');
+    Schema::create('guard_race_anchors', function (Blueprint $table): void {
+        $table->increments('id');
+    });
+    DB::table('guard_race_anchors')->insert(['id' => 1]);
+    [$firstId, $secondId] = seedTwoSuperAdmins();
+    $signalPath = sys_get_temp_dir().'/qiick-access-sa-order-'.getmypid();
+    @unlink($signalPath);
+
+    $childPid = pcntl_fork();
+
+    if ($childPid === -1) {
+        $this->fail('pcntl_fork failed');
+    }
+
+    if ($childPid === 0) {
+        try {
+            DB::purge(DB::getDefaultConnection());
+            DB::reconnect();
+            // Demote the second admin and hold every lock a while before committing.
+            $rolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static function () use ($secondId, $signalPath): void {
+                demoteGuardRaceUser($secondId);
+                file_put_contents($signalPath, 'locked');
+                usleep(800_000);
+            });
+            exit($rolledBack ? 10 : 20);
+        } catch (Throwable $throwable) {
+            fwrite(STDERR, $throwable->getMessage().PHP_EOL);
+            exit(30);
+        }
+    }
+
+    $deadline = microtime(true) + 5;
+
+    while (! is_file($signalPath) && microtime(true) < $deadline) {
+        usleep(5_000);
+    }
+
+    DB::purge(DB::getDefaultConnection());
+    DB::reconnect();
+    $superAdminsSeenByAuthorisation = null;
+    $parentRolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(
+        change: static fn () => demoteGuardRaceUser($firstId),
+        // Locking reads only: the anchor is free, so this does not wait for the child.
+        lock: static fn () => DB::table('guard_race_anchors')->where('id', 1)->lockForUpdate()->first(),
+        // A plain read, the first of the transaction: it runs after the guard waited for the child.
+        authorize: static function () use (&$superAdminsSeenByAuthorisation): void {
+            $superAdminsSeenByAuthorisation = countGuardRaceSuperAdmins();
+        },
+    );
+
+    $status = 0;
+    pcntl_waitpid($childPid, $status);
+    @unlink($signalPath);
+    $childCode = pcntl_wifexited($status) ? pcntl_wexitstatus($status) : 30;
+
+    try {
+        expect($childCode)->toBe(20)
+            ->and($superAdminsSeenByAuthorisation)->toBe(1)
+            ->and($parentRolledBack)->toBeTrue()
+            ->and(countGuardRaceSuperAdmins())->toBe(1);
+    } finally {
+        Schema::dropIfExists('guard_race_anchors');
+        Schema::dropIfExists('guard_race_roles');
+        Schema::dropIfExists('guard_race_users');
+    }
+})->group('engines');

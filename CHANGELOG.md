@@ -41,9 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transaction it did not open or at an isolation level whose snapshot can
   predate its locks (PostgreSQL REPEATABLE READ, READ UNCOMMITTED, read on
   the primary): there, two pivot-only demotions could both commit and leave
-  no super-admin. It now owns the transaction: an optional `$prepare`
-  callback takes the caller's locks and re-authorises first, inside it, and
-  `$attempts` retries the whole transaction after a deadlock.
+  no super-admin. It now owns the transaction: an optional `$lock` callback
+  takes the caller's locks (locking reads only) first, the guard then locks
+  the active users and their roles, an optional `$authorize` callback
+  re-authorises against that locked state, and `$attempts` retries the whole
+  transaction after a deadlock.
 - The actor stamp and the Spatie team boundary treat a queue connection as
   in-process by its driver (`sync`, `deferred`, `background`), not by the
   name `sync`, so a deferred job restores the request actor and team.

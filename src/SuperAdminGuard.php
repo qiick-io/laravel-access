@@ -58,29 +58,34 @@ final class SuperAdminGuard
     }
 
     /**
-     * Runs `$prepare`, then `$change`, in one transaction the guard opens on
-     * the active users' connection. When the instance had an active
-     * super-admin and would have none afterwards, rolls back and returns
-     * true; otherwise commits and returns false. Other failures roll back and
-     * are re-thrown; a deadlock or serialization failure retries the whole
-     * transaction up to `$attempts` times, so neither callback may keep
-     * state across attempts.
+     * Runs `$change` in one transaction the guard opens on the active users'
+     * connection. When the instance had an active super-admin and would have
+     * none afterwards, rolls back and returns true; otherwise commits and
+     * returns false. Other failures roll back and are re-thrown; a deadlock
+     * or serialization failure retries the whole transaction up to
+     * `$attempts` times, so no callback may keep state across attempts.
      *
-     * This is the one supported pattern for a guarded write. `$prepare` is
-     * where the caller takes its own locks (the rows the write hangs on, the
-     * users it touches) and re-authorises against the locked state; it must
-     * take every lock before its first plain read, which fixes the InnoDB
-     * snapshot. The guard then locks every active user and their role
-     * assignments, counts, runs `$change`, and counts again. Never call it
-     * inside another transaction: it refuses.
+     * This is the one supported pattern for a guarded write, in this order:
+     *
+     * 1. `$lock` takes the caller's own locks (the rows the write hangs on,
+     *    the users it touches) with locking reads only: a plain read here
+     *    would fix the InnoDB snapshot before the guard's locks, and the
+     *    recount could miss a demotion committed while it waited;
+     * 2. the guard locks every active user and their role assignments;
+     * 3. `$authorize` re-checks the actor against the locked state; plain
+     *    reads are safe from here on, and throwing refuses the write;
+     * 4. the guard counts, runs `$change`, and counts again.
+     *
+     * Never call it inside another transaction: it refuses.
      *
      * @param  callable(): mixed  $change
-     * @param  (callable(): mixed)|null  $prepare  locks and authorisation, run first inside the transaction
+     * @param  (callable(): mixed)|null  $lock  the caller's locks, locking reads only
+     * @param  (callable(): mixed)|null  $authorize  re-authorisation against the locked state
      * @param  positive-int  $attempts
      *
      * @throws LogicException before any callback runs, inside another transaction on that connection or under an unsupported isolation level
      */
-    public function wouldLeaveNoActiveSuperAdmin(callable $change, ?callable $prepare = null, int $attempts = 1): bool
+    public function wouldLeaveNoActiveSuperAdmin(callable $change, ?callable $lock = null, ?callable $authorize = null, int $attempts = 1): bool
     {
         // The connection the active users are locked and recounted on, so the
         // rollback undoes the change where those rows live.
@@ -90,15 +95,21 @@ final class SuperAdminGuard
         $wouldLeaveNoSuperAdmin = new RuntimeException('The change would leave no active super-admin.');
 
         try {
-            $connection->transaction(function () use ($change, $prepare, $wouldLeaveNoSuperAdmin): void {
-                if ($prepare !== null) {
-                    $prepare();
+            $connection->transaction(function () use ($change, $lock, $authorize, $wouldLeaveNoSuperAdmin): void {
+                if ($lock !== null) {
+                    $lock();
                 }
 
-                $hadActiveSuperAdmin = $this->hasActiveSuperAdminUnderLock();
+                $activeUsers = $this->lockActiveUsersAndRoles();
+
+                if ($authorize !== null) {
+                    $authorize();
+                }
+
+                $hadActiveSuperAdmin = $this->hasActiveSuperAdmin($activeUsers);
                 $change();
 
-                if ($hadActiveSuperAdmin && ! $this->hasActiveSuperAdminUnderLock()) {
+                if ($hadActiveSuperAdmin && ! $this->hasActiveSuperAdmin($this->lockActiveUsersAndRoles())) {
                     throw $wouldLeaveNoSuperAdmin;
                 }
             }, $attempts);
@@ -122,7 +133,7 @@ final class SuperAdminGuard
     private function assertFreshSnapshot(ConnectionInterface $connection): void
     {
         if ($connection->transactionLevel() > 0) {
-            throw new LogicException('SuperAdminGuard::wouldLeaveNoActiveSuperAdmin() must open the transaction itself: inside another one, the recount could read an older snapshot. Pass the caller\'s locks and authorisation as $prepare instead.');
+            throw new LogicException('SuperAdminGuard::wouldLeaveNoActiveSuperAdmin() must open the transaction itself: inside another one, the recount could read an older snapshot. Pass the caller\'s locks as $lock and its authorisation as $authorize instead.');
         }
 
         // A connection that is not Laravel's names no driver, so it is refused.
@@ -151,12 +162,12 @@ final class SuperAdminGuard
     }
 
     /**
-     * Lock active users and their role assignments, then decide super-admin
-     * from a fresh DB read (no warm resolver cache, no stale Eloquent role
-     * relations). Every lock comes before the first plain read, which fixes
-     * the InnoDB snapshot.
+     * Locks every active user, then their role assignments, with locking reads
+     * only, so the first plain read (and the InnoDB snapshot) comes after.
+     *
+     * @return Collection<int, Authenticatable>
      */
-    private function hasActiveSuperAdminUnderLock(): bool
+    private function lockActiveUsersAndRoles(): Collection
     {
         /** @var Collection<int, mixed> $activeUsers */
         $activeUsers = $this->activeUsers->query()->lockForUpdate()->get();
@@ -166,6 +177,17 @@ final class SuperAdminGuard
             $this->resolver->lockRoleAssignments($user);
         }
 
+        return $activeUsers;
+    }
+
+    /**
+     * Decides super-admin from a fresh DB read: no warm resolver cache, no
+     * stale Eloquent role relations.
+     *
+     * @param  Collection<int, Authenticatable>  $activeUsers
+     */
+    private function hasActiveSuperAdmin(Collection $activeUsers): bool
+    {
         foreach ($activeUsers as $user) {
             // Drop process-local cache and loaded roles/permissions so the next
             // isSuperAdmin() hits the database as it stands in this transaction.
