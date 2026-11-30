@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Principals;
 
-use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -168,46 +167,6 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         $this->events->dispatch(new PrincipalDeactivatedEvent($principal, $principal->deactivation_reason ?? $reason, $ownedIds));
     }
 
-    public function eraseUser(Authenticatable $user, Closure $deleteUser): void
-    {
-        $connection = $this->erasureConnection();
-        $userId = $user->getAuthIdentifier();
-
-        if (! is_int($userId) && ! is_string($userId)) {
-            throw new InvalidArgumentException('A persisted user is required for erasure.');
-        }
-
-        // The user delete waits on the principal rows this transaction locks:
-        // on a second connection it would wait for itself.
-        if ($this->database->connection((new (MigrationSettings::userModel()))->getConnectionName())->getName() !== $connection->getName()) {
-            throw new LogicException('eraseUser() needs the users model and the principal model on one database connection.');
-        }
-
-        $erased = $connection->transaction(function () use ($connection, $user, $userId, $deleteUser): array {
-            $erased = [];
-
-            $this->erasePrincipals($userId, [], null, false, static function (Principal $principal, array $ownedIds) use (&$erased): void {
-                $erased[] = [$principal, $ownedIds];
-            });
-
-            $deleteUser($user);
-
-            // A soft delete (or no delete) would leave the person's data in
-            // place behind an "erased" audit trail, and a restore would let
-            // forMember() mint a fresh principal past the tombstone (C17).
-            // The raw query ignores soft-delete scopes.
-            if ($connection->table(MigrationSettings::usersTable())->where((new (MigrationSettings::userModel()))->getKeyName(), $userId)->exists()) {
-                throw new LogicException('The user row still exists after the erasure callback; erasure needs a hard delete (forceDelete() on a soft-deleting model).');
-            }
-
-            return $erased;
-        });
-
-        foreach ($erased as [$principal, $ownedIds]) {
-            $this->events->dispatch(new PrincipalDeactivatedEvent($principal, DeactivationReasonEnum::Erased, $ownedIds));
-        }
-    }
-
     /** @internal The fleet eraser shares the directory's configured model and transaction. */
     public function erasureConnection(): Connection
     {
@@ -216,16 +175,14 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * Scrubs principal data while retaining its UUID for the audit and credential foreign keys.
-     * Call within the transaction that owns the erasure. The callback supports the legacy
-     * directory event and is never supplied by the fleet eraser.
+     * Call within the transaction that owns the erasure.
      *
      * @internal
      *
      * @param  list<string>  $publicIds
-     * @param  (Closure(Principal, list<string>): void)|null  $onErased
      * @return array{anonymised: int, tombstones: int}
      */
-    public function erasePrincipals(int|string $userId, array $publicIds, ?string $organisationId, bool $isDryRun, ?Closure $onErased = null): array
+    public function erasePrincipals(int|string $userId, array $publicIds, ?string $organisationId, bool $isDryRun): array
     {
         $principals = $this->subjectPrincipals($userId, $publicIds, $organisationId)->lockForUpdate()->get();
         $principalIds = $principals->modelKeys();
@@ -237,14 +194,8 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         foreach ($principals as $principal) {
-            if (! $this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
-                continue;
-            }
-
-            $anonymised++;
-
-            if (! $isDryRun) {
-                $onErased?->__invoke($principal, $ownedIdsByPrincipal[$principal->id]);
+            if ($this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
+                $anonymised++;
             }
         }
 
@@ -269,20 +220,21 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     }
 
     /**
-     * The principals erasePrincipals() reaches, read without writing: the
-     * subject's own and the ones they own down the chain in full, and the
+     * The person's principals, read without writing: the ones linked to
+     * them by the stored user_id and the ones those own down the chain in full, and the
      * ones they only created as a reference (id, type, when), without that
      * record's data. Each row names its relation to the person; user ids
      * stay out (the export is keyed by public ids), metadata is its JSON text.
+     * Ownership comes only from the stored links, never from ids a caller
+     * supplies: a supplied id could name someone else's principal.
      *
      * @internal The fleet exporter reads what the eraser writes.
      *
-     * @param  list<string>  $publicIds
      * @return list<array<string, scalar|null>>
      */
-    public function exportPrincipals(int|string $userId, array $publicIds, ?string $organisationId): array
+    public function exportPrincipals(int|string $userId, ?string $organisationId): array
     {
-        $principals = $this->subjectPrincipals($userId, $publicIds, $organisationId)->get();
+        $principals = $this->subjectPrincipals($userId, [], $organisationId)->get();
         $principalIds = $principals->modelKeys();
         $ownedIds = array_merge([], ...array_map(fn (string $principalId): array => $this->ownedIds($principalId, $organisationId), $principalIds));
         $rows = [];

@@ -48,7 +48,9 @@ final class AccessExporter
     ) {}
 
     /**
-     * @param  list<string>  $publicIds  the subject's principal and credential UUIDs
+     * @param  list<string>  $publicIds  the subject's principal and credential UUIDs, checked like the
+     *                                   eraser's; they never make a record the person's: ownership
+     *                                   comes from the stored user link only
      * @return array<string, ExportedStore>
      *
      * @throws InvalidArgumentException when the inputs are invalid
@@ -60,7 +62,7 @@ final class AccessExporter
         $schema = $subject->connection->getSchemaBuilder();
         $stores = [
             'principals' => $this->observed($schema->hasTable('principals')
-                ? $this->principals->exportPrincipals($subject->key, $subject->publicIds, $subject->organisationId)
+                ? $this->principals->exportPrincipals($subject->key, $subject->organisationId)
                 : []),
             'user_group_user' => $this->observed($schema->hasTable('user_group_user') ? $this->memberships($subject) : []),
         ];

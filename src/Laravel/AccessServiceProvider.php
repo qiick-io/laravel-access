@@ -282,8 +282,8 @@ final class AccessServiceProvider extends ServiceProvider
     {
         // Exactly one callback. With the default switches it is the
         // first-class callable of GateBefore, so getClosureThis() still
-        // identifies it; see GateBeforeSelector for the externa switches.
-        $this->app->make(Gate::class)->before($this->app->make(GateBeforeSelector::class)->callback());
+        // identifies it.
+        $this->app->make(Gate::class)->before($this->app->make(GateBefore::class)(...));
     }
 
     private function registerOctaneClears(): void

@@ -31,7 +31,7 @@ it('fills nested keys missing from an older published config with the package de
         // A list the product set is its own: never merged with the default by index.
         ->and(config('access.principals.types'))->toBe(['user'])
         ->and(config('access.web_guards'))->toBe(['web', 'filament'])
-        ->and(config('access.gate_shadow'))->toBeFalse();
+        ->and(config('access.trust_api_guard_in_console'))->toBeFalse();
 });
 
 /**
@@ -52,7 +52,6 @@ dataset('invalid_access_config_values', [
     'users table int' => ['access.users_table', 5, 'access.users_table must be null or a non-empty string'],
     'users table empty' => ['access.users_table', '', 'access.users_table must be null or a non-empty string'],
     'member model array' => ['access.group_member_model', ['x'], 'access.group_member_model must be null or a non-empty string'],
-    'log channel bool' => ['access.gate_shadow_log_channel', true, 'access.gate_shadow_log_channel must be null or a non-empty string'],
     'permission enum not an enum' => ['access.permission_enum', stdClass::class, 'access.permission_enum must be a backed enum class name', InvalidArgumentException::class],
     'permission enum interface' => ['access.permission_enum', BackedEnum::class, 'access.permission_enum must be a backed enum class name', InvalidArgumentException::class],
     'permission enum int' => ['access.permission_enum', 3, 'access.permission_enum must be null or a backed enum class'],
@@ -109,7 +108,6 @@ it('accepts the shipped defaults and the documented optional values (F1)', funct
     // ACCESS_PERMISSION_ENUM= in .env reads as an empty string: unset.
     $config->set('access.permission_enum', '');
     $config->set('access.users_table', 'members');
-    $config->set('access.gate_shadow_log_channel', 'stack');
     $config->set('access.principals.model', (new class extends Principal {})::class);
     $config->set('access.principals.organisation_required', true);
     $config->set('access.principals.instance_types', ['instance_service']);
@@ -120,6 +118,29 @@ it('accepts the shipped defaults and the documented optional values (F1)', funct
 
     $config->set('access.permission_enum', null);
     $checks->assertConfigValues($config);
+
+    expect(true)->toBeTrue();
+});
+
+it('refuses a published config that still asks for the removed legacy gate', function (string $key, mixed $value): void {
+    config()->set($key, $value);
+
+    expect(fn () => app(AccessBootChecks::class)->assertNoLegacyGateSwitches(app(ConfigRepository::class)))
+        ->toThrow(RuntimeException::class, "{$key} was removed in 1.0");
+})->with([
+    'package gate off' => ['access.use_package_gate', false],
+    'package gate as an env string' => ['access.use_package_gate', 'false'],
+    'shadow mode on' => ['access.gate_shadow', true],
+]);
+
+it('accepts a published config that keeps the removed gate switches at their old defaults', function (): void {
+    config()->set('access.use_package_gate', true);
+    config()->set('access.gate_shadow', false);
+
+    app(AccessBootChecks::class)->assertNoLegacyGateSwitches(app(ConfigRepository::class));
+    config()->set('access.use_package_gate', null);
+    config()->set('access.gate_shadow', null);
+    app(AccessBootChecks::class)->assertNoLegacyGateSwitches(app(ConfigRepository::class));
 
     expect(true)->toBeTrue();
 });

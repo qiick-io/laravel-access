@@ -33,8 +33,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name and `external_id` can be used again. The `create_` migrations
   changed: a beta database needs `migrate:fresh` (see
   [UPGRADING.md](UPGRADING.md#unreleased)).
-- The 2026-11-29 renames shipped without aliases, so nothing deprecated
-  remains to remove before 1.0.
+- The 2026-11-29 renames shipped without aliases.
+
+### Removed
+
+- **Breaking:** nothing deprecated ships in 1.0. `PrincipalDirectory::eraseUser()`
+  is removed (users are deleted through the product's erasure orchestrator,
+  which runs `AccessEraser`), and so is the externa compatibility gate:
+  `Contracts\LegacyGateBeforeContract` and the config keys
+  `access.use_package_gate`, `access.gate_shadow` and
+  `access.gate_shadow_log_channel`. A published config that still asks for
+  the legacy gate stops the boot. See [UPGRADING.md](UPGRADING.md#unreleased).
 - **Breaking:** `SuperAdminGuard` no longer takes a `DatabaseManager`; it
   runs its transaction on the connection of `ActiveUsersContract::query()`.
   See [UPGRADING.md](UPGRADING.md#unreleased).
@@ -67,7 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Export\AccessExporter`: the GDPR Art. 15 / 20 export (fleet F37) of one
   person's principals, group memberships and direct Spatie grants, from the
-  stores `AccessEraser` writes, with the same arguments and scope.
+  stores `AccessEraser` writes, in the same organisation scope. Supplied
+  public ids never make a record the person's.
 - Group memberships can schedule access with a nullable `starts_at`.
   Existing beta databases need the column before upgrading. See
   [UPGRADING.md](UPGRADING.md#unreleased).

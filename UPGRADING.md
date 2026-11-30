@@ -10,23 +10,94 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
-### Fresh database for the 1.0 schema
+### Nothing deprecated ships in 1.0
+
+- `PrincipalDirectory::eraseUser()` is removed. Delete users only through the
+  product's erasure orchestrator, which runs `Erasure\AccessEraser` (it
+  erases and unlinks the principals) before it hard-deletes the user row.
+  `UserHasPrincipalsException` still refuses an Eloquent hard delete of a
+  user who has principals.
+- The externa compatibility gate is removed: `Contracts\LegacyGateBeforeContract`
+  and the config keys `access.use_package_gate`, `access.gate_shadow` and
+  `access.gate_shadow_log_channel` (env `ACCESS_USE_PACKAGE_GATE`,
+  `ACCESS_GATE_SHADOW`, `ACCESS_GATE_SHADOW_LOG_CHANNEL`). `GateBefore` is
+  always the one `Gate::before`. Delete the three keys from a published
+  `config/access.php`: one left at its old default is ignored, one that asks
+  for the legacy gate (`use_package_gate` not `true`, `gate_shadow` not
+  `false`) stops the boot.
+
+### The 1.0 schema
 
 The `create_` migrations of the group and principal tables changed before
-the freeze: every date column is `dateTime` (MySQL `TIMESTAMP` ends in 2038),
-and `user_groups` has a stored `deletion_key` that both unique keys end with,
-so a soft-deleted group no longer reserves its name or `external_id`. A
-database migrated with a beta needs `php artisan migrate:fresh --seed` (local
-data is disposable before 1.0). A product that owns these tables (migration
-switches off) may keep its own shape: `Testing\AssertsGroupTablesSchema`
-accepts the unique keys with or without `deletion_key`.
+the freeze:
+
+- every date column of `user_groups`, `user_group_user`, `user_group_role`
+  and `principals` is `dateTime` (MySQL `TIMESTAMP` ends in 2038);
+- `user_groups` has a stored `deletion_key` (`''` while a group is active,
+  its `public_id` once soft-deleted), and both unique keys end with it, so a
+  soft-deleted group no longer reserves its name or `external_id`.
+
+Beta adopters run `php artisan migrate:fresh --seed` (local data is
+disposable before 1.0), or keep their data with an application migration run
+after the package upgrade, on a database that already has the beta.3 columns
+(see the beta.3 notes below for those). On MySQL and MariaDB, run it with the
+connection's time zone at UTC (`'timezone' => '+00:00'`), so the `TIMESTAMP`
+values convert unchanged. SQLite cannot add a stored generated column: use
+`migrate:fresh` there.
+
+```php
+$publicIdText = match (DB::connection()->getDriverName()) {
+    'pgsql' => 'public_id::text',
+    default => 'CAST(public_id AS CHAR(36))',
+};
+
+Schema::table('user_groups', function (Blueprint $table) use ($publicIdText): void {
+    if (! Schema::hasColumn('user_groups', 'deletion_key')) {
+        $table->string('deletion_key', 36)->storedAs("CASE WHEN deleted_at IS NULL THEN '' ELSE {$publicIdText} END");
+    }
+});
+
+// Both unique keys end with deletion_key; the index names stay the same.
+Schema::table('user_groups', function (Blueprint $table): void {
+    $table->dropUnique('user_groups_organisation_name_unique');
+    $table->dropUnique('user_groups_organisation_source_external_unique');
+    $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
+    $table->unique(['organisation_key', 'source', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
+});
+
+// PostgreSQL already stores both as timestamp(0) without time zone.
+if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+    $dateColumns = [
+        'user_groups' => ['created_at', 'updated_at', 'deleted_at'],
+        'user_group_user' => ['created_at', 'updated_at'],
+        'user_group_role' => ['created_at', 'updated_at'],
+        'principals' => ['deactivated_at', 'created_at', 'updated_at'],
+    ];
+
+    foreach ($dateColumns as $tableName => $columns) {
+        Schema::table($tableName, function (Blueprint $table) use ($columns): void {
+            foreach ($columns as $column) {
+                $table->dateTime($column)->nullable()->change();
+            }
+        });
+    }
+}
+```
+
+A product that owns these tables (migration switches off) may keep its own
+shape: `Testing\AssertsGroupTablesSchema` accepts the unique keys with or
+without `deletion_key`.
 
 ### Export
 
-`Export\AccessExporter::export($userId, $userPublicId, $publicIds,
-$organisationId)` returns this package's part of a person's data export. The
-product's export orchestrator calls it with the arguments it passes to
-`AccessEraser::erase()` and merges it with the other packages' exports.
+`Export\AccessExporter::export($userId, $userPublicId, $publicIds = [],
+$organisationId = null)` returns this package's part of a person's data
+export. It takes no mode and no free-text identifiers. `$publicIds` are
+checked like the eraser's but never make a record the person's: principals
+belong to the person through their stored user link only, so passing ids
+cannot export someone else's data. The product's export orchestrator calls
+it with the person's ids and organisation scope and merges the result with
+the other packages' exports.
 
 ### SuperAdminGuard constructor
 
@@ -87,7 +158,7 @@ enough), then clear the config and route caches.
 | `Contracts\ApiActorScopeCheck` | `Contracts\ApiActorScopeCheckContract` |
 | `Contracts\AuthorizationResponder` | `Contracts\AuthorizationResponderContract` |
 | `Contracts\GroupRoleSource` | `Contracts\GroupRoleSourceContract` |
-| `Contracts\LegacyGateBefore` | `Contracts\LegacyGateBeforeContract` |
+| `Contracts\LegacyGateBefore` | removed (see "Nothing deprecated ships in 1.0") |
 | `Contracts\ListsAllGroupRoles` | `Contracts\ListsAllGroupRolesContract` |
 | `Contracts\PermissionVocabulary` | `Contracts\PermissionVocabularyContract` |
 | `Contracts\RoleCatalog` | `Contracts\RoleCatalogContract` |
@@ -136,7 +207,8 @@ columns. This is schema only: nothing reads them before 1.0.
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`)
   so `'abc'` and `'abc '` stay distinct as on SQLite and PostgreSQL.
 - The unique index `user_groups_organisation_source_external_unique` on
-  (`organisation_key`, `source`, `external_id`).
+  (`organisation_key`, `source`, `external_id`, `deletion_key`) (see "The 1.0
+  schema").
 - `user_group_user.source`: string(16), nullable.
 - `user_group_user.granted_by`: nullable, indexed, foreign key to the users
   table with `ON DELETE SET NULL`.
@@ -162,9 +234,8 @@ Schema::table('user_groups', function (Blueprint $table): void {
         $table->string('external_id')->nullable()->collation('utf8mb4_0900_bin');
     }
 
-    if (! Schema::hasIndex('user_groups', 'user_groups_organisation_source_external_unique')) {
-        $table->unique(['organisation_key', 'source', 'external_id'], 'user_groups_organisation_source_external_unique');
-    }
+    // The unique key on the identity-provider columns: see "The 1.0 schema"
+    // above, which creates it with deletion_key.
 });
 
 Schema::table('user_group_user', function (Blueprint $table): void {

@@ -36,7 +36,6 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `ApiActorScopeCheckContract` (interface)
 - `AuthorizationResponderContract` (interface)
 - `GroupRoleSourceContract` (interface)
-- `LegacyGateBeforeContract` (interface)
 - `ListsAllGroupRolesContract` (interface)
 - `PermissionVocabularyContract` (interface)
 - `RoleCatalogContract` (interface)
@@ -119,14 +118,14 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 These rules are part of the contract, not implementation details; each has a
 test named in [security-checklist.md](security-checklist.md).
 
-- **`Gate::before` order**, with the default switches:
+- **`Gate::before` order**:
   no user → abstain; a bound actor that is not the Gate user → abstain; an
   API actor → abstain; a Policy-backed ability → abstain;
   super-admin → grant; a vocabulary permission with **no arguments** that
   the resolver grants → grant; otherwise abstain. It never returns `false`.
-  With `access.use_package_gate = false` (externa, until v2) the product's
-  `LegacyGateBeforeContract` is the one registered callback instead; with
-  `access.gate_shadow` the other one also runs and only logs.
+  `GateBefore` is the one registered callback; the externa compatibility
+  switches were removed before 1.0, and a published config that still sets
+  them to a non-default value stops the boot.
 - **Super-admin stands alone** (decision
   [2026-11-26](decisions/2026-11-26-super-admin-key-ceiling.md), Excubia
   #474). `isSuperAdmin()` is false for a holder of super-admin and any other
@@ -173,18 +172,18 @@ test named in [security-checklist.md](security-checklist.md).
   Erasure itself anonymises the row and clears that link. `isActive()` follows at
   most eight principals, the subject included.
 - **Export (F37):** `Export\AccessExporter::export($userId, $userPublicId,
-  $publicIds = [], $organisationId = null)` takes the eraser's arguments
-  (without mode and free-text identifiers) and reads the stores
-  `AccessEraser` writes, with the same organisation scope. It returns
+  $publicIds = [], $organisationId = null)` reads the stores `AccessEraser`
+  writes, in the same organisation scope. `$publicIds` are checked like the
+  eraser's but never make a record the person's: principals belong to the
+  person through their stored user link only. It returns
   `store => {basis, rows}` with `basis` `observed` for every store, rows of
   JSON scalars, dates in RFC 3339 UTC, and no other person's user id. Records
   that belong to the person are exported in full; records they only acted on
   for someone else (a principal they created, a membership they granted) are
   references: public id, what they did, when. No store holds a secret. It
   writes and logs nothing.
-- **`PrincipalDirectory::eraseUser()`** is deprecated and stays until 2.0:
-  products erase users through their erasure orchestrator, which calls
-  `Erasure\AccessEraser`.
+- **User deletion** goes only through the product's erasure orchestrator,
+  which calls `Erasure\AccessEraser`; `1.0.0` ships nothing deprecated.
 - **Boot fails closed** on a missing required binding, Spatie's
   permission check method on or its events off, an unclassified
   guard, a connection that reports another name, an Eloquent group member
@@ -212,14 +211,9 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `user_group_user.granted_by`, `principals.user_id` and `principals.created_by`, and for the erasure check |
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
 | `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
-| `access.use_package_gate` | `ACCESS_USE_PACKAGE_GATE`, `true` | Externa only, removed in v2: `false` lets `LegacyGateBeforeContract` decide |
-| `access.gate_shadow` | `ACCESS_GATE_SHADOW`, `false` | Externa only, removed in v2: also run the other callback and log disagreements |
-| `access.gate_shadow_log_channel` | `ACCESS_GATE_SHADOW_LOG_CHANNEL`, null (default channel) | Externa only, removed in v2: the shadow log channel |
 
 Environment variables: `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` (both
-comma-separated), `ACCESS_PERMISSION_ENUM`, and, for externa until v2,
-`ACCESS_USE_PACKAGE_GATE`, `ACCESS_GATE_SHADOW` and
-`ACCESS_GATE_SHADOW_LOG_CHANNEL`.
+comma-separated) and `ACCESS_PERMISSION_ENUM`.
 
 ## Commands
 
@@ -252,8 +246,8 @@ themselves (see [adoption.md](adoption.md)).
 | Type | When |
 | --- | --- |
 | `Events\PrincipalCreatedEvent` | After commit: a new principal row was created by `forMember`, `createService` or `instance` (not when an existing one is returned); a rolled-back creation never reaches a listener |
-| `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call and once per principal `eraseUser()` erases. `deactivate()` preserves an inactive principal's stored reason. `markErased()` records `Erased` while retaining the user link and the original cutoff. `ownedIds` lists all directly and transitively owned principals so a listener can revoke their keys too. |
-| `Principals\UserHasPrincipalsException` | An Eloquent hard delete of a user with principals outside `eraseUser()`; other deletes fail on the restrict foreign key |
+| `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call `deactivate()` preserves an inactive principal's stored reason. `markErased()` records `Erased` while retaining the user link and the original cutoff. `ownedIds` lists all directly and transitively owned principals so a listener can revoke their keys too. |
+| `Principals\UserHasPrincipalsException` | An Eloquent hard delete of a user who still has principals (erase them first through `AccessEraser`); other deletes fail on the restrict foreign key |
 
 Other refusals use PHP's own exceptions: `InvalidArgumentException` for a
 wrong argument (an unknown principal type, an owner in another organisation),

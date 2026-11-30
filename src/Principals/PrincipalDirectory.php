@@ -77,27 +77,6 @@ interface PrincipalDirectory
     public function deactivate(Principal $principal, DeactivationReasonEnum $reason): void;
 
     /**
-     * GDPR erasure of a user, in one transaction: every principal of the user
-     * becomes an `erased` tombstone (user unlinked, name anonymised), the
-     * principals it owns are deactivated, then $deleteUser deletes the user
-     * row with a hard delete (forceDelete() on a soft-deleting model).
-     * principals.user_id is ON DELETE RESTRICT, so this is the only way a user
-     * with principals can be deleted. PrincipalDeactivatedEvent is dispatched per
-     * erased principal after the commit.
-     * The fleet eraser shares the principal scrub and lets the product's
-     * orchestrator own the user deletion and completion event.
-     *
-     * @param  \Closure(Authenticatable): void  $deleteUser  the product's hard user deletion
-     *
-     * @throws \LogicException when the user row still exists afterwards (everything is rolled back)
-     *
-     * @deprecated 1.0.0 removed in 2.0.0: products delete users only through
-     *             their erasure orchestrator, which runs Erasure\AccessEraser
-     *             (fleet erasure decision 2026-11-24).
-     */
-    public function eraseUser(Authenticatable $user, \Closure $deleteUser): void;
-
-    /**
      * Not deactivated, not expired, a `user` principal still has its user, and
      * every owner up the chain is active too. Never cached.
      */

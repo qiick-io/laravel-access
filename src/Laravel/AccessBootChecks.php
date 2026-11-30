@@ -12,7 +12,6 @@ use InvalidArgumentException;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\AuthorizationResponderContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
-use Qiick\Access\Contracts\LegacyGateBeforeContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
@@ -44,7 +43,7 @@ final class AccessBootChecks
         $this->assertSpatiePermissionCheckMethodDisabled($config);
         $this->assertSpatieEventsEnabled($config);
         $this->assertEveryGuardClassified($config);
-        $this->assertGateSelection($config);
+        $this->assertNoLegacyGateSwitches($config);
         $this->assertConnectionNamesMatchTheirKeys($config);
     }
 
@@ -165,7 +164,7 @@ final class AccessBootChecks
             throw new RuntimeException("access.group_member_model must be null or an existing class, got [{$memberModel}].");
         }
 
-        foreach (['users_table', 'group_member_model', 'gate_shadow_log_channel'] as $key) {
+        foreach (['users_table', 'group_member_model'] as $key) {
             $value = $config->get("access.{$key}");
 
             if ($value !== null && (! is_string($value) || $value === '')) {
@@ -222,27 +221,22 @@ final class AccessBootChecks
     }
 
     /**
-     * The gate compatibility switches must be real booleans, as for
-     * register_permission_check_method: an env string such as "false" would
-     * otherwise read as a different gate than the one the product meant. The
-     * legacy callback must be bound whenever it decides or is shadowed.
+     * The externa compatibility switches (access.use_package_gate,
+     * access.gate_shadow) were removed in 1.0: GateBefore always decides. A
+     * published config that still asks for the legacy gate would silently
+     * get the package gate instead, so boot fails; one that keeps the old
+     * defaults changes nothing and passes.
      *
-     * @throws RuntimeException naming the non-boolean switch or the missing binding
+     * @throws RuntimeException when a removed switch asks for the legacy gate
      */
-    public function assertGateSelection(ConfigRepository $config): void
+    public function assertNoLegacyGateSwitches(ConfigRepository $config): void
     {
         foreach (['access.use_package_gate' => true, 'access.gate_shadow' => false] as $key => $default) {
-            if (! is_bool($config->get($key, $default))) {
-                throw new RuntimeException("{$key} must be a boolean.");
+            $value = $config->get($key);
+
+            if ($value !== null && $value !== $default) {
+                throw new RuntimeException("{$key} was removed in 1.0: GateBefore always decides. Delete it from config/access.php; see UPGRADING.md.");
             }
-        }
-
-        $isLegacyGateUsed = $config->get('access.use_package_gate', true) === false || $config->get('access.gate_shadow', false) === true;
-
-        if ($isLegacyGateUsed && ! $this->app->bound(LegacyGateBeforeContract::class)) {
-            throw new RuntimeException(
-                'access.use_package_gate = false or access.gate_shadow = true requires ['.LegacyGateBeforeContract::class.'] to be bound before boot.',
-            );
         }
     }
 
