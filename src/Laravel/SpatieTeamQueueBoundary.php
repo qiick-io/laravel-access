@@ -60,7 +60,7 @@ final class SpatieTeamQueueBoundary
 
     public function isAsyncConnection(string $connectionName): bool
     {
-        return $connectionName !== 'sync';
+        return QueueConnectionSettings::isAsync($connectionName);
     }
 
     private function currentTeamId(): string|int|null

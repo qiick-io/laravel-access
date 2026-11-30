@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
@@ -60,6 +61,23 @@ it('restores the request API actor when a job runs on the sync queue connection'
         ->and(CaptureActorJob::$captures[0]['uuid'])->toBe('sync-conn-cred')
         ->and(AccessContext::current()?->credentialUuid)->toBe('sync-conn-cred')
         ->and(app(ActorResolverContract::class)->current()->isApiActor())->toBeTrue();
+});
+
+it('restores the request API actor after a job on the deferred connection runs', function (): void {
+    config()->set('queue.connections.deferred', ['driver' => 'deferred']);
+    config()->set('queue.default', 'deferred');
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'deferred-cred'));
+
+    CaptureActorJob::dispatch();
+
+    expect(CaptureActorJob::$captures)->toBeEmpty();
+
+    // What Laravel runs after the response is sent, in the same process.
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect(CaptureActorJob::$captures)->toHaveCount(1)
+        ->and(CaptureActorJob::$captures[0]['uuid'])->toBe('deferred-cred')
+        ->and(AccessContext::current()?->credentialUuid)->toBe('deferred-cred');
 });
 
 it('restores the request API actor when CarriesActorContext middleware is used', function (): void {

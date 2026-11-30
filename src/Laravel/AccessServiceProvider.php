@@ -200,7 +200,6 @@ final class AccessServiceProvider extends ServiceProvider
             return new SuperAdminGuard(
                 $app->make(EffectivePermissionResolver::class),
                 $app->make(ActiveUsersContract::class),
-                $app->make(DatabaseManager::class),
             );
         });
     }

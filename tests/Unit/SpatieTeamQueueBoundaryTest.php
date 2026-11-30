@@ -59,6 +59,20 @@ it('treats only the sync connection as nested', function (): void {
         ->and($boundary->isAsyncConnection('database'))->toBeTrue();
 });
 
+it('restores the request team after a job on a renamed sync connection', function (): void {
+    config(['queue.connections.inline' => ['driver' => 'sync']]);
+    $boundary = app(SpatieTeamQueueBoundary::class);
+    $registrar = app(PermissionRegistrar::class);
+    $registrar->setPermissionsTeamId('outer');
+
+    $boundary->begin('inline');
+    expect($registrar->getPermissionsTeamId())->toBe('outer');
+    $registrar->setPermissionsTeamId('inner');
+    $boundary->end('inline');
+
+    expect($registrar->getPermissionsTeamId())->toBe('outer');
+});
+
 it('does not restore a sync-saved team when ending an async job', function (): void {
     $boundary = app(SpatieTeamQueueBoundary::class);
     $registrar = app(PermissionRegistrar::class);

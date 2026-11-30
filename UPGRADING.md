@@ -10,6 +10,50 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### SuperAdminGuard constructor
+
+`SuperAdminGuard` drops its third argument (`DatabaseManager`): the guard now
+transacts on the connection of `ActiveUsersContract::query()`. Products that
+resolve it from the container need no change; code that calls
+`new SuperAdminGuard($resolver, $activeUsers, $database)` drops `$database`.
+
+`wouldLeaveNoActiveSuperAdmin($change, $lock = null, $authorize = null, $attempts = 1)`
+now owns its transaction and throws a `LogicException`, before any callback
+runs, when it is called inside a transaction on the active users'
+connection, or when that connection's primary runs PostgreSQL REPEATABLE
+READ or READ UNCOMMITTED. Keep the PostgreSQL default READ COMMITTED or use
+SERIALIZABLE, and write every super-admin demotion on the active users'
+connection, through the guard.
+
+A product that wrapped the guard in its own retryable transaction (lock the
+rows the write hangs on, lock the users, re-authorise, then call the guard)
+splits that work: the locks go into `$lock`, the re-authorisation into
+`$authorize`, and its retry count into `$attempts`. The guard runs `$lock`,
+then locks every active user and their roles, then `$authorize`, then the
+change:
+
+```php
+// Before
+DB::transaction(function () use ($user, $actor): void {
+    $this->lockUsers([$user->id]);
+    Gate::forUser($actor)->authorize('delete', $user);
+    $guard->wouldLeaveNoActiveSuperAdmin(fn () => $this->delete($user));
+}, 3);
+
+// After
+$guard->wouldLeaveNoActiveSuperAdmin(
+    change: fn () => $this->delete($user),
+    lock: fn () => $this->lockUsers([$user->id]),
+    authorize: fn () => Gate::forUser($actor)->authorize('delete', $user),
+    attempts: 3,
+);
+```
+
+`$lock` uses locking reads only (`lockForUpdate()`): a plain read there fixes
+the InnoDB snapshot before the guard's locks, and the recount could miss a
+demotion committed while it waited. No callback keeps state across
+attempts.
+
 ### Role suffixes and clearer names
 
 Every public type now ends with its role suffix. Nothing else changed: config

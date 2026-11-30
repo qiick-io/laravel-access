@@ -192,6 +192,27 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
     }
 
     /**
+     * Locks the user's memberships with a locking read, so SuperAdminGuard's
+     * recount waits for a membership change in flight and then sees it, even
+     * where a plain read would use an older snapshot. Only a member on the
+     * group tables' connection has memberships, so the lock is taken in the
+     * transaction that recounts.
+     *
+     * @internal
+     */
+    public function lockMembershipsOf(Authenticatable $user): void
+    {
+        $groupConnectionName = $this->database->getDefaultConnection();
+
+        if (! $this->isGroupMember($user, $groupConnectionName)) {
+            return;
+        }
+
+        $this->database->connection($groupConnectionName)->table('user_group_user')
+            ->where('user_id', $user->getAuthIdentifier())->lockForUpdate()->get();
+    }
+
+    /**
      * user_group_user.user_id holds ids of the member model's table on the
      * group tables' connection (the default one). Membership counts only for
      * exactly that class (an STI product configures the subclass) on exactly

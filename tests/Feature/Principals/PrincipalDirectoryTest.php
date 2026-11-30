@@ -467,6 +467,30 @@ it('deactivates owned principals once even when ownership loops back', function 
     Event::assertDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->ownedIds === [$second->id]);
 });
 
+it('reports the stored reason when the principal was already deactivated', function (): void {
+    migratePrincipals();
+    Event::fake([PrincipalDeactivatedEvent::class]);
+    $principal = directory()->createService('agent', null, 'Agent');
+    directory()->deactivate($principal, DeactivationReasonEnum::Admin);
+
+    directory()->deactivate($principal, DeactivationReasonEnum::OwnerDeactivated);
+
+    expect(Principal::query()->findOrFail($principal->id)->deactivation_reason)->toBe(DeactivationReasonEnum::Admin)
+        ->and(Event::dispatched(PrincipalDeactivatedEvent::class)->map(fn (array $arguments): DeactivationReasonEnum => $arguments[0]->reason)->all())
+        ->toBe([DeactivationReasonEnum::Admin, DeactivationReasonEnum::Admin]);
+});
+
+it('falls back to the requested reason when a deactivated row stores none', function (): void {
+    migratePrincipals();
+    Event::fake([PrincipalDeactivatedEvent::class]);
+    $principal = directory()->createService('agent', null, 'Agent');
+    DB::table('principals')->where('id', $principal->id)->update(['deactivated_at' => now()]);
+
+    directory()->deactivate($principal, DeactivationReasonEnum::Admin);
+
+    Event::assertDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->reason === DeactivationReasonEnum::Admin);
+});
+
 it('excludes expired principals from the active scope', function (): void {
     migratePrincipals();
     $expired = directory()->createService('service', null, 'Expired');

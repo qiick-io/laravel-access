@@ -26,6 +26,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The migrations publish under the fleet tag `access-migrations`. The two
   migration switches stay, as a written exception to the fleet's single
   `migrations.load` (docs/decisions/2026-11-29-migration-switches.md) (#94).
+- **Breaking:** `SuperAdminGuard` no longer takes a `DatabaseManager`; it
+  runs its transaction on the connection of `ActiveUsersContract::query()`.
+  See [UPGRADING.md](UPGRADING.md#unreleased).
+
+### Fixed
+
+- `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks, recounts and
+  rolls back on the active users' connection, so a change on a non-default
+  users connection is undone when it would leave no super-admin.
+- `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks each active user's
+  role pivots and package group memberships before its recount reads them,
+  and refuses (`LogicException`, before any callback runs) to run inside a
+  transaction it did not open or at an isolation level whose snapshot can
+  predate its locks (PostgreSQL REPEATABLE READ, READ UNCOMMITTED, read on
+  the primary): there, two pivot-only demotions could both commit and leave
+  no super-admin. It now owns the transaction: an optional `$lock` callback
+  takes the caller's locks (locking reads only) first, the guard then locks
+  the active users and their roles, an optional `$authorize` callback
+  re-authorises against that locked state, and `$attempts` retries the whole
+  transaction after a deadlock.
+- The actor stamp and the Spatie team boundary treat a queue connection as
+  in-process by its driver (`sync`, `deferred`, `background`), not by the
+  name `sync`, so a deferred job restores the request actor and team.
+- `PrincipalDeactivatedEvent` carries the stored reason when the principal
+  was already deactivated, not the reason of the no-op call.
+- A team-local role cannot take the reserved super-admin name in another
+  letter case.
 
 ### Added
 
