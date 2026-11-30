@@ -10,6 +10,13 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### SuperAdminGuard constructor
+
+`SuperAdminGuard` drops its third argument (`DatabaseManager`): the guard now
+transacts on the connection of `ActiveUsersContract::query()`. Products that
+resolve it from the container need no change; code that calls
+`new SuperAdminGuard($resolver, $activeUsers, $database)` drops `$database`.
+
 ### Role suffixes and clearer names
 
 Every public type now ends with its role suffix. Nothing else changed: config

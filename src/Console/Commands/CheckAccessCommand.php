@@ -91,19 +91,45 @@ final class CheckAccessCommand extends Command
             }
         }
 
-        // Required when the package migrates them or its own source reads
-        // them (Externa 1.x owns the same tables with the migrations off);
-        // a product GroupRoleSourceContract keeps its own store.
         $hasPackageGroupSource = $this->readsPackageGroupTables();
+        $tables = [...$tables, ...$this->packageTables($config, $hasPackageGroupSource)];
+
+        return [...$problems, ...$this->schemaProblems($database, $tables, $hasPackageGroupSource)];
+    }
+
+    /**
+     * Group tables are required when the package migrates them or its own
+     * source reads them (Externa 1.x owns the same tables with the migrations
+     * off); a product GroupRoleSourceContract keeps its own store.
+     *
+     * @return list<string>
+     */
+    private function packageTables(ConfigRepository $config, bool $hasPackageGroupSource): array
+    {
+        $tables = [];
 
         if ($config->get('access.migrations.groups') === true || $hasPackageGroupSource) {
-            $tables = [...$tables, 'user_groups', 'user_group_user', 'user_group_role'];
+            $tables = ['user_groups', 'user_group_user', 'user_group_role'];
         }
 
         // The provider's default: the principals migration loads unless switched off.
         if ($config->get('access.migrations.principals', true) === true) {
             $tables[] = 'principals';
         }
+
+        return $tables;
+    }
+
+    /**
+     * Missing tables and columns on the default connection, or one problem
+     * when that connection is unreachable.
+     *
+     * @param  list<string>  $tables
+     * @return list<string>
+     */
+    private function schemaProblems(DatabaseManager $database, array $tables, bool $hasPackageGroupSource): array
+    {
+        $problems = [];
 
         try {
             $connection = $database->connection();

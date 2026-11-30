@@ -22,9 +22,10 @@ use Qiick\Access\Tests\Support\PermissionedFakeUser;
 use Qiick\Access\Tests\Support\StaleRoleSuperAdmin;
 use Spatie\Permission\PermissionRegistrar;
 
-function activeUsersReturning(array $users): ActiveUsersContract
+function activeUsersReturning(array $users, ?string $connectionName = null): ActiveUsersContract
 {
     $builder = Mockery::mock(Builder::class);
+    $builder->shouldReceive('getConnection')->andReturn(DB::connection($connectionName));
     $builder->shouldReceive('lockForUpdate')->andReturnSelf();
     $builder->shouldReceive('get')->andReturn(collect($users));
     $builder->shouldReceive('cursor')->andReturnUsing(static function () use ($users): Generator {
@@ -70,7 +71,7 @@ function resolverForGuardUsers(): EffectivePermissionResolver
 it('allows only a super-admin actor to manage super-admins', function (): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
     $member = new PermissionedFakeUser(2, ['member']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]));
 
     expect($guard->canManageSuperAdmins($admin))->toBeTrue()
         ->and($guard->canManageSuperAdmins($member))->toBeFalse()
@@ -80,7 +81,7 @@ it('allows only a super-admin actor to manage super-admins', function (): void {
 it('protects a super-admin target from a non-super-admin actor', function (): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
     $member = new PermissionedFakeUser(2, ['member']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]));
 
     expect($guard->isProtectedFrom($member, $admin))->toBeTrue()
         ->and($guard->isProtectedFrom($admin, $admin))->toBeFalse()
@@ -89,7 +90,7 @@ it('protects a super-admin target from a non-super-admin actor', function (): vo
 
 it('protects a super-admin target from an API actor whose owner is a super-admin', function (ActorKindEnum $kind): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]));
     AccessContext::enter(new ActorContextData($kind, $admin));
 
     expect($guard->canManageSuperAdmins($admin))->toBeFalse()
@@ -98,7 +99,7 @@ it('protects a super-admin target from an API actor whose owner is a super-admin
 
 it('honours the API guard signal even without a bound API context', function (): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]));
     config(['access.api_guards' => ['token'], 'auth.defaults.guard' => 'token']);
     TrustApiGuardInConsole::enable();
 
@@ -111,7 +112,7 @@ it('honours the API guard signal even without a bound API context', function ():
 
 it('refuses super-admin authority when a different user is bound to the actor', function (): void {
     $admin = new PermissionedFakeUser(1, ['super-admin']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]));
     AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, new PermissionedFakeUser(2)));
 
     expect($guard->canManageSuperAdmins($admin))->toBeFalse();
@@ -127,7 +128,7 @@ it('rolls back and reports when a change would leave no active super-admin', fun
     });
 
     $admin = new PermissionedFakeUser(1, ['super-admin']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]));
 
     $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function () use ($admin): void {
         DB::table('super_admin_guard_probe')->insert(['name' => 'demoted']);
@@ -140,6 +141,28 @@ it('rolls back and reports when a change would leave no active super-admin', fun
     Schema::drop('super_admin_guard_probe');
 });
 
+it('rolls back on the connection of the active users, not the default one', function (): void {
+    config(['database.connections.guard_users' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']]);
+    Schema::connection('guard_users')->create('super_admin_guard_probe', function (Blueprint $table): void {
+        $table->string('name')->primary();
+    });
+
+    $admin = new PermissionedFakeUser(1, ['super-admin']);
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin], 'guard_users'));
+
+    $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function () use ($admin): void {
+        expect(DB::connection('guard_users')->transactionLevel())->toBe(1)
+            ->and(DB::transactionLevel())->toBe(0);
+        DB::connection('guard_users')->table('super_admin_guard_probe')->insert(['name' => 'demoted']);
+        $admin->setRoleNames([]);
+    });
+
+    expect($wouldLeave)->toBeTrue()
+        ->and(DB::connection('guard_users')->table('super_admin_guard_probe')->count())->toBe(0);
+
+    DB::purge('guard_users');
+});
+
 it('commits when at least one active super-admin remains', function (): void {
     Schema::create('super_admin_guard_probe', function (Blueprint $table): void {
         $table->string('name')->primary();
@@ -147,7 +170,7 @@ it('commits when at least one active super-admin remains', function (): void {
 
     $admin = new PermissionedFakeUser(1, ['super-admin']);
     $other = new PermissionedFakeUser(2, ['super-admin']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin, $other]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin, $other]));
 
     $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function () use ($admin): void {
         DB::table('super_admin_guard_probe')->insert(['name' => 'kept']);
@@ -163,7 +186,7 @@ it('commits when at least one active super-admin remains', function (): void {
 
 it('does not refuse when there was never an active super-admin', function (): void {
     $member = new FakeAuthenticatable(3);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$member]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$member]));
 
     $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function (): void {});
 
@@ -176,7 +199,7 @@ it('re-throws after rolling back when the change fails', function (): void {
     });
 
     $admin = new PermissionedFakeUser(1, ['super-admin']);
-    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]), app('db'));
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$admin]));
 
     expect(fn () => $guard->wouldLeaveNoActiveSuperAdmin(static function (): void {
         DB::table('super_admin_guard_probe')->insert(['name' => 'failed']);
@@ -226,7 +249,7 @@ it('detects a demotion when Spatie role names were warmed before the change', fu
     $resolver = resolverForGuardUsers();
     expect($resolver->isSuperAdmin($admin))->toBeTrue();
 
-    $guard = new SuperAdminGuard($resolver, activeUsersReturning([$admin]), app('db'));
+    $guard = new SuperAdminGuard($resolver, activeUsersReturning([$admin]));
 
     $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function () use ($admin): void {
         DB::table('super_admin_guard_probe')->insert(['name' => 'stale-demote']);

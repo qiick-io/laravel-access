@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Qiick\Access;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Database\DatabaseManager;
 use Illuminate\Support\Collection;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
@@ -21,8 +20,9 @@ use Throwable;
  * with {@see TwoFactorPolicyContract::hasUsableFactor()}.
  *
  * `wouldLeaveNoActiveSuperAdmin` takes `SELECT … FOR UPDATE` locks on the
- * active-user set so concurrent demotions cannot both commit to zero, and
- * recounts from the database with resolver/relation caches cleared.
+ * active-user set, in a transaction on that set's connection, so concurrent
+ * demotions cannot both commit to zero, and recounts from the database with
+ * resolver/relation caches cleared.
  *
  * @api
  */
@@ -31,7 +31,6 @@ final class SuperAdminGuard
     public function __construct(
         private readonly EffectivePermissionResolver $resolver,
         private readonly ActiveUsersContract $activeUsers,
-        private readonly DatabaseManager $database,
     ) {}
 
     public function canManageSuperAdmins(?Authenticatable $actor): bool
@@ -56,7 +55,9 @@ final class SuperAdminGuard
      */
     public function wouldLeaveNoActiveSuperAdmin(callable $change): bool
     {
-        $connection = $this->database->connection();
+        // The connection the active users are locked and recounted on, so the
+        // rollback undoes the change where those rows live.
+        $connection = $this->activeUsers->query()->getConnection();
         $connection->beginTransaction();
 
         try {

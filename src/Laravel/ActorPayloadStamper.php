@@ -91,6 +91,6 @@ final class ActorPayloadStamper
 
     public function isAsyncConnection(string $connectionName): bool
     {
-        return $connectionName !== 'sync';
+        return QueueConnectionSettings::isAsync($connectionName);
     }
 }

@@ -161,7 +161,11 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             return $this->deactivateOwned($principal->id);
         });
 
-        $this->events->dispatch(new PrincipalDeactivatedEvent($principal->refresh(), $reason, $ownedIds));
+        $principal->refresh();
+
+        // The guarded update is a no-op on an already deactivated row, so the
+        // event reports the reason that is stored, not the one requested.
+        $this->events->dispatch(new PrincipalDeactivatedEvent($principal, $principal->deactivation_reason ?? $reason, $ownedIds));
     }
 
     public function eraseUser(Authenticatable $user, Closure $deleteUser): void

@@ -83,6 +83,18 @@ it('treats sync as nested and other connections as async', function (): void {
         ->and($stamper->isAsyncConnection('redis'))->toBeTrue();
 });
 
+it('decides sync by the connection driver, not its name', function (): void {
+    config([
+        'queue.connections.inline' => ['driver' => 'sync'],
+        'queue.connections.sync' => ['driver' => 'database'],
+    ]);
+    $stamper = new ActorPayloadStamper;
+
+    expect($stamper->isAsyncConnection('inline'))->toBeFalse()
+        ->and($stamper->isAsyncConnection('sync'))->toBeTrue()
+        ->and($stamper->isAsyncConnection('undefined'))->toBeTrue();
+});
+
 it('beginJob and endJob on a sync connection nest under the request actor', function (): void {
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'request'));
     $stamper = new ActorPayloadStamper;

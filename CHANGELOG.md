@@ -26,6 +26,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The migrations publish under the fleet tag `access-migrations`. The two
   migration switches stay, as a written exception to the fleet's single
   `migrations.load` (docs/decisions/2026-11-29-migration-switches.md) (#94).
+- **Breaking:** `SuperAdminGuard` no longer takes a `DatabaseManager`; it
+  runs its transaction on the connection of `ActiveUsersContract::query()`.
+  See [UPGRADING.md](UPGRADING.md#unreleased).
+
+### Fixed
+
+- `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks, recounts and
+  rolls back on the active users' connection, so a change on a non-default
+  users connection is undone when it would leave no super-admin.
+- The actor stamp and the Spatie team boundary treat a queue connection as
+  synchronous by its `sync` driver, not by the name `sync`.
+- `PrincipalDeactivatedEvent` carries the stored reason when the principal
+  was already deactivated, not the reason of the no-op call.
+- A team-local role cannot take the reserved super-admin name in another
+  letter case.
 
 ### Added
 

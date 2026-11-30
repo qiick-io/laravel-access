@@ -35,7 +35,11 @@ final class ReservedRoleNameGuard
             return;
         }
 
-        if ($role->getAttribute('name') !== $this->roleCatalog->superAdminRoleName()) {
+        $name = $role->getAttribute('name');
+
+        // Case-insensitive like ExclusiveSuperAdmin::breaks(): "Super-Admin"
+        // reads as the reserved role to a person.
+        if (! is_string($name) || mb_strtolower($name) !== mb_strtolower($this->roleCatalog->superAdminRoleName())) {
             return;
         }
 
