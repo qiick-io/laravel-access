@@ -9,13 +9,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActiveUsersContract;
-use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\SuperAdminGuard;
+use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -105,16 +107,46 @@ function createGuardRaceSchema(): void
     Schema::dropIfExists('guard_race_users');
 
     Schema::create('guard_race_users', function (Blueprint $table): void {
-        $table->increments('id');
+        $table->id();
         $table->boolean('is_active')->default(true);
     });
 
     Schema::create('guard_race_roles', function (Blueprint $table): void {
-        $table->increments('id');
-        $table->unsignedInteger('user_id');
+        $table->id();
+        $table->foreignId('user_id')->constrained('guard_race_users')->cascadeOnDelete();
         $table->string('name');
-        $table->foreign('user_id')->references('id')->on('guard_race_users')->cascadeOnDelete();
     });
+}
+
+/**
+ * The package group tables over guard_race_users, and an instance group
+ * that makes `$userId` a super-admin. Returns the group id.
+ */
+function createGuardRaceGroups(int $userId): int
+{
+    dropGuardRaceGroups();
+    config(['access.users_table' => 'guard_race_users', 'access.group_member_model' => GuardRaceUser::class]);
+    Schema::create('roles', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name');
+        $table->string('guard_name')->default('web');
+        $table->timestamps();
+    });
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+
+    $roleId = DB::table('roles')->insertGetId(['name' => 'super-admin']);
+    $groupId = DB::table('user_groups')->insertGetId(['public_id' => (string) Str::uuid(), 'name' => 'Instance admins', 'is_instance' => true]);
+    DB::table('user_group_role')->insert(['user_group_id' => $groupId, 'role_id' => $roleId]);
+    DB::table('user_group_user')->insert(['user_group_id' => $groupId, 'user_id' => $userId]);
+
+    return $groupId;
+}
+
+function dropGuardRaceGroups(): void
+{
+    foreach (['user_group_role', 'user_group_user', 'user_groups', 'roles'] as $table) {
+        Schema::dropIfExists($table);
+    }
 }
 
 function seedTwoSuperAdmins(): array
@@ -129,12 +161,13 @@ function seedTwoSuperAdmins(): array
 
 function makeConcurrencyGuard(?string $connectionName = null): SuperAdminGuard
 {
+    return new SuperAdminGuard(makeConcurrencyResolver(), new GuardRaceActiveUsers($connectionName));
+}
+
+function makeConcurrencyResolver(): EffectivePermissionResolver
+{
     $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
-
-    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
-    $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
-    $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
 
     $vocabulary = Mockery::mock(PermissionVocabularyContract::class);
     $vocabulary->shouldReceive('all')->andReturn([]);
@@ -145,16 +178,27 @@ function makeConcurrencyGuard(?string $connectionName = null): SuperAdminGuard
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->teams = false;
+    $registrar->shouldReceive('getRoleClass')->andReturn(Role::class);
 
+    // The package group source: a GuardRaceUser is a member once createGuardRaceGroups() ran.
     $resolver = new EffectivePermissionResolver(
         $roleCatalog,
-        $groupRoles,
+        new EloquentGroupRoleSource(app('db'), $teamContext, app('config')),
         $vocabulary,
         $teamContext,
         $registrar,
     );
 
-    return new SuperAdminGuard($resolver, new GuardRaceActiveUsers($connectionName));
+    return $resolver;
+}
+
+/** Effective super-admins, direct or through a live group, read fresh. */
+function countEffectiveGuardRaceSuperAdmins(): int
+{
+    $resolver = makeConcurrencyResolver();
+
+    return GuardRaceUser::query()->where('is_active', true)->get()
+        ->filter(static fn (GuardRaceUser $user): bool => $resolver->isSuperAdmin($user))->count();
 }
 
 /** A pivot-only demotion: the role row goes, the user row is not touched. */
@@ -275,10 +319,10 @@ it('serializes concurrent demotions so at least one active super-admin remains',
     'a named connection' => ['guard_named'],
 ])->group('engines');
 
-it('refuses a real session whose isolation level could hide a concurrent demotion', function (): void {
+it('refuses a real session that reads uncommitted changes', function (): void {
     $connection = DB::connection();
     $unsafeIsolation = match ($connection->getDriverName()) {
-        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED',
         'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED',
         default => null,
     };
@@ -293,7 +337,7 @@ it('refuses a real session whose isolation level could hide a concurrent demotio
 
     try {
         expect(fn () => makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
-            ->toThrow(LogicException::class, 'could read an older snapshot');
+            ->toThrow(LogicException::class, 'could read uncommitted changes');
     } finally {
         DB::purge();
         Schema::dropIfExists('guard_race_roles');
@@ -304,7 +348,7 @@ it('refuses a real session whose isolation level could hide a concurrent demotio
 it('probes the isolation level on the primary of a split read / write connection', function (): void {
     $default = DB::connection();
     $unsafeIsolation = match ($default->getDriverName()) {
-        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
+        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED',
         'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED',
         default => null,
     };
@@ -332,7 +376,7 @@ it('probes the isolation level on the primary of a split read / write connection
         DB::connection('guard_split')->getPdo()->exec($unsafeIsolation);
 
         expect(fn () => makeConcurrencyGuard('guard_split')->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
-            ->toThrow(LogicException::class, 'could read an older snapshot');
+            ->toThrow(LogicException::class, 'could read uncommitted changes');
     } finally {
         DB::purge('guard_split');
         Schema::dropIfExists('guard_race_roles');
@@ -426,17 +470,28 @@ it('authorises after its locks, so the recount sees a demotion committed while i
 
 /**
  * Two-session race with the guard nested in an outer transaction that has
- * already read: the child demotes the second admin and holds its locks, the
- * parent opens its transaction, reads, then demotes the first admin through
- * the guard. Returns the parent's verdict, the child's exit code and the
- * super-admins left, with the outer transaction committed.
+ * already read (Codex's repros): the child, at its session default, makes a
+ * guarded change and holds its locks; meanwhile the parent runs
+ * `$parentStatements`, opens its transaction, reads, then demotes the first
+ * admin through the nested guard. The child's change is a direct demotion of
+ * the second admin (`pivot`) or the soft-delete of the instance group that
+ * makes the second admin a super-admin (`group`).
  *
- * @return array{parentRolledBack: bool, childCode: int, superAdminsLeft: int}
+ * @param  list<string>  $parentStatements
+ * @return array{parent: string, childCode: int, superAdminsLeft: int}
  */
-function raceNestedDemotions(string $isolationStatement): array
+function raceNestedDemotions(array $parentStatements, string $childChange): array
 {
     createGuardRaceSchema();
     [$firstId, $secondId] = seedTwoSuperAdmins();
+    $groupId = null;
+
+    if ($childChange === 'group') {
+        demoteGuardRaceUser($secondId);
+        $groupId = createGuardRaceGroups($secondId);
+    }
+
+    expect(countEffectiveGuardRaceSuperAdmins())->toBe(2);
     $signalPath = sys_get_temp_dir().'/qiick-access-sa-nested-'.getmypid();
     @unlink($signalPath);
     $childPid = pcntl_fork();
@@ -445,8 +500,13 @@ function raceNestedDemotions(string $isolationStatement): array
         try {
             DB::purge(DB::getDefaultConnection());
             DB::reconnect();
-            $rolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static function () use ($secondId, $signalPath): void {
-                demoteGuardRaceUser($secondId);
+            $rolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static function () use ($secondId, $groupId, $signalPath): void {
+                if ($groupId === null) {
+                    demoteGuardRaceUser($secondId);
+                } else {
+                    DB::table('user_groups')->where('id', $groupId)->update(['deleted_at' => now()]);
+                }
+
                 file_put_contents($signalPath, 'locked');
                 usleep(800_000);
             });
@@ -465,84 +525,72 @@ function raceNestedDemotions(string $isolationStatement): array
 
     DB::purge(DB::getDefaultConnection());
     DB::reconnect();
-    DB::statement($isolationStatement);
+
+    foreach ($parentStatements as $statement) {
+        DB::statement($statement);
+    }
+
     DB::beginTransaction();
     // The outer transaction reads first, as a test transaction or a caller would.
     countGuardRaceSuperAdmins();
-    $parentRolledBack = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(
-        change: static fn () => demoteGuardRaceUser($firstId),
-        lock: static fn () => null,
-        authorize: static fn () => countGuardRaceSuperAdmins(),
-    );
-    $outerLevel = DB::transactionLevel();
-    DB::commit();
+
+    try {
+        $parent = makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(
+            change: static fn () => demoteGuardRaceUser($firstId),
+            authorize: static fn () => countGuardRaceSuperAdmins(),
+        ) ? 'rolled back' : 'committed';
+        DB::commit();
+    } catch (Throwable $throwable) {
+        DB::rollBack();
+        // The mutex's own 40001, or the engine's (Laravel wraps it in a DeadlockException).
+        $isSerializationFailure = (string) $throwable->getCode() === '40001' || str_contains($throwable->getMessage(), 'SQLSTATE[40001]');
+        $parent = $isSerializationFailure ? 'serialization failure' : $throwable::class.': '.$throwable->getMessage();
+    }
 
     $status = 0;
     pcntl_waitpid($childPid, $status);
     @unlink($signalPath);
-
-    expect($outerLevel)->toBe(1);
+    DB::purge();
 
     return [
-        'parentRolledBack' => $parentRolledBack,
+        'parent' => $parent,
         'childCode' => pcntl_wifexited($status) ? pcntl_wexitstatus($status) : 30,
-        'superAdminsLeft' => countGuardRaceSuperAdmins(),
+        'superAdminsLeft' => countEffectiveGuardRaceSuperAdmins(),
     ];
 }
 
-it('runs nested at READ COMMITTED and still sees a demotion committed while it waited', function (): void {
+it('keeps a super-admin when the guard runs nested at any committed level', function (string $driver, array $parentStatements, string $childChange, array $parentOutcomes): void {
     if (! function_exists('pcntl_fork')) {
         $this->markTestSkipped('pcntl is required for the concurrent demotion race');
     }
 
-    $readCommitted = match (DB::connection()->getDriverName()) {
-        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED',
-        'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED',
-        default => null,
-    };
-
-    if ($readCommitted === null) {
-        $this->markTestSkipped('The nested race needs MySQL, MariaDB or PostgreSQL row locks');
+    if (! str_contains($driver, DB::connection()->getDriverName())) {
+        $this->markTestSkipped("This race runs on {$driver}.");
     }
 
     try {
-        $race = raceNestedDemotions($readCommitted);
+        $race = raceNestedDemotions($parentStatements, $childChange);
 
-        // The child's demotion commits; the parent's would leave none, so only its savepoint rolls back.
-        expect($race)->toBe(['parentRolledBack' => true, 'childCode' => 20, 'superAdminsLeft' => 1]);
+        // The child's change commits; the parent's demotion never does on top of it.
+        expect($race['childCode'])->toBe(20)
+            ->and($race['parent'])->toBeIn($parentOutcomes)
+            ->and($race['superAdminsLeft'])->toBe(1);
     } finally {
         DB::purge();
+        dropGuardRaceGroups();
         Schema::dropIfExists('guard_race_roles');
         Schema::dropIfExists('guard_race_users');
     }
-})->group('engines');
-
-it('refuses to run nested at REPEATABLE READ, where the outer read fixed the snapshot', function (): void {
-    $repeatableRead = match (DB::connection()->getDriverName()) {
-        'pgsql' => 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ',
-        'mysql', 'mariadb' => 'SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ',
-        default => null,
-    };
-
-    if ($repeatableRead === null) {
-        $this->markTestSkipped('Only MySQL, MariaDB and PostgreSQL have a session isolation level to refuse.');
-    }
-
-    createGuardRaceSchema();
-    seedTwoSuperAdmins();
-    DB::statement($repeatableRead);
-    DB::beginTransaction();
-
-    try {
-        countGuardRaceSuperAdmins();
-
-        expect(fn () => makeConcurrencyGuard()->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
-            ->toThrow(LogicException::class, 'could read an older snapshot')
-            ->and(DB::transactionLevel())->toBe(1);
-    } finally {
-        DB::rollBack();
-        DB::purge();
-        Schema::dropIfExists('guard_race_roles');
-        Schema::dropIfExists('guard_race_users');
-    }
-})->group('engines');
+})->with([
+    // The outer snapshot predates the child's commit only where the level keeps it.
+    'READ COMMITTED, MySQL / MariaDB' => ['mysql mariadb', ['SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED'], 'pivot', ['rolled back']],
+    'READ COMMITTED, PostgreSQL' => ['pgsql', ['SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED'], 'pivot', ['rolled back']],
+    'session REPEATABLE READ, MySQL / MariaDB' => ['mysql mariadb', ['SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'], 'pivot', ['serialization failure']],
+    'session REPEATABLE READ, group soft-delete, MySQL / MariaDB' => ['mysql mariadb', ['SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'], 'group', ['serialization failure']],
+    // Codex 1: the session reports READ COMMITTED while this transaction runs REPEATABLE READ.
+    'one-shot REPEATABLE READ over a READ COMMITTED session, MySQL / MariaDB' => ['mysql mariadb', ['SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED', 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'], 'pivot', ['serialization failure']],
+    'one-shot READ UNCOMMITTED, MySQL / MariaDB' => ['mysql mariadb', ['SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED', 'SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED'], 'pivot', ['rolled back', 'serialization failure']],
+    'session REPEATABLE READ, PostgreSQL' => ['pgsql', ['SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ'], 'pivot', ['serialization failure']],
+    // Codex 2: a SERIALIZABLE caller against a READ COMMITTED group soft-delete.
+    'SERIALIZABLE against a group soft-delete, PostgreSQL' => ['pgsql', ['SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE'], 'group', ['serialization failure']],
+])->group('engines');

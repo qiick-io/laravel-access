@@ -204,6 +204,7 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.permission_enum` | `ACCESS_PERMISSION_ENUM`, null | The product's PermissionEnum for `SpatiePermissionVocabulary` |
 | `access.migrations.groups` | `true` | Load the package group migration |
 | `access.migrations.principals` | `true` | Load the package principals migration |
+| `access.migrations.locks` | `true` | Load the `access_locks` migration (the super-admin mutex SuperAdminGuard and ExclusiveSuperAdmin need) |
 | `access.principals.model` | `Principal::class` | Principal model (a subclass is allowed) |
 | `access.principals.types` | `user`, `service`, `agent` | Principal types the product uses |
 | `access.principals.organisation_required` | `false` | Organisation CHECK on principals; read when the migration runs |
@@ -266,11 +267,13 @@ real (not dry-run) erasure commits.
 | --- | --- | --- |
 | Groups | `database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php` | `access.migrations.groups` |
 | Principals | `database/migrations/principals/2026_11_24_100000_create_principals_table.php` | `access.migrations.principals` |
+| Locks | `database/migrations/locks/2026_12_01_000000_create_access_locks_table.php` | `access.migrations.locks` |
 
-Both freeze at `1.0.0` (forward-only afterwards).
+All freeze at `1.0.0` (forward-only afterwards).
 
-The package owns `user_groups`, `user_group_user`, `user_group_role` and
-`principals`; their names are fixed. Spatie's tables stay Spatie's: the
+The package owns `user_groups`, `user_group_user`, `user_group_role`,
+`principals` and `access_locks` (the super-admin mutex row); their names are
+fixed. Spatie's tables stay Spatie's: the
 package never creates or alters them. Products own the columns they add to
 `roles` (`public_id`, …), asserted by `Testing\AssertsRolesSchema`.
 

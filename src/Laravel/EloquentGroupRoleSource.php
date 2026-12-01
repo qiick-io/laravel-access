@@ -44,6 +44,32 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
         private readonly ConfigRepository $config,
     ) {}
 
+    /** Set only inside withLockingReads(): role lookups take FOR UPDATE. */
+    private bool $isLockingReads = false;
+
+    /**
+     * Runs `$read` with every role lookup as a locking (current) read of the
+     * membership, its group (soft-delete state included) and the group's
+     * roles, for SuperAdminGuard's recount.
+     *
+     * @internal
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $read
+     * @return TResult
+     */
+    public function withLockingReads(Closure $read): mixed
+    {
+        $this->isLockingReads = true;
+
+        try {
+            return $read();
+        } finally {
+            $this->isLockingReads = false;
+        }
+    }
+
     /**
      * @return list<int|string>
      */
@@ -174,8 +200,9 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
 
         $constrainGroups($query);
 
-        $roleIds = $query
-            ->distinct()
+        // PostgreSQL refuses FOR UPDATE with DISTINCT; the locking caller only
+        // looks names up by these ids, where a duplicate changes nothing.
+        $roleIds = ($this->isLockingReads ? $query->lockForUpdate() : $query->distinct())
             ->orderBy('user_group_role.role_id')
             ->pluck('user_group_role.role_id')
             ->all();

@@ -53,8 +53,8 @@ use Spatie\Permission\PermissionRegistrar;
  * config, binds AccessContext / ContainerActorResolver, stamps API actors onto
  * queued jobs, clears context and resolver caches on Octane / request / job
  * boundaries, isolates Spatie team ids via SpatieTeamQueueBoundary, and loads
- * package group and principal migrations per access.migrations.groups /
- * access.migrations.principals.
+ * package group, principal and lock migrations per access.migrations.groups /
+ * access.migrations.principals / access.migrations.locks.
  *
  * @api
  */
@@ -213,7 +213,7 @@ final class AccessServiceProvider extends ServiceProvider
             $this->app->make(AccessBootChecks::class)->assertGroupMemberModelOnTheGroupConnection($this->app->make(ConfigRepository::class));
         });
 
-        foreach (['groups', 'principals'] as $migrationSet) {
+        foreach (['groups', 'principals', 'locks'] as $migrationSet) {
             if ($config->get("access.migrations.{$migrationSet}", true) === true) {
                 $this->loadMigrationsFrom(__DIR__."/../../database/migrations/{$migrationSet}");
             }
@@ -228,6 +228,7 @@ final class AccessServiceProvider extends ServiceProvider
             $this->publishesMigrations([
                 __DIR__.'/../../database/migrations/groups' => database_path('migrations'),
                 __DIR__.'/../../database/migrations/principals' => database_path('migrations'),
+                __DIR__.'/../../database/migrations/locks' => database_path('migrations'),
             ], 'access-migrations');
 
             $this->commands([CheckAccessCommand::class]);

@@ -12,6 +12,7 @@ it('merges the package defaults into the access config', function (): void {
     expect(config('access.permission_enum'))->toBe(FakePermissionEnum::class);
     expect(config('access.migrations.groups'))->toBeTrue()
         ->and(config('access.migrations.principals'))->toBeTrue()
+        ->and(config('access.migrations.locks'))->toBeTrue()
         ->and(config('access.principals.organisation_required'))->toBeFalse()
         ->and(config('access.principals.instance_types'))->toBe([]);
     expect(config('access.users_table'))->toBeNull();
@@ -26,7 +27,7 @@ it('loads the package group and principal migrations by default', function (): v
         ->filter(static fn (string $path): bool => $path !== '')
         ->all();
 
-    foreach (['groups', 'principals'] as $migrationSet) {
+    foreach (['groups', 'principals', 'locks'] as $migrationSet) {
         $packageMigrations = realpath(dirname(__DIR__, 1)."/../database/migrations/{$migrationSet}");
 
         expect($packageMigrations)->not->toBeFalse()
@@ -34,7 +35,7 @@ it('loads the package group and principal migrations by default', function (): v
     }
 });
 
-it('publishes both migration sets under the access-migrations tag', function (): void {
+it('publishes every migration set under the access-migrations tag', function (): void {
     $published = array_map(
         static fn (string $source): string => (string) realpath($source),
         array_keys(ServiceProvider::pathsToPublish(AccessServiceProvider::class, 'access-migrations')),
@@ -43,6 +44,7 @@ it('publishes both migration sets under the access-migrations tag', function ():
     expect($published)->toEqualCanonicalizing([
         realpath(dirname(__DIR__, 1).'/../database/migrations/groups'),
         realpath(dirname(__DIR__, 1).'/../database/migrations/principals'),
+        realpath(dirname(__DIR__, 1).'/../database/migrations/locks'),
     ]);
 });
 

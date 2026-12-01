@@ -5,8 +5,10 @@ declare(strict_types=1);
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\ActiveUsersContract;
@@ -148,6 +150,11 @@ it('rolls back on the connection of the active users, not the default one', func
     config(['database.connections.guard_users' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']]);
     Schema::connection('guard_users')->create('super_admin_guard_probe', function (Blueprint $table): void {
         $table->string('name')->primary();
+    });
+    // The mutex lives on the active users' connection.
+    Schema::connection('guard_users')->create('access_locks', function (Blueprint $table): void {
+        $table->string('name', 64)->primary();
+        $table->unsignedBigInteger('version')->default(0);
     });
 
     $admin = new PermissionedFakeUser(1, ['super-admin']);
@@ -293,8 +300,8 @@ it('runs inside a transaction in a savepoint, rolling back only its own work', f
 });
 
 /**
- * A connection whose primary reports this isolation level; its transaction
- * runs the callback so a supported level reaches the recount.
+ * A connection whose primary reports this isolation level; a supported level
+ * reaches its transaction.
  */
 function connectionAtIsolation(string $driver, ?string $isolation, int $transactionLevel = 0): Connection
 {
@@ -303,7 +310,8 @@ function connectionAtIsolation(string $driver, ?string $isolation, int $transact
     $connection->shouldReceive('getDriverName')->andReturn($driver);
     // On the primary: the third argument turns the read PDO off.
     $connection->shouldReceive('selectOne')->with(Mockery::type('string'), [], false)->andReturn($isolation === null ? null : (object) ['isolation' => $isolation]);
-    $connection->shouldReceive('transaction')->andReturnUsing(static fn (callable $callback): mixed => $callback());
+    // The isolation decision is all these check; the transaction itself is not run.
+    $connection->shouldReceive('transaction')->andReturnNull();
 
     return $connection;
 }
@@ -320,17 +328,18 @@ function guardOnConnection(ConnectionInterface $connection): SuperAdminGuard
     return new SuperAdminGuard(resolverForGuardUsers(), $activeUsers);
 }
 
-it('runs at an isolation level whose reads follow its locks', function (string $driver, string $isolation): void {
+it('runs at every committed isolation level', function (string $driver, string $isolation): void {
     expect(guardOnConnection(connectionAtIsolation($driver, $isolation))->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))->toBeFalse();
 })->with([
     'MySQL REPEATABLE READ' => ['mysql', 'REPEATABLE-READ'],
+    'PostgreSQL repeatable read' => ['pgsql', 'repeatable read'],
     'MySQL READ COMMITTED' => ['mysql', 'READ-COMMITTED'],
     'MariaDB SERIALIZABLE' => ['mariadb', 'SERIALIZABLE'],
     'PostgreSQL read committed' => ['pgsql', 'read committed'],
     'PostgreSQL serializable' => ['pgsql', 'serializable'],
 ]);
 
-it('refuses an isolation level whose snapshot can predate its locks', function (string $driver, ?string $isolation, string $message): void {
+it('refuses an isolation level that reads uncommitted changes', function (string $driver, ?string $isolation, string $message): void {
     $hasChangeRun = false;
 
     expect(fn () => guardOnConnection(connectionAtIsolation($driver, $isolation))->wouldLeaveNoActiveSuperAdmin(static function () use (&$hasChangeRun): void {
@@ -338,7 +347,7 @@ it('refuses an isolation level whose snapshot can predate its locks', function (
     }))->toThrow(LogicException::class, $message)
         ->and($hasChangeRun)->toBeFalse();
 })->with([
-    'PostgreSQL repeatable read' => ['pgsql', 'repeatable read', 'the [pgsql] connection at isolation level [repeatable read]'],
+    'PostgreSQL read uncommitted' => ['pgsql', 'read uncommitted', 'the [pgsql] connection at isolation level [read uncommitted]'],
     'MySQL READ UNCOMMITTED' => ['mysql', 'READ-UNCOMMITTED', 'the [mysql] connection at isolation level [read uncommitted]'],
     'MySQL without an answer' => ['mysql', null, 'the [mysql] connection at isolation level []'],
     'an unknown driver' => ['sqlsrv', 'READ COMMITTED', 'the [sqlsrv] connection at isolation level []'],
@@ -370,22 +379,28 @@ it('locks every active user\'s role assignments before the first role read', fun
                 return $relation;
             });
             $relation->shouldReceive('get')->andReturn(collect());
+            $relation->shouldReceive('getRelated')->andReturn(new class extends Model
+            {
+                protected $table = 'roles';
+            });
+            // The recount's locking read of the role names.
+            $relation->shouldReceive('pluck')->andReturnUsing(function (): Collection {
+                $this->events[] = "read:{$this->userId}";
+
+                return collect($this->getRoleNames());
+            });
 
             return $relation;
-        }
-
-        public function getRoleNames(): array
-        {
-            $this->events[] = "read:{$this->userId}";
-
-            return parent::getRoleNames();
         }
     };
     $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([$lockingUser(1, ['super-admin']), $lockingUser(2, ['super-admin'])]));
 
     $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null);
 
-    expect(array_slice($events->getArrayCopy(), 0, 3))->toBe(['lock:1', 'lock:2', 'read:1']);
+    $events = $events->getArrayCopy();
+
+    expect(array_slice($events, 0, 2))->toBe(['lock:1', 'lock:2'])
+        ->and(array_search('read:1', $events, true))->toBeGreaterThan(1);
 });
 
 it('runs the caller\'s locks, its own locks, then the authorisation, inside its transaction', function (): void {
@@ -406,6 +421,11 @@ it('runs the caller\'s locks, its own locks, then the authorisation, inside its 
                 return $relation;
             });
             $relation->shouldReceive('get')->andReturn(collect());
+            $relation->shouldReceive('getRelated')->andReturn(new class extends Model
+            {
+                protected $table = 'roles';
+            });
+            $relation->shouldReceive('pluck')->andReturnUsing(fn (): Collection => collect($this->getRoleNames()));
 
             return $relation;
         }
@@ -425,7 +445,9 @@ it('runs the caller\'s locks, its own locks, then the authorisation, inside its 
     );
 
     expect($wouldLeave)->toBeFalse()
-        ->and($events->getArrayCopy())->toBe(['caller lock at level 1', 'guard lock', 'authorize', 'change', 'guard lock']);
+        ->and(array_slice($events->getArrayCopy(), 0, 3))->toBe(['caller lock at level 1', 'guard lock', 'authorize'])
+        // The counting reads (locking reads too) come between the authorisation and the change.
+        ->and(array_search('change', $events->getArrayCopy(), true))->toBeGreaterThan(3);
 });
 
 it('rolls back the caller\'s writes when the authorisation refuses', function (): void {
@@ -474,23 +496,53 @@ it('retries the whole guarded transaction after a deadlock, up to its attempts',
         ->toThrow(RuntimeException::class, 'Deadlock found');
 });
 
-it('runs inside another transaction only where the recount reads current rows', function (string $driver, string $isolation): void {
+it('runs inside another transaction at every committed isolation level', function (string $driver, string $isolation): void {
     expect(guardOnConnection(connectionAtIsolation($driver, $isolation, transactionLevel: 1))->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))->toBeFalse();
 })->with([
     'MySQL READ COMMITTED' => ['mysql', 'READ-COMMITTED'],
+    'MySQL REPEATABLE READ' => ['mysql', 'REPEATABLE-READ'],
     'MariaDB SERIALIZABLE' => ['mariadb', 'SERIALIZABLE'],
     'PostgreSQL read committed' => ['pgsql', 'read committed'],
+    'PostgreSQL repeatable read' => ['pgsql', 'repeatable read'],
     'PostgreSQL serializable' => ['pgsql', 'serializable'],
 ]);
 
-it('refuses REPEATABLE READ inside another transaction, where an earlier read may have fixed the snapshot', function (string $driver, string $isolation, string $message): void {
-    $hasChangeRun = false;
+it('refuses a SQLite connection that reads uncommitted rows', function (): void {
+    DB::statement('pragma read_uncommitted = 1');
 
-    expect(fn () => guardOnConnection(connectionAtIsolation($driver, $isolation, transactionLevel: 1))->wouldLeaveNoActiveSuperAdmin(static function () use (&$hasChangeRun): void {
-        $hasChangeRun = true;
-    }))->toThrow(LogicException::class, $message)
-        ->and($hasChangeRun)->toBeFalse();
-})->with([
-    'MySQL' => ['mysql', 'REPEATABLE-READ', 'inside another transaction on the [mysql] connection at isolation level [repeatable read]'],
-    'MariaDB' => ['mariadb', 'REPEATABLE-READ', 'inside another transaction on the [mariadb] connection at isolation level [repeatable read]'],
-]);
+    try {
+        expect(fn () => (new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([])))->wouldLeaveNoActiveSuperAdmin(static fn (): null => null))
+            ->toThrow(LogicException::class, 'the [sqlite] connection at isolation level [read uncommitted]');
+    } finally {
+        DB::statement('pragma read_uncommitted = 0');
+    }
+});
+
+it('forgets the verdicts it read once its savepoint rolls back', function (): void {
+    $admin = new PermissionedFakeUser(1, ['super-admin']);
+    $resolver = resolverForGuardUsers();
+    $guard = new SuperAdminGuard($resolver, activeUsersReturning([$admin]));
+
+    $wouldLeave = $guard->wouldLeaveNoActiveSuperAdmin(static function () use ($admin): void {
+        $admin->setRoleNames([]);
+    });
+    // The rolled-back demotion, as the database holds it again.
+    $admin->setRoleNames(['super-admin']);
+
+    expect($wouldLeave)->toBeTrue()
+        ->and($resolver->isSuperAdmin($admin))->toBeTrue();
+});
+
+it('bumps the super-admin mutex and refuses a snapshot older than the last bump', function (): void {
+    $guard = new SuperAdminGuard(resolverForGuardUsers(), activeUsersReturning([]));
+
+    $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null);
+    $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null);
+
+    expect(DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe(2);
+
+    DB::table('access_locks')->delete();
+    $guard->wouldLeaveNoActiveSuperAdmin(static fn (): null => null);
+
+    expect(DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe(1);
+});

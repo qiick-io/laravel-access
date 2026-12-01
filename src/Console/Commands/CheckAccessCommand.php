@@ -117,6 +117,9 @@ final class CheckAccessCommand extends Command
             $tables[] = 'principals';
         }
 
+        // Every super-admin write takes its mutex, whoever migrates the table.
+        $tables[] = 'access_locks';
+
         return $tables;
     }
 

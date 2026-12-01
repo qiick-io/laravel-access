@@ -153,11 +153,11 @@ final class ExclusiveSuperAdmin
      *
      * @throws ExclusiveSuperAdminException after rolling the write back
      * @throws LogicException when the users live on different connections or a user row is missing
+     * @throws \PDOException SQLSTATE 40001 when the transaction's snapshot predates another super-admin write
      *
-     * Open no other transaction around it, or only one whose first statement
-     * locked these users (SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()
-     * locks every active user first): an earlier plain read would fix an
-     * older snapshot on InnoDB.
+     * It takes SuperAdminMutex first, so inside another transaction whose
+     * snapshot predates another super-admin write it throws a serialization
+     * failure (SQLSTATE 40001) for that transaction's owner to retry.
      */
     public function write(Model|array $users, Closure $write, ?Authenticatable $actor = null): mixed
     {
@@ -167,9 +167,11 @@ final class ExclusiveSuperAdmin
         $connection = $this->connectionOf($users);
 
         try {
-            return $connection->transaction(function () use ($users, $write, $actor): mixed {
-                // Every lock first: on InnoDB the first plain read fixes the
-                // snapshot, so it must come after every user is locked.
+            return $connection->transaction(function () use ($connection, $users, $write, $actor): mixed {
+                // The mutex of every super-admin write first, then every user
+                // lock: on InnoDB the first plain read fixes the snapshot.
+                SuperAdminMutex::acquire($connection);
+
                 foreach ($users as $user) {
                     if ($user->newQueryWithoutScopes()->whereKey($user->getKey())->lockForUpdate()->first() === null) {
                         throw new LogicException('ExclusiveSuperAdmin::write() needs every user row to exist.');

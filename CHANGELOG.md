@@ -53,16 +53,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks, recounts and
   rolls back on the active users' connection, so a change on a non-default
   users connection is undone when it would leave no super-admin.
-- `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks each active user's
-  role pivots and package group memberships before its recount reads them,
-  and refuses (`LogicException`, before any callback runs) an isolation
-  level whose snapshot can predate its locks, read on the primary:
-  PostgreSQL REPEATABLE READ, READ UNCOMMITTED, and REPEATABLE READ inside
-  another transaction, where an earlier read may have fixed the snapshot
-  (there, two pivot-only demotions could both commit and leave no
-  super-admin). Inside another transaction at READ COMMITTED or SERIALIZABLE
-  (any level on SQLite) it runs in a savepoint and rolls back only that. It
-  now owns its transaction: an optional `$lock` callback
+- **Breaking (schema):** every super-admin write takes one mutex first, the
+  `super_admin` row of the new `access_locks` table (migration set `locks`,
+  switch `access.migrations.locks`), and bumps its version.
+  `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` and
+  `ExclusiveSuperAdmin::write()` throw a retryable serialization failure
+  (SQLSTATE 40001) when their transaction's snapshot predates another
+  super-admin write, and the guard recounts with locking reads only (role
+  pivots, role names, memberships and their groups, soft-delete state
+  included). Before, a guard nested in a transaction that had already read
+  could commit the last demotion: two pivot-only demotions, or a demotion
+  next to a group soft-delete, left zero super-admins on MySQL / MariaDB
+  REPEATABLE READ (session or one-shot) and PostgreSQL SERIALIZABLE. It now
+  runs nested in a savepoint at READ COMMITTED, REPEATABLE READ or
+  SERIALIZABLE, refuses READ UNCOMMITTED (SQLite's `read_uncommitted`
+  pragma included), and forgets the resolver verdicts it read once it ends.
+  It now owns its transaction: an optional `$lock` callback
   takes the caller's locks (locking reads only) first, the guard then locks
   the active users and their roles, an optional `$authorize` callback
   re-authorises against that locked state, and `$attempts` retries the whole

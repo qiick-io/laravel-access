@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase;
 use Qiick\Access\Contracts\AuthorizationResponderContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
@@ -19,6 +20,19 @@ use Spatie\Permission\PermissionServiceProvider;
  */
 abstract class PackageTestCase extends TestCase
 {
+    /**
+     * Every super-admin write takes the access_locks mutex, so each test
+     * database has the table, as an app that runs the package migrations does.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        if (! Schema::hasTable('access_locks')) {
+            (require dirname(__DIR__, 2).'/database/migrations/locks/2026_12_01_000000_create_access_locks_table.php')->up();
+        }
+    }
+
     /**
      * @param  Application  $app
      * @return list<class-string>
