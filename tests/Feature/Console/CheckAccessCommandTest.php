@@ -28,11 +28,13 @@ beforeEach(function (): void {
     /** @var Migration $migration */
     $migration = require dirname(__DIR__, 3).'/vendor/spatie/laravel-permission/database/migrations/create_permission_tables.php.stub';
     $migration->up();
+    // The test case creates it for every test; here the package migration does.
+    Schema::dropIfExists('access_locks');
     $this->artisan('migrate')->assertSuccessful();
 });
 
 afterEach(function (): void {
-    foreach (['user_group_role', 'user_group_user', 'user_groups', 'principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'migrations'] as $table) {
+    foreach (['user_group_role', 'user_group_user', 'user_groups', 'principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'access_locks', 'migrations'] as $table) {
         Schema::dropIfExists($table);
     }
 });

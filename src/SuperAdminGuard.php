@@ -6,7 +6,6 @@ namespace Qiick\Access;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Connection;
-use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Collection;
 use LogicException;
 use Qiick\Access\Contracts\ActiveUsersContract;
@@ -22,18 +21,15 @@ use RuntimeException;
  * products / laravel-oidc; they combine {@see EffectivePermissionResolver::isDirectSuperAdmin()}
  * with {@see TwoFactorPolicyContract::hasUsableFactor()}.
  *
- * `wouldLeaveNoActiveSuperAdmin` takes `SELECT … FOR UPDATE` locks on the
- * active-user set, in a transaction on that set's connection, so concurrent
- * demotions cannot both commit to zero, then locks each user's role
- * assignments the same way and recounts from the database with
- * resolver/relation caches cleared.
- *
- * The recount's plain reads must see what the locks waited for, so the guard
- * opens the transaction itself (an outer one may already hold an older
- * InnoDB snapshot) and refuses an isolation level whose snapshot predates the
- * locks: PostgreSQL REPEATABLE READ, and READ UNCOMMITTED anywhere. Every
- * super-admin demotion writes on the active users' connection through this
- * guard; a write elsewhere is not serialised by its locks.
+ * `wouldLeaveNoActiveSuperAdmin` first takes {@see SuperAdminMutex} (the one
+ * mutex of every super-admin write, which also fails a stale snapshot as a
+ * serialization failure), then `SELECT … FOR UPDATE` locks on the active-user
+ * set and their role assignments, in a transaction on that set's
+ * connection, so concurrent demotions cannot both commit to zero. The
+ * recount uses locking (current) reads with resolver/relation caches
+ * cleared. Every super-admin change goes through this guard or
+ * ExclusiveSuperAdmin::write() on the active users' connection; a write
+ * elsewhere takes no mutex and is not serialised.
  *
  * @api
  */
@@ -67,35 +63,44 @@ final class SuperAdminGuard
      *
      * This is the one supported pattern for a guarded write, in this order:
      *
-     * 1. `$lock` takes the caller's own locks (the rows the write hangs on,
-     *    the users it touches) with locking reads only: a plain read here
-     *    would fix the InnoDB snapshot before the guard's locks, and the
-     *    recount could miss a demotion committed while it waited;
-     * 2. the guard locks every active user and their role assignments;
-     * 3. `$authorize` re-checks the actor against the locked state; plain
-     *    reads are safe from here on, and throwing refuses the write;
-     * 4. the guard counts, runs `$change`, and counts again.
+     * 1. the guard takes SuperAdminMutex;
+     * 2. `$lock` takes the caller's own locks (the rows the write hangs on,
+     *    the users it touches) with locking reads;
+     * 3. the guard locks every active user and their role assignments;
+     * 4. `$authorize` re-checks the actor against the locked state; throwing
+     *    refuses the write;
+     * 5. the guard counts with locking reads, runs `$change`, counts again.
      *
-     * Never call it inside another transaction: it refuses.
+     * Inside another transaction on that connection it runs in a savepoint,
+     * which it rolls back alone when the change would leave no super-admin,
+     * at READ COMMITTED, REPEATABLE READ or SERIALIZABLE. When the outer
+     * snapshot predates another super-admin write, the mutex throws a
+     * serialization failure (SQLSTATE 40001) before any callback runs. Nested,
+     * `$attempts` does not retry: the outer transaction's owner retries it.
+     * The resolver's cache is flushed afterwards, so no verdict read inside a
+     * rolled-back transaction survives.
      *
      * @param  callable(): mixed  $change
      * @param  (callable(): mixed)|null  $lock  the caller's locks, locking reads only
      * @param  (callable(): mixed)|null  $authorize  re-authorisation against the locked state
      * @param  positive-int  $attempts
      *
-     * @throws LogicException before any callback runs, inside another transaction on that connection or under an unsupported isolation level
+     * @throws LogicException before any callback runs, at READ UNCOMMITTED or on an unknown driver
+     * @throws \PDOException SQLSTATE 40001 when the transaction's snapshot predates another super-admin write
      */
     public function wouldLeaveNoActiveSuperAdmin(callable $change, ?callable $lock = null, ?callable $authorize = null, int $attempts = 1): bool
     {
         // The connection the active users are locked and recounted on, so the
         // rollback undoes the change where those rows live.
         $connection = $this->activeUsers->query()->getConnection();
-        $this->assertFreshSnapshot($connection);
+        SuperAdminMutex::assertCommittedIsolation($connection);
         // Thrown inside the transaction to roll it back, caught below: not a concurrency error, so never retried.
         $wouldLeaveNoSuperAdmin = new RuntimeException('The change would leave no active super-admin.');
 
         try {
-            $connection->transaction(function () use ($change, $lock, $authorize, $wouldLeaveNoSuperAdmin): void {
+            $connection->transaction(function () use ($connection, $change, $lock, $authorize, $wouldLeaveNoSuperAdmin): void {
+                SuperAdminMutex::acquire($connection);
+
                 if ($lock !== null) {
                     $lock();
                 }
@@ -119,46 +124,12 @@ final class SuperAdminGuard
             }
 
             return true;
+        } finally {
+            // Verdicts read inside a rolled-back transaction (or savepoint) are void.
+            $this->resolver->flush();
         }
 
         return false;
-    }
-
-    /**
-     * The guard's snapshot must start after its locks: no transaction open
-     * yet, and an isolation level whose plain reads see what a lock waited for.
-     *
-     * @throws LogicException when the recount could read an older snapshot
-     */
-    private function assertFreshSnapshot(ConnectionInterface $connection): void
-    {
-        if ($connection->transactionLevel() > 0) {
-            throw new LogicException('SuperAdminGuard::wouldLeaveNoActiveSuperAdmin() must open the transaction itself: inside another one, the recount could read an older snapshot. Pass the caller\'s locks as $lock and its authorisation as $authorize instead.');
-        }
-
-        // A connection that is not Laravel's names no driver, so it is refused.
-        $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
-        $isolation = match ($driver) {
-            // On the primary: the transaction runs there, and a replica's session can differ.
-            'mysql', 'mariadb' => $connection->selectOne('select @@transaction_isolation as isolation', [], false),
-            'pgsql' => $connection->selectOne("select current_setting('transaction_isolation') as isolation", [], false),
-            default => null,
-        };
-        $level = is_object($isolation) && property_exists($isolation, 'isolation') && is_string($isolation->isolation)
-            ? str_replace('-', ' ', strtolower($isolation->isolation))
-            : '';
-        $isSupported = match ($driver) {
-            // SQLite has one writer at a time and reads what it committed.
-            'sqlite' => true,
-            'mysql', 'mariadb' => in_array($level, ['read committed', 'repeatable read', 'serializable'], true),
-            // PostgreSQL REPEATABLE READ fixes the snapshot before the first lock is granted.
-            'pgsql' => in_array($level, ['read committed', 'serializable'], true),
-            default => false,
-        };
-
-        if (! $isSupported) {
-            throw new LogicException("SuperAdminGuard does not support the [{$driver}] connection at isolation level [{$level}]: the recount could read an older snapshot.");
-        }
     }
 
     /**
@@ -188,16 +159,20 @@ final class SuperAdminGuard
      */
     private function hasActiveSuperAdmin(Collection $activeUsers): bool
     {
-        foreach ($activeUsers as $user) {
-            // Drop process-local cache and loaded roles/permissions so the next
-            // isSuperAdmin() hits the database as it stands in this transaction.
-            $this->resolver->forget($user);
+        // Locking reads return the latest committed rows even where the
+        // transaction's snapshot is older (InnoDB REPEATABLE READ).
+        return $this->resolver->withLockingReads(function () use ($activeUsers): bool {
+            foreach ($activeUsers as $user) {
+                // Drop process-local cache and loaded roles/permissions so the next
+                // isSuperAdmin() hits the database as it stands in this transaction.
+                $this->resolver->forget($user);
 
-            if ($this->resolver->isSuperAdmin($user)) {
-                return true;
+                if ($this->resolver->isSuperAdmin($user)) {
+                    return true;
+                }
             }
-        }
 
-        return false;
+            return false;
+        });
     }
 }

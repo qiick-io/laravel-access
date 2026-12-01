@@ -110,6 +110,32 @@ it('commits a valid write', function (): void {
     expect(directRoles($user))->toBe(['super-admin']);
 });
 
+it('refuses to write while the connection reads uncommitted changes, as the guard does', function (): void {
+    $user = exclusiveUser('reader');
+    $hasWriteRun = false;
+    DB::statement('pragma read_uncommitted = 1');
+
+    try {
+        expect(fn () => writeRoles($user, function () use (&$hasWriteRun): void {
+            $hasWriteRun = true;
+        }))->toThrow(LogicException::class, 'at isolation level [read uncommitted]');
+    } finally {
+        DB::statement('pragma read_uncommitted = 0');
+    }
+
+    expect($hasWriteRun)->toBeFalse();
+});
+
+it('takes the super-admin mutex, so a guard with an older snapshot fails closed', function (): void {
+    $user = exclusiveUser('reader');
+    $version = static fn (): int => (int) DB::table('access_locks')->where('name', 'super_admin')->value('version');
+    $before = $version();
+
+    writeRoles($user, fn () => $user->syncRoles(['admin']));
+
+    expect($version())->toBe($before + 1);
+});
+
 it('counts the group roles of every organisation', function (): void {
     $user = exclusiveUser('super-admin');
     groupRolesAre(elsewhere: ['reader']);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Query\Grammars\MySqlGrammar;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -565,4 +566,54 @@ it('locks the direct role pivots and the group memberships for the super-admin r
         ->and($queries[1])->toContain('user_group_user');
 
     $spatieMigration->down();
+})->group('engines');
+
+it('reads with locking reads only inside withLockingReads, keeping every row it locks', function (): void {
+    $connection = app('db')->connection();
+    $connection->table('user_groups')->insert([
+        ['id' => 1, 'public_id' => '11111111-1111-7111-8111-111111111111', 'name' => 'first', 'organisation_id' => null, 'is_instance' => true, 'deleted_at' => null],
+        ['id' => 2, 'public_id' => '22222222-2222-7222-8222-222222222222', 'name' => 'second', 'organisation_id' => null, 'is_instance' => true, 'deleted_at' => null],
+    ]);
+    $connection->table('user_group_user')->insert([
+        ['user_id' => 10, 'user_group_id' => 1, 'expires_at' => null],
+        ['user_id' => 10, 'user_group_id' => 2, 'expires_at' => null],
+    ]);
+    $connection->table('user_group_role')->insert([
+        ['user_group_id' => 1, 'role_id' => 5],
+        ['user_group_id' => 2, 'role_id' => 5],
+    ]);
+    $source = app(EloquentGroupRoleSource::class);
+    $member = (new SpatieUser)->forceFill(['id' => 10]);
+
+    // DISTINCT cannot carry FOR UPDATE on PostgreSQL: the locking read keeps one row per grant.
+    expect($source->withLockingReads(fn (): array => $source->instanceRoleIdsFor($member)))->toBe([5, 5])
+        ->and($source->instanceRoleIdsFor($member))->toBe([5]);
+})->group('engines');
+
+it('makes every query of a super-admin verdict a locking read only inside withLockingReads', function (): void {
+    $spatieMigration = require dirname(__DIR__, 2).'/vendor/spatie/laravel-permission/database/migrations/create_permission_tables.php.stub';
+    $spatieMigration->up();
+    $connection = DB::connection();
+    // SQLite compiles no lock clause; MySQL's grammar shows the one each query asks for.
+    $connection->setQueryGrammar(new MySqlGrammar($connection));
+    $resolver = app(EffectivePermissionResolver::class);
+    $member = (new SpatieUser)->forceFill(['id' => 10]);
+    $selects = static fn (Closure $read): array => array_values(array_filter(
+        array_column($connection->pretend($read), 'query'),
+        static fn (string $sql): bool => str_starts_with($sql, 'select'),
+    ));
+
+    try {
+        $lockingSelects = $selects(fn () => $resolver->withLockingReads(fn (): bool => $resolver->isSuperAdmin($member)));
+        $resolver->forget($member);
+        $plainSelects = $selects(fn () => $resolver->isSuperAdmin($member));
+    } finally {
+        $connection->useDefaultQueryGrammar();
+        $spatieMigration->down();
+    }
+
+    expect($lockingSelects)->not->toBeEmpty()
+        ->and(array_filter($lockingSelects, static fn (string $sql): bool => ! str_ends_with($sql, 'for update')))->toBe([])
+        ->and($plainSelects)->not->toBeEmpty()
+        ->and(array_filter($plainSelects, static fn (string $sql): bool => str_contains($sql, 'for update')))->toBe([]);
 })->group('engines');

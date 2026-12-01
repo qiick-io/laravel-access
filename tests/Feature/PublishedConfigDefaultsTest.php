@@ -23,7 +23,7 @@ it('fills nested keys missing from an older published config with the package de
 
     (new AccessServiceProvider(app()))->register();
 
-    expect(config('access.migrations'))->toBe(['groups' => false, 'principals' => true])
+    expect(config('access.migrations'))->toBe(['groups' => false, 'principals' => true, 'locks' => true])
         ->and(config('access.principals.model'))->toBe(Principal::class)
         ->and(config('access.principals.organisation_required'))->toBeFalse()
         ->and(config('access.principals.instance_types'))->toBe([])
@@ -43,6 +43,7 @@ dataset('invalid_access_config_values', [
     'string boolean' => ['access.trust_api_guard_in_console', 'false', 'access.trust_api_guard_in_console must be a boolean'],
     'groups switch as 1' => ['access.migrations.groups', 1, 'access.migrations.groups must be a boolean'],
     'principals switch as string' => ['access.migrations.principals', 'true', 'access.migrations.principals must be a boolean'],
+    'locks switch as string' => ['access.migrations.locks', 'false', 'access.migrations.locks must be a boolean'],
     'organisation required as string' => ['access.principals.organisation_required', '1', 'access.principals.organisation_required must be a boolean'],
     'types empty' => ['access.principals.types', [], 'access.principals.types must be a non-empty list of strings'],
     'instance types map' => ['access.principals.instance_types', ['a' => 'x'], 'access.principals.instance_types must be a list of principal types', InvalidArgumentException::class],

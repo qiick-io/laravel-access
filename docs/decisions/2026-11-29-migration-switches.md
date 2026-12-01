@@ -33,3 +33,12 @@ other packages.
   deletion itself.
 - Review again if a third migration set appears, or when the fleet
   conventions get an id for the switch.
+
+## Addendum 2026-12-01: a third set
+
+`access.migrations.locks` (default `true`) loads `access_locks`, the
+super-admin mutex `SuperAdminGuard` and `ExclusiveSuperAdmin::write()` take
+first (#102). It is a set of its own because both need it whether or not the
+app uses the package's group or principal tables; an app that owns its tables
+turns it off and creates `access_locks` on the users' connection itself.
+

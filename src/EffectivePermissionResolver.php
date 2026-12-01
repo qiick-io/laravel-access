@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access;
 
+use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
@@ -63,6 +64,12 @@ final class EffectivePermissionResolver
      * @var array<string, array<string, array<class-string, bool>>>
      */
     private array $withheldReported = [];
+
+    /**
+     * Set only inside withLockingReads(): every read of a super-admin
+     * verdict takes FOR UPDATE, so it returns the latest committed rows.
+     */
+    private bool $isLockingReads = false;
 
     public function __construct(
         private readonly RoleCatalogContract $roleCatalog,
@@ -392,6 +399,34 @@ final class EffectivePermissionResolver
     }
 
     /**
+     * Runs `$read` with every query of the super-admin verdict (direct role
+     * pivots in every team, role names, and the package group memberships
+     * with their groups) as a locking read. A locking read is a current read:
+     * inside a REPEATABLE READ transaction that already fixed its snapshot,
+     * it still returns the latest committed rows, which SuperAdminGuard's
+     * recount needs. A product GroupRoleSourceContract reads its own store
+     * plainly; SuperAdminMutex covers the writes that go through the package.
+     *
+     * @internal
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $read
+     * @return TResult
+     */
+    public function withLockingReads(Closure $read): mixed
+    {
+        $this->isLockingReads = true;
+        $groupRoles = $this->groupRoles instanceof EloquentGroupRoleSource ? $this->groupRoles : null;
+
+        try {
+            return $groupRoles === null ? $read() : $groupRoles->withLockingReads($read);
+        } finally {
+            $this->isLockingReads = false;
+        }
+    }
+
+    /**
      * Any role but the global super-admin one, in every team: direct roles
      * with the team filter off, and the roles of every live group the user
      * belongs to (all organisations when the source can list them).
@@ -434,6 +469,10 @@ final class EffectivePermissionResolver
 
         if (! $relation instanceof BelongsToMany) {
             return $this->pluckRoleNames($user);
+        }
+
+        if ($this->isLockingReads) {
+            $relation->lockForUpdate();
         }
 
         return $this->stringsOnly($relation->pluck($relation->getRelated()->qualifyColumn('name'))->all());
@@ -500,6 +539,10 @@ final class EffectivePermissionResolver
         }
 
         $roleModel = $relation->getRelated();
+
+        if ($this->isLockingReads) {
+            $relation->lockForUpdate();
+        }
 
         return $this->stringsOnly(
             $relation
@@ -594,6 +637,13 @@ final class EffectivePermissionResolver
      */
     private function pluckRoleNames(Authenticatable $user): array
     {
+        $relation = $this->isLockingReads && method_exists($user, 'roles') ? $user->roles() : null;
+
+        // Spatie's getRoleNames() loads the relation with a plain read.
+        if ($relation instanceof Relation) {
+            return $this->stringsOnly($relation->lockForUpdate()->pluck($relation->getRelated()->qualifyColumn('name'))->all());
+        }
+
         if (! method_exists($user, 'getRoleNames')) {
             return [];
         }
@@ -693,6 +743,10 @@ final class EffectivePermissionResolver
 
         if ($isGlobalOnly && $this->registrar->teams) {
             $query->whereNull($this->registrar->teamsKey);
+        }
+
+        if ($this->isLockingReads) {
+            $query->lockForUpdate();
         }
 
         return $this->stringsOnly($query->pluck('name')->all());
