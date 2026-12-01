@@ -37,7 +37,9 @@ it('fails as a retryable serialization failure when the snapshot predates the la
 
     expect(fn () => SuperAdminMutex::acquire(mutexConnection(5, 4, $updates)))
         ->toThrow(function (PDOException $exception): void {
+            // Retry loops match the code or the driver-style message.
             expect($exception->getCode())->toBe(40001)
+                ->and($exception->getMessage())->toStartWith('SQLSTATE[40001]')
                 ->and($exception->getMessage())->toContain('retry the transaction');
         });
 

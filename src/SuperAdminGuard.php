@@ -6,7 +6,6 @@ namespace Qiick\Access;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Connection;
-use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Collection;
 use LogicException;
 use Qiick\Access\Contracts\ActiveUsersContract;
@@ -94,7 +93,7 @@ final class SuperAdminGuard
         // The connection the active users are locked and recounted on, so the
         // rollback undoes the change where those rows live.
         $connection = $this->activeUsers->query()->getConnection();
-        $this->assertFreshSnapshot($connection);
+        SuperAdminMutex::assertCommittedIsolation($connection);
         // Thrown inside the transaction to roll it back, caught below: not a concurrency error, so never retried.
         $wouldLeaveNoSuperAdmin = new RuntimeException('The change would leave no active super-admin.');
 
@@ -131,36 +130,6 @@ final class SuperAdminGuard
         }
 
         return false;
-    }
-
-    /**
-     * SuperAdminMutex and the locking recount make every committed level
-     * safe, nested or not: a stale snapshot fails as a serialization failure.
-     * READ UNCOMMITTED is refused, read on the primary; MySQL reports the
-     * session level, so a one-shot SET TRANSACTION escapes the check, which
-     * the mutex does not depend on.
-     *
-     * @throws LogicException at READ UNCOMMITTED or on an unknown driver
-     */
-    private function assertFreshSnapshot(ConnectionInterface $connection): void
-    {
-        // A connection that is not Laravel's names no driver, so it is refused.
-        $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
-        $isolation = match ($driver) {
-            // On the primary: the transaction runs there, and a replica's session can differ.
-            'mysql', 'mariadb' => $connection->selectOne('select @@transaction_isolation as isolation', [], false),
-            'pgsql' => $connection->selectOne("select current_setting('transaction_isolation') as isolation", [], false),
-            // Shared-cache SQLite reads another connection's uncommitted rows with this pragma on.
-            'sqlite' => $connection->selectOne("select case when read_uncommitted = 1 then 'read uncommitted' else 'serializable' end as isolation from pragma_read_uncommitted"),
-            default => null,
-        };
-        $level = is_object($isolation) && property_exists($isolation, 'isolation') && is_string($isolation->isolation)
-            ? str_replace('-', ' ', strtolower($isolation->isolation))
-            : '';
-
-        if (! in_array($level, ['read committed', 'repeatable read', 'serializable'], true)) {
-            throw new LogicException("SuperAdminGuard does not run on the [{$driver}] connection at isolation level [{$level}]: it could read uncommitted changes.");
-        }
     }
 
     /**

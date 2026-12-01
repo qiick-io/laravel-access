@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Qiick\Access;
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use LogicException;
 use PDOException;
 
 /**
@@ -47,10 +49,41 @@ final class SuperAdminMutex
         $snapshotVersion = self::version($connection->table(self::TABLE)->where('name', self::NAME)->value('version'));
 
         if ($lockedVersion === null || $snapshotVersion !== $lockedVersion) {
-            throw new PDOException('The transaction snapshot predates a concurrent super-admin change; retry the transaction.', 40001);
+            // Retry loops match on the code or on the message's SQLSTATE, as for a driver's own error.
+            throw new PDOException('SQLSTATE[40001]: Serialization failure: the transaction snapshot predates a concurrent super-admin change; retry the transaction.', 40001);
         }
 
         $connection->table(self::TABLE)->where('name', self::NAME)->update(['version' => $lockedVersion + 1]);
+    }
+
+    /**
+     * The mutex and the locking recount hold at every committed isolation
+     * level, nested or not; READ UNCOMMITTED could read a writer's change it
+     * later rolls back. Read on the primary; MySQL reports the session level,
+     * so a one-shot SET TRANSACTION escapes this check, which the mutex does
+     * not depend on. Call it before opening the transaction.
+     *
+     * @throws LogicException at READ UNCOMMITTED or on an unknown driver
+     */
+    public static function assertCommittedIsolation(ConnectionInterface $connection): void
+    {
+        // A connection that is not Laravel's names no driver, so it is refused.
+        $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
+        $isolation = match ($driver) {
+            // On the primary: the transaction runs there, and a replica's session can differ.
+            'mysql', 'mariadb' => $connection->selectOne('select @@transaction_isolation as isolation', [], false),
+            'pgsql' => $connection->selectOne("select current_setting('transaction_isolation') as isolation", [], false),
+            // Shared-cache SQLite reads another connection's uncommitted rows with this pragma on.
+            'sqlite' => $connection->selectOne("select case when read_uncommitted = 1 then 'read uncommitted' else 'serializable' end as isolation from pragma_read_uncommitted"),
+            default => null,
+        };
+        $level = is_object($isolation) && property_exists($isolation, 'isolation') && is_string($isolation->isolation)
+            ? str_replace('-', ' ', strtolower($isolation->isolation))
+            : '';
+
+        if (! in_array($level, ['read committed', 'repeatable read', 'serializable'], true)) {
+            throw new LogicException("Super-admin writes do not run on the [{$driver}] connection at isolation level [{$level}]: it could read uncommitted changes.");
+        }
     }
 
     /** Drivers return the bigint as an int or a numeric string. */

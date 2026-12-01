@@ -152,7 +152,7 @@ final class ExclusiveSuperAdmin
      * @return TResult
      *
      * @throws ExclusiveSuperAdminException after rolling the write back
-     * @throws LogicException when the users live on different connections or a user row is missing
+     * @throws LogicException when the users live on different connections or a user row is missing, or at READ UNCOMMITTED
      * @throws \PDOException SQLSTATE 40001 when the transaction's snapshot predates another super-admin write
      *
      * It takes SuperAdminMutex first, so inside another transaction whose
@@ -165,6 +165,7 @@ final class ExclusiveSuperAdmin
         // A stable lock order, so two writes over the same users cannot deadlock.
         usort($users, fn (Model $first, Model $second): int => $first->getKey() <=> $second->getKey());
         $connection = $this->connectionOf($users);
+        SuperAdminMutex::assertCommittedIsolation($connection);
 
         try {
             return $connection->transaction(function () use ($connection, $users, $write, $actor): mixed {
