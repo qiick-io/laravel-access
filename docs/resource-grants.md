@@ -15,7 +15,7 @@ Multiple complete grants for the same subject and scope can coexist.
 | `id`, `public_id` | Internal bigint primary key and unique lowercase UUIDv7. Use public IDs in grant administration and audit references. Never recycle them. |
 | `subject_kind`, `principal_id`, `user_group_id`, `role_id`, `audience` | The kind is `principal`, `group`, `role` or `audience`. A database CHECK requires only the corresponding reference to be present. The first three references are indexed FKs to the package principals, groups and configured Spatie roles tables, with hard deletes restricted. Audience is a registered name with no FK. |
 | `organisation_id` | Indexed lowercase UUID FK on the product connection where organisations are present. Null means installation only. Validate exact boundary and restrict deletion. Group/principal references must belong to that boundary. A role is valid only in the registered guard/team context. |
-| `resource_type`, `scope_kind`, `scope_public_id` | Stable registered type and scope kind. An immutable public UUID identifies the scope target. Null is reserved for the explicit `boundary` scope kind. Reject scopes and relations outside the boundary. Products own scope lifecycles and add stable UUIDs or a one-to-one mapping for legacy identifiers. |
+| `resource_type`, `scope_kind`, `scope_public_id` | Stable registered type and scope kind. An immutable public UUID identifies the scope target. Null is reserved for the explicit `boundary` scope kind. `access.owner-equivalent` is a reserved credential-only type. Reject scopes and relations outside the boundary. Products own scope lifecycles and add stable UUIDs or a one-to-one mapping for legacy identifiers. |
 | `action_kind`, `action_key`, `action_version` | `single` or `bundle`, registered key and contract version. A single resolves to one action. A bundle resolves to a reviewed set of actions in the activated registry. |
 | `schema_version`, `constraints` | Required envelope version, initially 1, and required strict JSON object. The decoded object is canonical. Empty object means no optional restrictions on an otherwise valid grant. There is no database default for its content. |
 | `starts_at`, `expires_at`, `revoked_at` | UTC `dateTime`. Starts are inclusive, expiries exclusive, with null meaning unbounded at that end. End must be after start when both exist. A committed revocation immediately removes the arm from a fresh statement. |
@@ -211,9 +211,24 @@ or take the widest value across grants. Empty authorization denies. A
   override the pointer. External token verification resolves a trusted local
   profile binding. The package registry reserves the `ceiling` type from
   authentication, delegation and owner-chain use. A grant on that type is
-  evaluated only in the credential lane. Writers explicitly create a
-  bounded profile even for user-bound tokens with broad resource access.
-  An empty or missing profile denies.
+  evaluated only in the credential lane. An empty or missing profile
+  denies.
+- An explicitly issued owner-equivalent profile has one reserved
+  `access.owner-equivalent` arm and no other live or scheduled arm.
+  Its action is the reserved `access.follow-owner` reference, its
+  scope is `boundary`, and its envelope is empty. The ceiling
+  principal's owner link must match the credential's verified human
+  owner. Rebinding it requires new approval. While the arm is live
+  in the exact requested boundary, the credential follows the live
+  owner lane. The actor grants, verified coarse
+  credential scopes, requested scope and all other guards still apply.
+  It covers registered types enabled later under reviewed registry
+  activation when the owner and credential scopes allow them. No
+  backfill is required. Enumerated profiles remain limited to their
+  grants. Only explicit owner-approved issuance or the protected
+  provisioning action can issue this mode. No registry wildcard or
+  default owner-equivalence applies to ordinary grants, role-bound
+  credentials, or non-delegated services.
 - A credential profile may use the registered `access.role-binding` term
   referencing an allowlist of stable Spatie role public IDs. It intersects that
   profile's grant with complete live grants assigned to the selected roles,
@@ -227,6 +242,24 @@ or take the widest value across grants. Empty authorization denies. A
   issuance and revocation. Products store no parallel resource filters on
   token or key rows. A public principal or classified ingest service can
   act only at its explicitly approved routes and actions.
+
+### Credential package release order
+
+Before their first stable 1.x tags, `qiick/laravel-api-keys` ships the
+ceiling FK contract for the configured durable key store, and
+`qiick/laravel-mcp-oauth` ships it for the durable OAuth grant and
+its Passport adapter. A package that uses a product-owned table provides
+the migration contract and a conformance probe. The integrating product
+installs the restrictive FK on that record, or in a package-owned
+one-to-one extension table keyed by its stable credential/grant ID.
+OAuth access and refresh issuance and rotation preserve the same
+binding. Conformance verifies FK enforcement, refusal of missing or
+wrong-boundary bindings, and refresh after profile or owner revocation.
+Access provides the principal schema first wherever a package has a
+release dependency on it (F13). Product cutover waits for all required
+bindings. Existing tagged migrations remain frozen. In particular,
+laravel-api-keys already has stable 0.x releases, so installations
+extend them through forward-only migrations.
 
 ### Evaluation and performance
 
@@ -246,6 +279,9 @@ Compiler dispatch can vary with registered shapes, never with the number
 of grants, users or term values. The SQL has no per-grant literals, binds,
 or reparsing of stored JSON and does not recurse through candidate
 hierarchies. Terms are queried in the same statement as live eligibility.
+The owner-equivalent credential lane checks its reserved arm by
+profile and boundary in that statement and uses the authorized owner
+relation directly. It never expands that arm into rows per type.
 
 Index the four per-subject lookup lanes by boundary, resource type,
 subject reference and action reference, then by live/revocation state
@@ -334,6 +370,30 @@ delivery and rollback cannot use it. No configuration flag or
 super-admin short-circuit replaces the evaluator for registered types.
 [Laravel Eloquent global scopes](https://laravel.com/docs/13.x/eloquent#global-scopes).
 
+#### Laravel model lifecycle
+
+Jobs, queued notifications and mail carry public resource IDs and the
+verifiable actor context. Resolve the context and query authorized rows
+at execution or delivery. The scanner rejects classes that serialize a
+registered model through `SerializesModels`, including nested payloads.
+The protected model rejects unscoped `newQueryForRestoration()` so
+framework restoration cannot read a row before the handler authorizes it.
+
+Guard the model's `fresh()`, `refresh()` and locked reloads. Rebuild the
+attached constraint against the current verified actor, action and boundary
+and re-evaluate live grants. When access is revoked, `fresh()` returns null
+and `refresh()` clears stale resource data before reporting the row
+unavailable. Missing or incompatible context fails closed. Re-authorize
+polymorphic relation targets, use the protected query for existence
+validation, and run search indexing through an approved internal adapter.
+The package maintenance capability covers only approved internal writes
+and row-specific verification, such as a package observer verifying the
+same row it just wrote in the locked transaction. It grants no generic
+framework-restoration or validation exemption and returns no user-facing
+resource data.
+[Laravel queue serialization](https://laravel.com/docs/13.x/queues#queued-relationships),
+[Laravel model reloads](https://laravel.com/docs/12.x/eloquent#refreshing-models).
+
 The closed conformance inventory includes routes (UI, Inertia shared props
 and API), search, HTTP and stdio MCP/AI tools, CLI, queue readers, export and
 rebuild jobs, Reverb channel and delivery paths, notifications, mail and
@@ -391,6 +451,18 @@ provisioning path. The path still enforces the boundary, identity,
 C30 and lifecycle invariants. Narrowing or removal requires the normal
 management ability and no subset proof.
 
+Prove containment of references that can expand, including any group
+or role enrollment that activates them. Delegating a bundle requires
+delegable authority over the same bundle key and version or a registered
+superset whose relationship must hold under every future registry
+activation. Possessing the current single-action expansion cannot
+delegate the bundle. An ordinal bound requires the same registered order
+and a dominating bound, or a registered structural implication preserved
+across future order revisions. An enumerated list of current levels
+cannot delegate an ordinal bound. Registry activation rechecks registered
+superset relationships and ordinal implications before applying any
+expansion.
+
 Apply this rule to grant creation or replacement, group membership add,
 extension or restore, group restore, group-role attach or reassignment,
 direct role assignment and OIDC/IdP sync, principal reactivation or owner
@@ -416,6 +488,38 @@ unseen unique keys, normalize validation and DB constraint failures to
 a non-enumerating product response, with the same status, field and
 message as the corresponding hidden/missing case. Check collisions
 through both validation and constraint-race paths.
+
+### Spatie write enforcement and role IDs
+
+Route `assignRole()`, `syncRoles()` and `removeRole()` through the
+package's guarded role actions, including OIDC/IdP mapping, seeders and
+install commands. The role action locks and verifies the persisted model,
+the guard/team and the complete before/after assignment set before any
+attach or detach. Registered Access models reject direct role mutator
+entry without that transaction and lock. A new model must be saved
+before assigning roles. Deferred role assignments in model hooks are
+forbidden. The scanner rejects these mutators, direct relation pivot
+writes and writes to `model_has_roles`, `user_group_user` and
+`user_group_role` outside the guarded actions and explicitly registered
+installer/bootstrap entry points. Installers and seeders still use the
+guarded transaction.
+
+Retain the boot requirement `permission.events_enabled = true`. The
+Spatie v8 `RoleAttachedEvent` and `RoleDetachedEvent` listeners assert
+the access lock on registered role writes. Log unexpected events in
+production and throw to abort the enclosing transaction. The pre-write
+check is mandatory because events follow pivot changes. Assert event
+coverage and rollback behavior against supported package versions.
+[Spatie v8 role mutators](https://github.com/spatie/laravel-permission/blob/1e905c16f0ef7f1c73f416f77165526a476d139c/src/Traits/HasRoles.php).
+
+Laravel Access owns the opt-in role identity migration on the configured
+Spatie roles table. It adds a unique non-null lowercase UUIDv7
+`public_id` for `access.role-binding` and external references, keeping
+the existing bigint primary key and pivots. On a populated table,
+expand, backfill stable IDs and update every role creation path before
+enforcing the constraints. Externa performs this backfill in its
+forward-only expansion before role-grant import and verifies ID
+stability on rerun.
 
 ### Shared group and principal contract
 
@@ -515,6 +619,7 @@ gate. Exercise each supported database and search driver.
 | Constraint, projection and search parity | Cover typed allowlist empty vs omission, negation and null/missing cases, ordinal insertions, field-level action differences, owner/key intersected predicates, inherited layers and sibling isolation. Vary hidden rows and fields and keep observed totals, facets, scores, order, snippets and cursors unchanged. |
 | Bypass mutation tests | Deliberately omit the scope, retain an admin shortcut, return an old verdict after revoke, filter after paging, read a raw table, or add unscoped eager load/count. The suite must fail. Exercise channels and payload recipients, Inertia shared props, queues, HTTP and stdio MCP, API, CLI and actual exports. |
 | Mutation, delivery and privacy | Test create/rename collisions against hidden rows, target deletion, move across groups or file access overrides, rollback after narrowing, scheduled access, cancellation, reactivation and late artifact download. Prove approved bypass is scoped and audited, and assert grant, metadata and audit operand shape and erasure. |
+| Credential, delegation and framework lifecycle | Activate a new type with the same coarse scope and an authorized owner. An existing owner-equivalent profile reaches it and an enumerated one cannot. Prove the actor lane and scope can still deny. Reject delegation of a bundle or ordinal via its current enumeration, then expand the registry and verify no unapproved authority appears. Check guarded role writes, reloading after revocation, queued public-ID resolution, and rejection of unscoped model restoration on Laravel 12 and 13. |
 
 
 ## Product cutovers
@@ -564,10 +669,11 @@ content, no implicit company inheritance and complete-grant OR.
 ### Excubia
 
 Before grants ship, create an explicit default organisation and enable
-Spatie teams. Retain the package groups and principals and adopt the
-base group model and policy. Convert `user_group_project_group`
-assignments to group grants with project-group scope and source
-provenance. Resolve `project_group_project` live through boundary-checked
+Spatie teams. Gate grant import on the teams rehearsal. Retain the
+package groups and principals and adopt the base group model and policy.
+Convert `user_group_project_group` assignments to group grants with
+project-group scope and source provenance. Resolve
+`project_group_project` live through boundary-checked
 SQL. Keep project membership and hierarchy product-owned.
 Replace `visibleTo`, `scopedProjectIds` and sibling branches with the
 single perimeter relation, including admin, binding, alerts, counts
@@ -580,6 +686,7 @@ read only at approved surfaces. A scheduled membership with a future
 legacy lookup. Verify `expires_at` and remove the parallel lookup.
 Push credentials use classified non-delegated ingest principals and
 one action, with an explicit project ceiling.
+[Teams rehearsal](#spatie-teams-rehearsal),
 [Project visibility and source hierarchy](https://github.com/qiick-io/excubia-app/blob/e277f72a5aaa22e5771d2c02a3d416376d08977d/app/Models/Project.php),
 [group assignment](https://github.com/qiick-io/excubia-app/blob/e277f72a5aaa22e5771d2c02a3d416376d08977d/database/migrations/2026_11_25_100000_create_user_group_project_group_table.php).
 
@@ -617,8 +724,17 @@ types. Disabled role rules contribute no arm. Each role rule retains
 its provenance. After cutover the role editor mutates the canonical
 grants in the package transaction, and all policy and API reads use the
 same live role lane. No principal/group fan-out and no second verdict
-path through a role matrix cache. While the legacy matrix is retained,
-it is a rollback mirror with no authority over the new path.
+path through a role matrix cache. At the cutover epoch declare
+`collection_permissions` and `file_permissions` inert for authorization.
+The release scanner rejects any post-epoch allow/deny path that reads
+either table. The only post-epoch users are the locked mirror writer
+and the fenced rollback binary's legacy relation, which can only
+narrow the live perimeter. Remove or convert
+`CollectionPermissionGuardService`, `CollectionPermissionEnforcerService`,
+`FilePermissionGuardService` and their sibling enforcers to thin
+delegates to `PerimeterEvaluatorService` in the same activation release.
+Remove role-matrix caches. The release gate must catch a mutation that
+leaves a Guard-style legacy authorization read in place.
 
 Item filters compile on the typed EAV relation with boundary proof and
 legacy comparator versions. Non-empty `rules.fields` is an allowlist per
@@ -643,6 +759,8 @@ witnesses. Move, override, create and delete operations recompute the
 affected subtree's access and boundaries atomically, before publishing the
 write. Validate against both previous and proposed targets. Test private
 files, transforms and raw delivery routes, inheritance and moves.
+Before activation, verify a complete non-null visibility backfill on
+protected file rows.
 
 The credential role reference selects the live role lane through its
 ceiling profile. A legacy `files_scope` of `none` yields no file arm,
@@ -695,8 +813,9 @@ historical timestamps. Expand in product-owned forward-only migrations.
    reader window and verification of scoped keys.
 2. Seed one stable default organisation. Backfill group and role team
    keys, defaults and uniqueness via additive migration with the
-   compatibility build. Tenantize resource references before the first
-   cutover. Keep instance super-admin identity protected and separate
+   compatibility build. Pass the teams rehearsal before importing role
+   grants. Tenantize resource references before the first cutover.
+   Keep instance super-admin identity protected and separate
    from ordinary tenant roles. Add principals and locks. Give active,
    non-deleted verified humans one default-organisation principal.
    Do not create an active principal for an inactive or trashed user.
@@ -717,20 +836,27 @@ historical timestamps. Expand in product-owned forward-only migrations.
    guarded reader. Roll back application code on the forward-migrated
    database. Reversing schema or restoring an earlier database copy
    does not qualify as rollback.
-4. While rollback remains supported, mirror every representable
-   narrowing and revocation to the legacy matrix, scope and
-   membership rows in the same locked transaction. An unrepresentable
-   narrowing writes a deny marker for the legacy path in that
-   transaction. Access widened by the new build need not appear in
-   the legacy view. A stale, missing or unmappable mirror denies.
-   Rollback never uses grant or credential snapshots as authority.
-   The same rule covers file rules, field limits, owner/credential
-   revocation and scheduled/expired membership. If the required
-   bridge is unavailable, activation and rollback fail closed.
+4. While rollback remains supported, register the Externa mirror as a
+   mandatory, synchronous package grant-lifecycle hook. It runs in the
+   locked transaction for every affected narrowing, on bridged sources
+   and on other grants, ceilings, roles or ownership state the rollback
+   reader can use. This includes package grant revoke/replace,
+   `AccessEraser`, credential or ceiling revocation, source-liveness
+   changes and cleanup, privileged writes and pruning. Use the affected
+   grant's provenance, scope and credential context to track the mirror.
+   Mirror representable narrowings and write a legacy deny marker for
+   anything unrepresentable. Expiry is enforced by both readers at their
+   evaluation instant. Pruning never removes a denial the reader still
+   needs. A stale, missing or unmappable mirror denies. If the hook is
+   unavailable, refuse affected writes and fail closed for activation and
+   rollback. Access widened by the new build need not appear in the
+   legacy view. Rollback never uses grant or credential snapshots as
+   authority.
 5. On each engine run `AssertsGroupTablesSchema`,
    `AssertsPrincipalsSchema`, C7/C30/C75 and the full perimeter kit.
-   Verify role-matrix edits have no per-user grant writes. Revoke an
-   already used grant, and include future, expired and removed
+   Verify role-matrix edits have no per-user grant writes. Revoke
+   already used grants through `AccessEraser`, the package grant API
+   and the role editor. Include future, expired and removed
    memberships, private file moves, legacy keys, actor demotion, a
    direct/user deletion attempt and a retained export. Switch to
    the rollback binary against the same DB after those changes and
@@ -739,6 +865,30 @@ historical timestamps. Expand in product-owned forward-only migrations.
    backfill, re-run and rollback in both directions. Keep a role and
    grant parity report distinguishing the labelled tightenings.
 
+An application rollback still intersects the live evaluator and cannot
+recover from excess denials in it. Rehearse that lockout. Keep protected
+reads closed and fix forward with the reviewed evaluator or registry
+revision. Correct an invalid grant only through the ordinary audited
+write path. Verify intended access and cross-tenant negatives before
+reopening the affected surface. Grant snapshots and bypass capabilities
+are unavailable for user-facing recovery.
+
 The Externa group rehearsal gates the Access schema freeze. The grant
 cutover gates the new Externa path. Both use disposable databases and
 require a separately approved implementation.
+
+### Spatie teams rehearsal
+
+Before granting on the new team-scoped paths in Excubia or Externa,
+capture effective-role and direct-permission parity on populated
+fixtures. Backfill the default organisation in tenant assignments in
+`model_has_roles` and `model_has_permissions`. Test non-null team FKs
+for those assignments, explicitly equivalent guard/team and permission
+decisions before and after the switch, and scheduled group membership
+and direct/group role witnesses. A global role definition can only
+contribute through a correctly scoped assignment. Instance-only
+administration keeps its separate protected path. Test that an
+assignment in organisation B, with a different guard or a missing team
+can never witness an organisation A role grant. Direct permissions still
+cannot replace a role witness. The same check applies after rollback.
+Role-subject grant import is gated on passing these fixtures.

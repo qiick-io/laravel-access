@@ -43,9 +43,9 @@ default organisation for Excubia and Externa.
 | Change that would break deployed policy or require rewriting sensitive data | Contract to freeze |
 | --- | --- |
 | New product resource, action, scope, constraint or audience needs columns | Compile registered types and scope/subject relations over the shared schema. Store typed versioned operands and verify boundary ownership. New product vocabulary needs no core storage change. |
-| New bundle action, intermediate visibility level or a role reassignment requires copying grants or tokens | Resolve action and order references in the activated registry. Record approved expansions and grant audits. Resolve roles and audiences live. Registry additions do not mutate grant rows or credentials. |
+| New bundle action, intermediate visibility level or a role reassignment requires copying grants or tokens | Resolve action and order references in the activated registry. Delegation requires containment of the evolving reference. Record approved expansions and grant audits. Resolve roles and audiences live. Registry additions do not mutate grant rows or credentials. |
 | Existing constraint kind, typed mode or null semantics change | Retain immutable decoder/operator versions. New incompatible semantics use a new version. Omission is canonical unrestricted. A tagged empty allowlist denies. Legacy Instituta NULL and empty lists are explicitly converted during the one-time import. |
-| Per-product credential resource fields become a fleet contract | Every stored resource ceiling is a grant on a dedicated ceiling principal. Persist one pointer and coarse scopes in credentials. Treat owner/ceiling FK and type behavior as invariants. |
+| Per-product credential resource fields become a fleet contract, or a new type requires backfilling broad profiles | Every resource ceiling is a grant on a dedicated ceiling principal. An explicitly issued owner-equivalent profile follows the verified owner's live access, including newly registered types, within its credential and request scopes. Require the shared FK contract from both credential packages before stable 1.x. |
 | Reinterpreting null tenant, exact identifiers or scope direction | Explicit verified tenant context and case-exact NO PAD comparison. Installation scope cannot act on tenant rows. Grant containment and content applicability stay separate. |
 | Adding precedence or implicit global grants | Keep positive union of complete grant predicates, then intersect applicable ceilings. Typed negative tests express exclusions within a grant. A cross-arm veto would change the authorization model and requires a separate breaking decision. No dormant `effect` column. |
 | First deployment supports old readers that misread new fields or stale ACLs | Deploy readers before writers or registry activation. Unknown data denies. Externa after cutover can roll back only to a fenced compatible build that intersects the live perimeter and the conservative mirror. |
@@ -60,8 +60,9 @@ policy change, not a prerequisite to bringing a product onto this model.
 ## Review resolutions
 
 Finding labels refer to the first Claude and Cursor reviews of PR #110 at
-`bb5507cb6b1e2514b79b7a1616912d0306a97854`. Deliberate differences between
-suggested remedies are documented below.
+`bb5507cb6b1e2514b79b7a1616912d0306a97854` and their re-checks at
+`d2825908a7560c5c75e627cfbb45717134fa5f41`. Deliberate differences
+between suggested remedies are documented below.
 
 | Finding | Design change |
 | --- | --- |
@@ -101,6 +102,15 @@ suggested remedies are documented below.
 | Cursor F9 | [Performance](../resource-grants.md#evaluation-and-performance) freezes indexes and measurable cardinality/plan gates. [Enforcement](../resource-grants.md#required-enforcement-and-bypass) bans authorization outcome caches. |
 | Cursor F10 | [Audit](../resource-grants.md#audit-personal-export-and-erasure) mandates typed classification and a durable write-time snapshot, with a 365-day default retention window and conformance. |
 | Cursor F11 | [Decision](#decision-and-scope) supersedes path A and records all four portable product shapes. |
+| Claude N1 | [Credential ceilings](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) reserves explicit owner-equivalence for verified human-backed credentials. [Conformance](../resource-grants.md#cross-surface-conformance) exercises a newly registered resource type without changing profiles. |
+| Claude N2 | [Delegation](../resource-grants.md#delegation-and-lifecycle) requires containment of stable bundle and ordinal references across registry changes. Holding only the current enumeration cannot delegate the evolving reference. |
+| Claude N3 | [Spatie write enforcement and role IDs](../resource-grants.md#spatie-write-enforcement-and-role-ids) requires a verified pre-write lock, guarded mutators, event assertions, scanning and the Access-owned `roles.public_id` migration. |
+| Claude N4 | [Laravel model lifecycle](../resource-grants.md#laravel-model-lifecycle) guards model reloads and restoration, requires queued public IDs and specifies the limits of maintenance capabilities. |
+| Claude N5 | [Credential package release order](../resource-grants.md#credential-package-release-order) requires both FK contracts before stable 1.x and defines F13 and adapter conformance. |
+| Claude N6 | [Externa rollback](../resource-grants.md#externa-1x-expansion-and-rollback-rehearsal) treats over-denial as a fix-forward incident and requires a lockout rehearsal. |
+| Cursor N1 | [Externa ACL cutover](../resource-grants.md#externa-collections-fields-and-files) registers legacy ACL tables as inert after the epoch and gates residual Guard reads, enforcers and caches. |
+| Cursor N2 | [Externa rollback](../resource-grants.md#externa-1x-expansion-and-rollback-rehearsal) binds the mirror hook to every relevant grant lifecycle transaction and rehearses erasure and package-API revocation through rollback. |
+| Cursor N3 | [Spatie teams rehearsal](../resource-grants.md#spatie-teams-rehearsal) gates import on assignment team FKs, pre/post role and permission parity, and negative team and guard matching fixtures. |
 
 ## Approval and implementation
 
