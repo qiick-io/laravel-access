@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\MariaDbConnection;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Qiick\Access\SuperAdminMutex;
 
@@ -53,3 +55,28 @@ it('bumps the version a driver returns as a numeric string', function (): void {
 
     expect($updates->getArrayCopy())->toBe([['version' => 6]]);
 });
+
+/*
+ * MariaDB before 11.1 (10.11 LTS) knows only `tx_isolation`; reading
+ * `transaction_isolation` there fails with error 1193 on every super-admin
+ * write. MySQL 8 knows only `transaction_isolation`.
+ */
+it('reads the isolation variable the server knows', function (string $connectionClass, string $driver, bool $isMaria, string $serverVersion, string $variable): void {
+    $connection = Mockery::mock($connectionClass);
+    $connection->shouldReceive('getDriverName')->andReturn($driver);
+    $connection->shouldReceive('isMaria')->andReturn($isMaria);
+    $connection->shouldReceive('getServerVersion')->andReturn($serverVersion);
+    $connection->shouldReceive('selectOne')
+        ->once()
+        ->with("select @@{$variable} as isolation", [], false)
+        ->andReturn((object) ['isolation' => 'REPEATABLE-READ']);
+
+    SuperAdminMutex::assertCommittedIsolation($connection);
+})->with([
+    'MariaDB 10.11' => [MariaDbConnection::class, 'mariadb', true, '10.11.6', 'tx_isolation'],
+    'MariaDB 11.0' => [MariaDbConnection::class, 'mariadb', true, '11.0.6', 'tx_isolation'],
+    'MariaDB 11.1' => [MariaDbConnection::class, 'mariadb', true, '11.1.2', 'transaction_isolation'],
+    'MariaDB 11.4' => [MariaDbConnection::class, 'mariadb', true, '11.4.4', 'transaction_isolation'],
+    'MariaDB 10.11 on the mysql driver' => [MySqlConnection::class, 'mysql', true, '10.11.6', 'tx_isolation'],
+    'MySQL 8.4' => [MySqlConnection::class, 'mysql', false, '8.4.3', 'transaction_isolation'],
+]);

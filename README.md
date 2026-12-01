@@ -39,6 +39,8 @@ maintainer's go; until then products install it from the tag.
 - Illuminate auth / contracts / database / http / support `^12.0 \|\| ^13.0`
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
+- A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
+  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS.
 
 ## Install (when published)
 
