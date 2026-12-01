@@ -17,6 +17,7 @@ Multiple complete grants for the same subject and scope can coexist.
 | `organisation_id` | Indexed lowercase UUID FK on the product connection where organisations are present. Null means installation only. Validate exact boundary and restrict deletion. Group/principal references must belong to that boundary. A role is valid only in the registered guard/team context. |
 | `resource_type`, `scope_kind`, `scope_public_id` | Stable registered type and scope kind. An immutable public UUID identifies the scope target. Null is reserved for the explicit `boundary` scope kind. `access.owner-equivalent` is a reserved credential-only type. Reject scopes and relations outside the boundary. Products own scope lifecycles and add stable UUIDs or a one-to-one mapping for legacy identifiers. |
 | `action_kind`, `action_key`, `action_version` | `single` or `bundle`, registered key and contract version. A single resolves to one action. A bundle resolves to a reviewed set of actions in the activated registry. |
+| `effect` | Required case-exact `allow` or `deny`, with a database CHECK reserving both values and no implicit default. The 1.0 write API accepts only `allow` and rejects `deny`. A 1.0 reader that encounters an eligible reserved effect fails closed for the evaluation. |
 | `schema_version`, `constraints` | Required envelope version, initially 1, and required strict JSON object. The decoded object is canonical. Empty object means no optional restrictions on an otherwise valid grant. There is no database default for its content. |
 | `starts_at`, `expires_at`, `revoked_at` | UTC `dateTime`. Starts are inclusive, expiries exclusive, with null meaning unbounded at that end. End must be after start when both exist. A committed revocation immediately removes the arm from a fresh statement. |
 | `source`, `source_public_id`, `source_slot`, `source_revision` | Registered provenance name, stable source UUID, deterministic clause slot within that source, and immutable source revision. Trace-only manual grants use `manual` with the last three fields null. A source-derived revision requires all three. Index `(source, source_public_id)` and uniquely index the source, UUID, slot and revision. |
@@ -129,7 +130,10 @@ generic typed equality does not. `empty` and `not_empty` use the
 registered attribute's missing, null and empty-value rules. Verify those
 rules against the existing comparator and product field data types on all
 four engines. A guarded relation's absence is not evidence for a
-cross-boundary negative match. No cross-arm deny or precedence exists.
+cross-boundary negative match. Version 1.0 evaluates positive grants
+only. The reserved `deny` effect has no enabled write path in 1.0.
+The [decision record](decisions/2026-12-01-resource-grants-and-perimeter.md#reserved-deny-effect)
+defines its future precedence and rollout.
 
 Bundles resolve by `(action_key, action_version)` against a single active,
 versioned registry manifest. Ordinal constraints store a named bound,

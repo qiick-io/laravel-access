@@ -47,7 +47,7 @@ default organisation for Excubia and Externa.
 | Existing constraint kind, typed mode or null semantics change | Retain immutable decoder/operator versions. New incompatible semantics use a new version. Omission is canonical unrestricted. A tagged empty allowlist denies. Legacy Instituta NULL and empty lists are explicitly converted during the one-time import. |
 | Per-product credential resource fields become a fleet contract, or a new type requires backfilling broad profiles | Every resource ceiling is a grant on a dedicated ceiling principal. An explicitly issued owner-equivalent profile follows the verified owner's live access, including newly registered types, within its credential and request scopes. Require the shared FK contract from both credential packages before stable 1.x. |
 | Reinterpreting null tenant, exact identifiers or scope direction | Explicit verified tenant context and case-exact NO PAD comparison. Installation scope cannot act on tenant rows. Grant containment and content applicability stay separate. |
-| Adding precedence or implicit global grants | Keep positive union of complete grant predicates, then intersect applicable ceilings. Typed negative tests express exclusions within a grant. A cross-arm veto would change the authorization model and requires a separate breaking decision. No dormant `effect` column. |
+| Enabling explicit deny or adding implicit global grants | Freeze the `effect` column now. Version 1.0 writes only `allow`. A future reviewed release can enable deny precedence in the SQL evaluator without a data or schema migration. No implicit global grant. |
 | First deployment supports old readers that misread new fields or stale ACLs | Deploy readers before writers or registry activation. Unknown data denies. Externa after cutover can roll back only to a fenced compatible build that intersects the live perimeter and the conservative mirror. |
 | UTC historical events overflow on MySQL or require different types after freeze | Record a scoped proposed F8 divergence for `created_at`, `updated_at` and `revoked_at` on the grant tables. Use UTC `dateTime` to match existing Access tables and avoid MySQL's 2038 timestamp ceiling. Register it with the maintainer's decision and a pre-stable review date in the implementation PR. |
 | Later removing a version, changing comparison, weakening revocation, or adding principal/role semantics beyond the frozen model | Retain readers for live versions and public identities forever. These changes require separate approval and a compatible rollout. Demonstrate widening cannot occur under mixed readers. |
@@ -56,6 +56,26 @@ Approved authorization changes receive an auditable registry revision or
 explicit grant replacement. Version rollout must preserve older readers
 as specified in the contract. Overriding baseline decisions later is a
 policy change, not a prerequisite to bringing a product onto this model.
+
+### Reserved deny effect
+
+The database accepts the two reserved effect values `allow` and `deny`.
+Version 1.0 requires explicit `allow` on every new grant and rejects
+`deny` at the write boundary. An eligible unsupported effect causes
+a fail-closed read. Only a separately reviewed behavior change can
+enable deny writes. Deploy support to all readers and writers before
+activating it.
+
+An enabled deny uses the same complete predicate, subject, action,
+validity and exact boundary as an allow. For each requested record or
+field, a matching deny overrides matching allows within the same
+boundary in the lane where the deny is applicable. The same SQL
+constraint computes this subtraction before ranking, pagination and
+projection. Actor, owner, credential and requested scope still
+intersect, so a deny in any applicable lane cannot be bypassed by
+another allow, an owner-equivalent credential or a narrower request.
+Denies only remove otherwise eligible access. They do not grant rights
+or apply across boundaries.
 
 ## Review resolutions
 
@@ -84,7 +104,7 @@ between suggested remedies are documented below.
 | Claude M8 | [Freshness](../resource-grants.md#freshness-and-caching) forces write PDO on the composed outer and derived builders and exercises lagging replicas. |
 | Claude M9 | [Registered relations](../resource-grants.md#indexed-predicate-terms) requires explicit boundary or FK proof and injects the equality into each relation. |
 | Claude M10 | [Audit](../resource-grants.md#audit-personal-export-and-erasure) requires in-transaction protected snapshots, temporal facts, controlled access and coordinated retention. |
-| Claude L1 | [Compatibility](#compatibility-decisions) retains typed negative tests within an allow arm and records the breaking nature of any later cross-arm veto. |
+| Claude L1 | [Reserved deny effect](#reserved-deny-effect) reserves the column, keeps 1.0 allow-only, and specifies how a later release can enable deny precedence. |
 | Claude L2 | [Delegation and lifecycle](../resource-grants.md#delegation-and-lifecycle) requires non-enumerating uniqueness failures and a regression fixture. |
 | Claude L3 | [Delegation and lifecycle](../resource-grants.md#delegation-and-lifecycle) revokes scope-target grants on deletion/move and defines chunked tenant offboarding. |
 | Claude L4 | [Query APIs](../resource-grants.md#query-and-field-apis) offers bulk `allowsMany` through the same relation. |
