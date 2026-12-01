@@ -191,6 +191,58 @@ jobs:
       - run: node tests/Erasure/run.mjs
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
 
+  # The MariaDB floor: 10.11 is an LTS until 2028 and names the isolation
+  # variable tx_isolation (transaction_isolation arrives in 11.1), so the
+  # engine group runs on it too. MariaDB 11.4 in the shared list stays the
+  # main target.
+  mariadb-floor:
+    name: Databases (MariaDB 10.11)
+    needs: package-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DB_CONNECTION: mariadb
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: qiick_package
+      DB_USERNAME: root
+      DB_PASSWORD: ''
+    services:
+      database:
+        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && 'mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7' || '' }}
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_DATABASE: qiick_package
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - name: Checkout
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+          extensions: pdo_sqlite, pdo_mysql, pcntl
+
+      - name: Install dependencies
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        run: composer update --no-interaction --prefer-dist --with-all-dependencies
+
+      - name: Pest (engine group)
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        run: vendor/bin/pest --group=engines
+
+      - run: node tests/Erasure/run.mjs
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+
   # The fleet erasure suite once on every run, unconditionally (the drift
   # check requires one run.mjs step that nothing can skip); the matrix cells
   # and the server databases run it again where they run.

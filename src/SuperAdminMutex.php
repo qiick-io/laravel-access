@@ -6,6 +6,7 @@ namespace Qiick\Access;
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\MySqlConnection;
 use LogicException;
 use PDOException;
 
@@ -71,7 +72,7 @@ final class SuperAdminMutex
         $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
         $isolation = match ($driver) {
             // On the primary: the transaction runs there, and a replica's session can differ.
-            'mysql', 'mariadb' => $connection->selectOne('select @@transaction_isolation as isolation', [], false),
+            'mysql', 'mariadb' => $connection->selectOne('select @@'.self::mysqlIsolationVariable($connection).' as isolation', [], false),
             'pgsql' => $connection->selectOne("select current_setting('transaction_isolation') as isolation", [], false),
             // Shared-cache SQLite reads another connection's uncommitted rows with this pragma on.
             'sqlite' => $connection->selectOne("select case when read_uncommitted = 1 then 'read uncommitted' else 'serializable' end as isolation from pragma_read_uncommitted"),
@@ -84,6 +85,20 @@ final class SuperAdminMutex
         if (! in_array($level, ['read committed', 'repeatable read', 'serializable'], true)) {
             throw new LogicException("Super-admin writes do not run on the [{$driver}] connection at isolation level [{$level}]: it could read uncommitted changes.");
         }
+    }
+
+    /**
+     * MariaDB names the variable `tx_isolation` before 11.1 (10.11 is an LTS
+     * until 2028) and adds `transaction_isolation` in 11.1; MySQL 8 has only
+     * `transaction_isolation`.
+     */
+    private static function mysqlIsolationVariable(ConnectionInterface $connection): string
+    {
+        $isMariaDbBefore111 = $connection instanceof MySqlConnection
+            && $connection->isMaria()
+            && version_compare($connection->getServerVersion(), '11.1', '<');
+
+        return $isMariaDbBefore111 ? 'tx_isolation' : 'transaction_isolation';
     }
 
     /** Drivers return the bigint as an int or a numeric string. */

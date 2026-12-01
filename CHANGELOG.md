@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The super-admin guard works on MariaDB before 11.1 (10.11 LTS): its
+  isolation check read `@@transaction_isolation`, which those versions do
+  not have, so every super-admin write failed with error 1193. It now reads
+  `@@tx_isolation` there. CI runs the engine tests on MariaDB 10.11 too.
+
 ### Changed
 
 - Require PHP 8.4 or later.
