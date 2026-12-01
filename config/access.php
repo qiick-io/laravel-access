@@ -107,6 +107,14 @@ return [
         'locks' => true,
     ],
 
+    // Product resource types always enforce their perimeter after activation.
+    'resource_grants' => [
+        'enabled' => false,
+        'migrations' => true,
+        'prune_days' => 365,
+        'schedule' => true,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Principals
@@ -130,7 +138,7 @@ return [
 
     'principals' => [
         'model' => Principal::class,
-        'types' => ['user', 'service', 'agent'],
+        'types' => ['user', 'service', 'agent', 'ceiling'],
         'organisation_required' => false,
         'instance_types' => [],
     ],

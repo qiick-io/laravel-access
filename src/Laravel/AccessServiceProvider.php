@@ -69,6 +69,10 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerPermissions();
         $this->registerPrincipals();
         $this->registerGuards();
+
+        if ($this->app->make(ConfigRepository::class)->get('access.resource_grants.enabled') === true) {
+            $this->app->register(ResourceAccessServiceProvider::class);
+        }
     }
 
     /**

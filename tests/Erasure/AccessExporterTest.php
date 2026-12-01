@@ -169,7 +169,7 @@ it('exports no direct grant for an organisation when grants carry no team', func
 
 it('exports empty stores for tables the product does not have', function (): void {
     ['user' => $user] = seedExportSubject();
-    Schema::drop('principals');
+    Schema::withoutForeignKeyConstraints(static fn () => Schema::drop('principals'));
     Schema::drop('user_group_user');
     Schema::drop('model_has_permissions');
 

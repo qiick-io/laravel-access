@@ -31,7 +31,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    Schema::dropIfExists('principals');
+    Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists('principals'));
     Schema::dropIfExists('users');
     config()->set('access.principals.organisation_required', false);
     config()->set('access.principals.instance_types', []);
@@ -195,7 +195,7 @@ it('refuses instance types that are not plain type names', function (mixed $inst
     'not a list' => ['instance_service'],
 ]);
 
-it('refuses to delete a user who still has a principal, and keeps principals when their owner or creator goes', function (): void {
+it('restricts user and owner deletion while preserving a principal whose creator is deleted', function (): void {
     principalsMigration()->up();
 
     $ownerId = insertPrincipal(['user_id' => 1, 'created_by' => 2]);
@@ -205,12 +205,12 @@ it('refuses to delete a user who still has a principal, and keeps principals whe
     expect(fn () => DB::table('users')->where('id', 1)->delete())->toThrow(QueryException::class);
 
     DB::table('users')->where('id', 2)->delete();
-    DB::table('principals')->where('id', $ownerId)->delete();
+    expect(fn () => DB::table('principals')->where('id', $ownerId)->delete())->toThrow(QueryException::class);
 
     $agent = DB::table('principals')->where('id', $agentId)->first();
 
     expect($agent)->not->toBeNull()
-        ->and($agent->owner_principal_id)->toBeNull()
+        ->and($agent->owner_principal_id)->toBe($ownerId)
         ->and($agent->created_by)->toBeNull()
         ->and(DB::table('users')->where('id', 1)->exists())->toBeTrue()
         ->and(fn () => insertPrincipal(['user_id' => 99]))->toThrow(QueryException::class);

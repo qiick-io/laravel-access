@@ -8,6 +8,8 @@ parameters:
         - config
         # Uses AuthorizesWithPermissionTrait, so PHPStan analyses the trait.
         - tests/Support/PermissionGatedRequest.php
+        - tests/Support/Resources/PerimeterFixtureModel.php
+        - tests/Support/Resources/PerimeterRoleFixtureUser.php
     tmpDir: build/phpstan
     treatPhpDocTypesAsCertain: false
     bootstrapFiles:

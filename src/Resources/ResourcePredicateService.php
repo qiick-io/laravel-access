@@ -1,0 +1,204 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\Access\Resources;
+
+use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Expression;
+use Qiick\Access\Data\ResourceAttributeData;
+use Qiick\Access\Data\ResourceRelationData;
+use Qiick\Access\Data\ResourceScopeData;
+use Qiick\Access\Data\ResourceTypeData;
+
+/** Compiles registered typed facts to grouped, correlated term comparisons.
+ *
+ * @internal
+ */
+final class ResourcePredicateService
+{
+    public const string RECORDS = 'access_candidate';
+
+    public const string GRANTS = 'access_grant';
+
+    public function requestedScope(Builder $records, ResourceTypeData $resource, ResourceScopeData $scope): void
+    {
+        if ($scope->kind === 'boundary') {
+            return;
+        }
+
+        $definition = $resource->scopes[$scope->kind] ?? null;
+
+        if ($definition instanceof ResourceRelationData) {
+            $records->whereExists($this->relation($records, $resource, $definition)
+                ->where("access_related.{$definition->scopeColumn}", $scope->publicId));
+        } elseif ($definition !== null) {
+            $records->where(self::RECORDS.'.'.$definition, $scope->publicId);
+        } else {
+            $records->whereRaw('1 = 0');
+        }
+    }
+
+    public function grantScope(Builder $grants, ResourceTypeData $resource, string $alias = self::GRANTS): void
+    {
+        $prefix = $alias;
+        $grants->where(function (Builder $scopes) use ($resource, $prefix): void {
+            $scopes->where("{$prefix}.scope_kind", 'boundary');
+
+            foreach ($resource->scopes as $kind => $definition) {
+                $scopes->orWhere(function (Builder $scope) use ($kind, $definition, $resource, $prefix): void {
+                    $scope->where("{$prefix}.scope_kind", $kind);
+
+                    if ($definition instanceof ResourceRelationData) {
+                        $scope->whereExists($this->relation($scope, $resource, $definition)
+                            ->whereColumn("access_related.{$definition->scopeColumn}", "{$prefix}.scope_public_id"));
+                    } else {
+                        $scope->whereColumn(self::RECORDS.'.'.$definition, "{$prefix}.scope_public_id");
+                    }
+                });
+            }
+        });
+    }
+
+    public function terms(Builder $grants, ResourceTypeData $resource, bool $hasVerifiedRoleBinding = false, string $alias = self::GRANTS): void
+    {
+        $prefix = $alias;
+        $database = $grants->getConnection();
+        $count = $database->table('resource_grant_terms as access_total')
+            ->whereColumn('access_total.grant_id', "{$prefix}.id")->selectRaw('count(*)');
+        $requirements = $database->table('resource_grant_terms as access_requirement')->selectRaw('count(distinct access_requirement.requirement)')
+            ->whereColumn('access_requirement.grant_id', 'access_term.grant_id')->whereColumn('access_requirement.branch', 'access_term.branch');
+        $matches = $database->table('resource_grant_terms as access_term')
+            ->selectRaw('1')->whereColumn('access_term.grant_id', "{$prefix}.id")
+            ->where(function (Builder $matches) use ($resource, $hasVerifiedRoleBinding): void {
+                $matches->where(function (Builder $constant): void {
+                    $constant->where('access_term.constraint_name', 'access.true')
+                        ->where('access_term.constraint_version', 1)->where('access_term.operator', 'constant_true');
+                });
+
+                if ($hasVerifiedRoleBinding) {
+                    $matches->orWhere(function (Builder $role): void {
+                        $role->where('access_term.constraint_name', 'access.role-binding')->where('access_term.constraint_version', 1)
+                            ->where('access_term.operator', 'equals')->where('access_term.operand_type', 'uuid');
+                    });
+                }
+
+                foreach ($resource->attributes as $name => $attribute) {
+                    $matches->orWhere(function (Builder $constraint) use ($name, $attribute, $resource): void {
+                        $constraint->where('access_term.constraint_name', $name)->where('access_term.constraint_version', $attribute->version);
+
+                        if ($attribute->relation === null) {
+                            $this->comparison($constraint, $attribute, self::RECORDS.'.'.$attribute->column);
+                        } else {
+                            $related = $this->relation($constraint, $resource, $attribute->relation);
+                            $this->comparison($related, $attribute, 'access_related.'.$attribute->column);
+                            $constraint->whereExists($related);
+                        }
+                    });
+                }
+            })
+            ->groupBy('access_term.grant_id', 'access_term.branch')
+            ->having(new Expression('count(distinct access_term.requirement)'), '=', new RegisteredSqlExpression('('.$requirements->toSql().')'));
+        $grants->where("{$prefix}.term_count", '>', 0)->where("{$prefix}.term_count", '=', $count)->whereExists($matches);
+    }
+
+    private function relation(Builder $builder, ResourceTypeData $resource, ResourceRelationData $relation): Builder
+    {
+        $related = $builder->getConnection()->table($relation->table.' as access_related')
+            ->selectRaw('1')->whereColumn('access_related.'.$relation->recordColumn, self::RECORDS.'.'.$resource->recordColumn);
+
+        if ($relation->organisationColumn !== null && $resource->organisationColumn !== null) {
+            $related->whereColumn('access_related.'.$relation->organisationColumn, self::RECORDS.'.'.$resource->organisationColumn);
+        }
+
+        return $related;
+    }
+
+    private function comparison(Builder $query, ResourceAttributeData $attribute, string $column): void
+    {
+        $query->where(function (Builder $operations) use ($attribute, $column): void {
+            $operations->whereRaw('1 = 0');
+
+            foreach ($attribute->operators as $operator) {
+                $operations->orWhere(function (Builder $operation) use ($operator, $attribute, $column): void {
+                    $operation->where('access_term.operator', $operator)
+                        ->where('access_term.operand_type', in_array($operator, ['empty', 'not_empty'], true) ? 'none' : $attribute->operandType);
+                    $this->operator($operation, $attribute, $operator, $column);
+                });
+            }
+        });
+    }
+
+    private function operator(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void
+    {
+        if ($attribute->compiler !== null) {
+            $query->where(static function (Builder $predicate) use ($attribute, $operator, $column): void {
+                $attribute->compiler->constrain($predicate, $operator, $column, "access_term.value_{$attribute->operandType}");
+
+                if ($predicate->wheres === []) {
+                    $predicate->whereRaw('1 = 0');
+                }
+            });
+
+            return;
+        }
+
+        $grammar = $query->getGrammar();
+        $value = $grammar->wrap("access_term.value_{$attribute->operandType}");
+        $actual = $grammar->wrap($column);
+        $connection = $query->getConnection();
+        $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
+        $collation = match ($driver) {
+            'mysql' => 'utf8mb4_0900_bin',
+            'mariadb' => 'utf8mb4_nopad_bin',
+            'pgsql' => '"C"',
+            default => 'BINARY',
+        };
+        $actualExact = $attribute->operandType === 'text' ? "{$actual} COLLATE {$collation}" : $actual;
+        $length = $driver === 'sqlite' ? 'length' : 'char_length';
+        $prefix = "substr({$actual}, 1, {$length}({$value})) COLLATE {$collation} = {$value} AND substr({$actual}, {$length}({$value}) + 1, 1) = '/'";
+        $contains = match ($driver) {
+            'pgsql' => "strpos({$actual}, {$value}) > 0",
+            'sqlite' => "instr({$actual}, {$value}) > 0",
+            default => "locate({$value}, {$actualExact}) > 0",
+        };
+
+        if (in_array($operator, ['at_most', 'at_least'], true)) {
+            $this->ordinal($query, $attribute, $operator, $actualExact);
+
+            return;
+        }
+
+        // The only SQL substitutions are quoted registry column identifiers,
+        // fixed operand columns and driver-specific built-ins. Values stay in rows.
+        $query->whereRaw(new RegisteredSqlExpression(match ($operator) {
+            'equals' => "{$actualExact} = {$value}",
+            'not_equals' => "({$actual} IS NULL OR {$actualExact} <> {$value})",
+            'prefix' => "({$actualExact} = {$value} OR ({$prefix}))",
+            'not_prefix' => "({$actual} IS NULL OR NOT ({$actualExact} = {$value} OR ({$prefix})))",
+            'empty' => $attribute->operandType === 'text' ? "({$actual} IS NULL OR trim({$actual}) = '')" : "{$actual} IS NULL",
+            'not_empty' => $attribute->operandType === 'text' ? "({$actual} IS NOT NULL AND trim({$actual}) <> '')" : "{$actual} IS NOT NULL",
+            'less_than' => "{$actualExact} < {$value}",
+            'at_or_below' => "{$actualExact} <= {$value}",
+            'greater_than' => "{$actualExact} > {$value}",
+            'at_or_above' => "{$actualExact} >= {$value}",
+            'contains' => $contains,
+            default => '1 = 0',
+        }));
+    }
+
+    private function ordinal(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void
+    {
+        $query->where(function (Builder $levels) use ($attribute, $operator, $column): void {
+            $levels->whereRaw('1 = 0');
+
+            foreach ($attribute->order as $rank => $level) {
+                $covered = $operator === 'at_most' ? array_slice($attribute->order, 0, $rank + 1) : array_slice($attribute->order, $rank);
+                $levels->orWhere(function (Builder $bound) use ($column, $level, $covered): void {
+                    $bound->where('access_term.value_text', $level)->whereIn(new RegisteredSqlExpression($column), $covered);
+                });
+            }
+        });
+    }
+}

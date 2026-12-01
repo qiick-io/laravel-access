@@ -144,10 +144,17 @@ final class AccessBootChecks
      */
     private function assertBooleanSettings(ConfigRepository $config): void
     {
-        foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'migrations.locks', 'principals.organisation_required'] as $key) {
+        foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'migrations.locks', 'principals.organisation_required',
+            'resource_grants.enabled', 'resource_grants.migrations', 'resource_grants.schedule'] as $key) {
             if (! is_bool($config->get("access.{$key}"))) {
                 throw new RuntimeException("access.{$key} must be a boolean.");
             }
+        }
+
+        $retention = $config->get('access.resource_grants.prune_days');
+
+        if (! is_int($retention) || $retention < 365) {
+            throw new RuntimeException('access.resource_grants.prune_days must be an integer of at least 365.');
         }
     }
 

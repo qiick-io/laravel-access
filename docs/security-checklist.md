@@ -57,3 +57,15 @@ a user) and the connection-name boot check (`Feature/BootChecksPhpUnitTest`
 › fails when a database connection reports a name other than its key).
 
 Summary: 22 covered (AC11 once #67 and #72 merge), 5 partial (AC8, AC14, AC17, P4, P6), 2 product or out of scope (AC16, P5), 0 gap.
+
+## Resource grant conformance
+
+The resource engine fixtures in `tests/Feature/Resources/ResourcePerimeterTest.php`
+run on SQLite, MySQL, MariaDB and PostgreSQL. They verify complete grant
+composition, unsupported effects, live role and membership boundaries,
+credential ceilings, field filtering, registry activation, transactional
+audit and mirror failures, privacy operations, and a selective plan over
+one million records. The protected builder refuses unscoped hydration and
+reload after revocation. The fixture injects unscoped reads, late filtering
+and legacy ACL reads and checks that the reusable conformance checks flag
+them. Products run the same kit against their own production inventory.

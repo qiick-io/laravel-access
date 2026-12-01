@@ -13,10 +13,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use LogicException;
+use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
+use Qiick\Access\Contracts\ResourceRoleDelegationContract;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\SuperAdminMutex;
 
 /**
  * PrincipalDirectory over the package principals table.
@@ -40,6 +43,39 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     public function forMember(Authenticatable $user, ?string $organisationId): Principal
     {
         $organisationId = $this->normalisedOrganisationId($organisationId);
+
+        if ($this->config->get('access.resource_grants.enabled') !== true) {
+            return $this->persistMember($user, $organisationId);
+        }
+
+        $connection = $this->erasureConnection();
+        SuperAdminMutex::assertCommittedIsolation($connection);
+
+        return $connection->transaction(function () use ($connection, $user, $organisationId): Principal {
+            SuperAdminMutex::acquire($connection);
+            $existing = $this->query()->where('type', 'user')->where('organisation_id', $organisationId)
+                ->where('user_id', $user->getAuthIdentifier())->lockForUpdate()->first();
+            $shouldActivate = $existing === null || $existing->deactivation_reason === DeactivationReasonEnum::Offboarded;
+
+            if ($shouldActivate) {
+                app(ResourceRoleDelegationContract::class)->assertPrincipalActivation($user, $organisationId, $existing);
+            }
+
+            $principal = $this->persistMember($user, $organisationId);
+
+            if ($shouldActivate) {
+                app(ResourceGrantGovernanceContract::class)->record($connection, 'principal-activation', null, [
+                    'public_id' => $principal->id,
+                    'organisation_id' => $organisationId,
+                ]);
+            }
+
+            return $principal;
+        });
+    }
+
+    private function persistMember(Authenticatable $user, ?string $organisationId): Principal
+    {
 
         // The membership unique index makes this idempotent under concurrency.
         $principal = Principal::unguarded(fn (): Principal => $this->query()->createOrFirst(
@@ -171,6 +207,29 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     public function erasureConnection(): Connection
     {
         return $this->database->connection($this->query()->getModel()->getConnectionName());
+    }
+
+    /**
+     * Direct principal and ownership links establish whose grant data may be read.
+     * Call before unlinking the principals in the erasure transaction.
+     *
+     * @internal
+     *
+     * @return list<string>
+     */
+    public function resourceGrantSubjectIds(int|string $userId, ?string $organisationId): array
+    {
+        $roots = [];
+
+        foreach ($this->subjectPrincipals($userId, [], $organisationId)->useWritePdo()->pluck('id') as $principalId) {
+            if (is_string($principalId)) {
+                $roots[] = $principalId;
+            }
+        }
+
+        $owned = array_merge([], ...array_map(fn (string $principalId): array => $this->ownedIds($principalId, $organisationId), $roots));
+
+        return array_values(array_unique([...$roots, ...$owned]));
     }
 
     /**
