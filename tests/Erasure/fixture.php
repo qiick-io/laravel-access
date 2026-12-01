@@ -46,6 +46,7 @@ return new class implements ErasureFixture
                 ...array_fill_keys(['user_id', 'granted_by'], 'personal'),
             ],
             'user_group_role' => array_fill_keys(['user_group_id', 'role_id', 'created_at', 'updated_at'], 'other'),
+            'access_locks' => array_fill_keys(['name', 'version'], 'other'),
             'roles' => array_fill_keys(['id', 'organisation_id', 'name', 'guard_name', 'created_at', 'updated_at'], 'other'),
             'permissions' => array_fill_keys(['id', 'name', 'guard_name', 'created_at', 'updated_at'], 'other'),
             'role_has_permissions' => array_fill_keys(['role_id', 'permission_id'], 'other'),

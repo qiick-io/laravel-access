@@ -144,7 +144,7 @@ final class AccessBootChecks
      */
     private function assertBooleanSettings(ConfigRepository $config): void
     {
-        foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'principals.organisation_required'] as $key) {
+        foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'migrations.locks', 'principals.organisation_required'] as $key) {
             if (! is_bool($config->get("access.{$key}"))) {
                 throw new RuntimeException("access.{$key} must be a boolean.");
             }

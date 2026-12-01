@@ -84,7 +84,7 @@ return [
     |--------------------------------------------------------------------------
     |
     | Each switch loads one set of package migrations (default true). The
-    | two sets are independent, so there is no single `load` switch (see
+    | sets are independent, so there is no single `load` switch (see
     | docs/decisions/2026-11-29-migration-switches.md). An app that publishes
     | a set (`--tag=access-migrations`) turns that set's switch off, so it
     | does not run twice. Turning `principals` off also turns off the guard
@@ -94,13 +94,17 @@ return [
     |   user_group_role). externa 1.x sets it to false and adopts the same
     |   table shape through its own additive migration;
     | - principals: the principals table. Off also turns off the guard that
-    |   refuses to delete a user who still holds principals.
+    |   refuses to delete a user who still holds principals;
+    | - locks: the access_locks table, the mutex every super-admin write
+    |   takes. SuperAdminGuard and ExclusiveSuperAdmin::write() need it on the
+    |   users' connection: an app that turns this off creates it itself.
     |
     */
 
     'migrations' => [
         'groups' => true,
         'principals' => true,
+        'locks' => true,
     ],
 
     /*

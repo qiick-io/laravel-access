@@ -123,6 +123,9 @@ if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
 }
 ```
 
+`access_locks` (the super-admin mutex) is a new migration file:
+`php artisan migrate` creates it on a beta database as on a fresh one.
+
 A product that owns these tables (migration switches off) may keep its own
 shape: `Testing\AssertsGroupTablesSchema` accepts the unique keys with or
 without `deletion_key`.
@@ -146,12 +149,20 @@ resolve it from the container need no change; code that calls
 `new SuperAdminGuard($resolver, $activeUsers, $database)` drops `$database`.
 
 `wouldLeaveNoActiveSuperAdmin($change, $lock = null, $authorize = null, $attempts = 1)`
-now owns its transaction and throws a `LogicException`, before any callback
-runs, when it is called inside a transaction on the active users'
-connection, or when that connection's primary runs PostgreSQL REPEATABLE
-READ or READ UNCOMMITTED. Keep the PostgreSQL default READ COMMITTED or use
-SERIALIZABLE, and write every super-admin demotion on the active users'
-connection, through the guard.
+now owns its transaction. It and `ExclusiveSuperAdmin::write()` first take
+the super-admin mutex, the `super_admin` row of the new `access_locks` table
+(migration set `locks`, on by default; an app that turns
+`access.migrations.locks` off creates the table on the users' connection
+itself, and `access:check` asks for it). Inside another transaction on that
+connection (a test transaction, a caller's own `DB::transaction()`) the guard
+runs in a savepoint, at any committed isolation level. When that outer
+transaction's snapshot predates another super-admin write, both throw a
+`PDOException` with SQLSTATE 40001 before any callback runs: the owner of
+the outer transaction retries it (`DB::transaction(..., $attempts)` does).
+The guard refuses READ UNCOMMITTED with a `LogicException`, SQLite's
+`read_uncommitted` pragma included. Write every super-admin change on the
+active users' connection, through the guard or `ExclusiveSuperAdmin::write()`:
+another write takes no mutex.
 
 A product that wrapped the guard in its own retryable transaction (lock the
 rows the write hangs on, lock the users, re-authorise, then call the guard)
