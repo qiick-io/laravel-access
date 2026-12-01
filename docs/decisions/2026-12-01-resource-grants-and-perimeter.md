@@ -1,110 +1,112 @@
 # 2026-12-01 resource grants and one perimeter evaluator
 
-Proposed for design review before the Laravel Access release candidate.
+Proposed for design re-review before the Laravel Access release candidate.
 
-## Context
+## Decision and scope
 
-The 2026-11-22 Laravel Access design (§1, R6 and §15) leaves resource ACLs
-in product policies and forbids a hook that can grant through
-`Gate::before`. Instituta now needs the same policy for index, search,
-context, API, MCP and export. Its resolver collapses visibility, area and
-path across grants, creating combinations no individual grant allows.
-Instituta separately fixed search escaping the requested product. Keep
-that guarantee in the shared contract. Decisions 1 and 2 of the
-2026-12-01 Instituta synthesis call for one evaluator and complete grant
-predicates.
+The 2026-11-22 design (§1, R6 and §15) assigns resource ACLs to products.
+The 2026-12-01 access-grants brief recommends path A, leaving grants in
+Instituta. This proposal supersedes that recommendation and the earlier
+ownership decision for resource grants once approved. It takes path B
+under the fleet requirement to avoid later rewrites of permissions,
+grants and credentials. R6 still prohibits a product hook that can
+grant through `Gate::before` and a second credential scope parser.
 
-The 2026-12-01 access-grants analysis calls package-owned grants path B.
-That path costs more up front because the products currently model
-different things. Instituta grants to principals and groups on nested
-scopes, Excubia links groups to project groups, Signaculum stores roles on
-organisation memberships, and Externa combines role, collection, action
-and rules. All four need the same composition and enforcement guarantees
-even when the resource facts and provisioning lifecycle differ.
+Adopt the [shared contract](../resource-grants.md). Laravel Access owns
+one positive SQL evaluator, canonical grants with indexed terms, live
+principal/group/role/audience subjects, required enforcement, credential
+ceiling principals and the conformance kit. Policies call protected
+queries or the same evaluator. Products register typed facts and scopes.
+Spatie roles remain live audience membership and coarse permissions
+remain prerequisites. A resource grant remains the positive authority.
 
-The 2026-12-01 identity audit also found four product-owned group models
-and policies, a globally unique group name and a nullable-on-delete
-principal link in Instituta, and two representations of organisation
-membership in Signaculum. Externa's 1.x tables already ship in stable
-releases. The package shape must be attainable without rewriting those
-migrations or losing existing authorization state.
+The design represents Instituta's owner-only organisation subtree and
+ordinal visibility, Excubia's live project groups and everyone audience,
+Signaculum's versioned membership source with live role liveness, and
+Externa's role-based collection, field and file policies without copying
+rules per member. Externa canonicalizes each legacy logical role rule
+once at cutover. Its authority then lives in the grant store. Raw
+legacy role matrices stay only as the conservative rollback mirror.
 
-## Proposed decision
+Adopt the shared `UserGroup` model and `UserGroupPolicy`. Keep the
+restrictive user FK and make `principals.owner_principal_id` restrictive
+before freeze, with ownership driven by principal type. Externa's
+rollback reader and additive group rehearsal are required before the
+corresponding schema freeze and product activation. Instituta adopts
+package groups/principals before the RC. Resource cutover order remains
+Instituta, Excubia projects, Signaculum, then Externa. All four use
+organisation UUIDs and Spatie teams before their first grants, with a
+default organisation for Excubia and Externa.
 
-Adopt the [resource grant contract](../resource-grants.md) as the fleet
-standard. Laravel Access owns grant storage, validated writes, subject
-resolution, predicate composition, SQL enforcement and the cross-surface
-conformance kit. Products register typed resource and constraint schemas
-and describe their relational data. Every grant is a full predicate.
-The evaluator unions complete grants and intersects with the verified
-owner, credential and requested scope where applicable. Authorization is
-an explicit allow and defaults to deny. A policy or application service
-calls the evaluator directly.
+## Compatibility decisions
 
-Standardize the base `UserGroup` model, base `UserGroupPolicy` and group
-schema in the package. Products extend the model and policy for
-relationships and additional restrictions. Package guards own boundary
-and C30 decisions. Standardize `RESTRICT` on `principals.user_id` so
-erasure explicitly unlinks principals before hard deletion. Signaculum
-keeps its membership row as the source for membership and role semantics,
-with the principal derived in the same transaction.
-
-This supersedes §1 and §15 of the existing design for ownership of grant
-storage and perimeter evaluation once approved. R6 still forbids a grant
-override through `Gate::before` and a duplicate credential scope parser.
-Spatie retains coarse role and permission resolution. Existing policy and
-credential entry points keep their contracts. The existing
-[schema version decision](2026-12-01-no-schema-version.md) still applies
-to its five relational tables. Grants store a versioned authorization
-payload and therefore carry `schema_version` under F8.
-
-The package-owned contract makes a group start-time omission, predicate
-flattening or ranking-before-authorization failure testable once across
-products. A product-local evaluator shares the primitives but repeats
-these security decisions at each adoption. Spatie-style permissions
-alone model actions and roles. They cannot represent containment,
-path boundaries or correlated record predicates in SQL. A free-form
-JSON or raw SQL hook can store novel shapes but leaves validation and
-composition to every caller. Stable typed registration makes the
-common SQL contract testable while allowing different product vocabularies.
-
-## Compatibility after release
-
-| What would break installed products or require rewriting grants | Design choice that avoids it for planned extensions |
+| Change that would break deployed policy or require rewriting sensitive data | Contract to freeze |
 | --- | --- |
-| Making scope IDs tenant aliases, using mutable slugs, or interpreting a null organisation as all tenants | Exact organisation or installation boundary and immutable public scope UUIDs from the start. Products add scope kinds and describe live containment through the registry. |
-| Adding physical columns for each product dimension, or adding an action column each time a product grows | Versioned typed payload fields in one envelope, separate stable action keys, and an extension interface that compiles into the existing grouped SQL evaluator. New registered resource types, actions, scope kinds and constraint kinds require no grant-table change. |
-| Reusing a constraint name/version with a different value type or meaning, or reinterpreting a stored empty list | A stored field version has immutable semantics. Add a new version, keep the old decoder and have new writes opt into the new shape. Introduce a new envelope version only when the envelope itself needs a new representation. |
-| Activating new writes while an evaluator, background job or rollback build cannot decode the version | Deploy compatible readers first across workers, jobs and web nodes. Enable writers after the reader deployment is verified. An incompatible reader denies the affected grant. Keep compatible readers available through rollback. Existing grants can stay in their original format. |
-| Changing case or padding rules, moving from per-row OR to per-field OR, adding an implicit super-admin allow, or treating a disjoint scope as unrestricted | Freeze exact comparison, positive complete-predicate OR, intersection ceilings and deny-by-default as contract semantics. Treat changes to these rules as a separately reviewed breaking contract. |
-| Introducing native deny precedence or a new kind of subject, such as a role that can grant independently of a principal or group | The stable evaluator has one positive grant model. Different audiences are provisioned as principals or groups. Explicit vetoes remain narrowing prerequisites. A third subject or deny precedence would change the authorization model and requires a separate breaking decision. |
-| Dropping an in-use reader or registry kind, reusing a public ID, or weakening revocation consistency | Retain readers for every live stored version. A product retires a kind only after proving that it has no live grants and after following the documented compatibility window. IDs remain retired. Fresh grant and membership checks are part of the evaluator contract. |
-| Retrofitting tenant-safe group names or swapping the user link's delete action after adoption | Keep the package's scoped group keys and restrictive principal FK. Rehearse Externa 1.x against the frozen shape and prove a forward-only expand-and-contract path before the RC. Use the existing compatibility allowance for global name uniqueness only on the mono-tenant legacy schema. |
+| New product resource, action, scope, constraint or audience needs columns | Compile registered types and scope/subject relations over the shared schema. Store typed versioned operands and verify boundary ownership. New product vocabulary needs no core storage change. |
+| New bundle action, intermediate visibility level or a role reassignment requires copying grants or tokens | Resolve action and order references in the activated registry. Record approved expansions and grant audits. Resolve roles and audiences live. Registry additions do not mutate grant rows or credentials. |
+| Existing constraint kind, typed mode or null semantics change | Retain immutable decoder/operator versions. New incompatible semantics use a new version. Omission is canonical unrestricted. A tagged empty allowlist denies. Legacy Instituta NULL and empty lists are explicitly converted during the one-time import. |
+| Per-product credential resource fields become a fleet contract | Every stored resource ceiling is a grant on a dedicated ceiling principal. Persist one pointer and coarse scopes in credentials. Treat owner/ceiling FK and type behavior as invariants. |
+| Reinterpreting null tenant, exact identifiers or scope direction | Explicit verified tenant context and case-exact NO PAD comparison. Installation scope cannot act on tenant rows. Grant containment and content applicability stay separate. |
+| Adding precedence or implicit global grants | Keep positive union of complete grant predicates, then intersect applicable ceilings. Typed negative tests express exclusions within a grant. A cross-arm veto would change the authorization model and requires a separate breaking decision. No dormant `effect` column. |
+| First deployment supports old readers that misread new fields or stale ACLs | Deploy readers before writers or registry activation. Unknown data denies. Externa after cutover can roll back only to a fenced compatible build that intersects the live perimeter and the conservative mirror. |
+| UTC historical events overflow on MySQL or require different types after freeze | Record a scoped proposed F8 divergence for `created_at`, `updated_at` and `revoked_at` on the grant tables. Use UTC `dateTime` to match existing Access tables and avoid MySQL's 2038 timestamp ceiling. Register it with the maintainer's decision and a pre-stable review date in the implementation PR. |
+| Later removing a version, changing comparison, weakening revocation, or adding principal/role semantics beyond the frozen model | Retain readers for live versions and public identities forever. These changes require separate approval and a compatible rollout. Demonstrate widening cannot occur under mixed readers. |
 
-This design aims to avoid a core change or an authorization data rewrite
-when a product adds a resource, scope, action or constraint. The first
-adoption still needs a migration from each product's legacy representation.
-Future mandatory changes to the protocol itself require explicit review,
-forward-compatible rollout and a migration plan under F21. Deliberate
-changes to a policy's meaning require explicit, auditable replacement of
-the affected grants.
+Approved authorization changes receive an auditable registry revision or
+explicit grant replacement. Version rollout must preserve older readers
+as specified in the contract. Overriding baseline decisions later is a
+policy change, not a prerequisite to bringing a product onto this model.
 
-## Review and rollout
+## Review resolutions
 
-Review the typed SQL boundary, exact tenant isolation, behaviour after
-revocation and membership changes, search ranking isolation, and the product
-mappings against real fixtures. Externa's role projection, field filters and
-ownerless credential transition are cutover decisions. Signaculum's platform
-administrative access and Excubia's visibility and ingest baselines require
-explicit product mappings. Product parity tests must distinguish intended
-tightening from compatibility errors.
+Finding labels refer to the first Claude and Cursor reviews of PR #110 at
+`bb5507cb6b1e2514b79b7a1616912d0306a97854`. Deliberate differences between
+suggested remedies are documented below.
 
-Implementation follows design review and maintainer approval. Prove the
-storage contract, SQL and record parity, erasure and export, and the
-conformance kit on the package database matrix before freezing the RC
-contract. Register the implemented public APIs, including the base model
-and policy, in `docs/public-api.md`. Validate the package groups and principals in Instituta and
-complete the additive Externa group rehearsal before the RC. Adopt resource
-grants in Instituta first, then Excubia projects, Signaculum and Externa.
-Each product rehearses its cutover on disposable data before switching the
-authoritative read path.
+| Finding | Design change |
+| --- | --- |
+| Claude H1 | [Live subjects](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) adds role and audience subjects to the checked schema. Externa's live role membership and Excubia's everyone audience no longer require copied grants. |
+| Claude H2 | [Registry changes](../resource-grants.md#typed-constraints-and-registry-changes) freezes versioned action references and ordinal bounds, with governed activation of bundle and ordering changes. |
+| Claude H3 | [Credentials](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) stores resource limits exclusively as ceiling-principal grants, with a credential FK and live role binding. |
+| Claude H4 | [Storage and provenance](../resource-grants.md#storage-and-provenance) adds source/UUID/slot/revision, liveness, idempotency, revoker/reason and metadata. |
+| Claude H5 | [Delegation](../resource-grants.md#delegation-and-lifecycle) requires a serialized subset proof on grant, group/role membership, restore, ownership, credential and enrollment changes, including future windows. |
+| Claude H6 | [Required enforcement](../resource-grants.md#required-enforcement-and-bypass) requires a guarded global scope and SQL reader, audited central bypass, scanner and closed inventory. |
+| Claude H7 | [Externa rollback](../resource-grants.md#externa-1x-expansion-and-rollback-rehearsal) requires the stamped compatible reader, live intersection, narrowing mirror writes and subset rehearsal. |
+| Claude H8 | [Predicate terms](../resource-grants.md#indexed-predicate-terms) and [performance](../resource-grants.md#evaluation-and-performance) freeze typed term storage, indexed set-based joins, declared shape dispatch and the four-engine plan/cardinality gate. |
+| Claude M1 | [Typed constraints](../resource-grants.md#typed-constraints-and-registry-changes) accepts omission as the sole stored unrestricted form, rejects bare arrays and treats a tagged empty allowlist as false. |
+| Claude M2 | [Live subjects](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) requires owner-chain integrity by principal type and restrictive ownership FKs. Externa revokes ownerless legacy keys and restricts owner deletion. |
+| Claude M3 | [Tenant boundary](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) mandates a real default organisation and Spatie teams for Excubia and Externa before grants ship. |
+| Claude M4 | [Typed constraints](../resource-grants.md#typed-constraints-and-registry-changes) adds two-valued negation and four-engine legacy-coercion parity. |
+| Claude M5 | [Instituta scope](../resource-grants.md#instituta) freezes one hierarchy dimension, exact kinds and separate ancestor content applicability. |
+| Claude M6 | [Field APIs](../resource-grants.md#query-and-field-apis) registers per-cell projections and intersects independent role/owner/key relations before hydration or write. |
+| Claude M7 | [Externa files](../resource-grants.md#externa-collections-fields-and-files) maps file ACLs, atomic nearest-override state and legacy key scope. |
+| Claude M8 | [Freshness](../resource-grants.md#freshness-and-caching) forces write PDO on the composed outer and derived builders and exercises lagging replicas. |
+| Claude M9 | [Registered relations](../resource-grants.md#indexed-predicate-terms) requires explicit boundary or FK proof and injects the equality into each relation. |
+| Claude M10 | [Audit](../resource-grants.md#audit-personal-export-and-erasure) requires in-transaction protected snapshots, temporal facts, controlled access and coordinated retention. |
+| Claude L1 | [Compatibility](#compatibility-decisions) retains typed negative tests within an allow arm and records the breaking nature of any later cross-arm veto. |
+| Claude L2 | [Delegation and lifecycle](../resource-grants.md#delegation-and-lifecycle) requires non-enumerating uniqueness failures and a regression fixture. |
+| Claude L3 | [Delegation and lifecycle](../resource-grants.md#delegation-and-lifecycle) revokes scope-target grants on deletion/move and defines chunked tenant offboarding. |
+| Claude L4 | [Query APIs](../resource-grants.md#query-and-field-apis) offers bulk `allowsMany` through the same relation. |
+| Claude L5 | [Compatibility](#compatibility-decisions) names the proposed historical `dateTime` divergence and the 2038 rationale. |
+| Claude L6 | [Tenant boundary](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) provisions platform access atomically with tenant creation. |
+| Claude L7 | [Externa rehearsal](../resource-grants.md#externa-1x-expansion-and-rollback-rehearsal) defines active eligible humans and authorized restore/provision behavior. |
+| Cursor F1 | [Externa role rules](../resource-grants.md#externa-collections-fields-and-files) are imported once per logical rule and matched against live role membership. The package-owned role subject follows Claude H1 and eliminates the parallel authoritative legacy ACL. |
+| Cursor F2 | [Product cutovers](../resource-grants.md#product-cutovers) inventories sibling ACL tables and maps `file_permissions` through the same live role path. |
+| Cursor F3 | [Explicit baselines](../resource-grants.md#explicit-access-baselines) freezes public, admin, super-admin, Spatie-only and ownerless handling and labels intentional tightenings. |
+| Cursor F4 | [Typed constraints](../resource-grants.md#typed-constraints-and-registry-changes) and [Instituta import](../resource-grants.md#instituta) freeze the allowlist mode, local exclusion semantics and the legacy NULL/empty codec. |
+| Cursor F5 | [Instituta scope](../resource-grants.md#instituta) freezes owner-only subtree, unchanged constraints and sibling fixtures. |
+| Cursor F6 | [Enforcement](../resource-grants.md#required-enforcement-and-bypass) and [conformance](../resource-grants.md#cross-surface-conformance) require closed inventory coverage, runtime guarding and bypass mutation cases. |
+| Cursor F7 | [Tenant boundary](../resource-grants.md#live-subjects-tenant-boundary-and-credentials) rejects missing tenant identifiers. [Signaculum](../resource-grants.md#signaculum) inventories source writers, liveness and revocation-only reconciliation. |
+| Cursor F8 | [Excubia](../resource-grants.md#excubia) replaces both legacy project scopes with the shared perimeter and requires before-start denial fixtures. |
+| Cursor F9 | [Performance](../resource-grants.md#evaluation-and-performance) freezes indexes and measurable cardinality/plan gates. [Enforcement](../resource-grants.md#required-enforcement-and-bypass) bans authorization outcome caches. |
+| Cursor F10 | [Audit](../resource-grants.md#audit-personal-export-and-erasure) mandates typed classification and a durable write-time snapshot, with a 365-day default retention window and conformance. |
+| Cursor F11 | [Decision](#decision-and-scope) supersedes path A and records all four portable product shapes. |
+
+## Approval and implementation
+
+Both reviewers re-check this design before maintainer approval. Prove the
+new tables and evaluator on all package engines, wire the closed
+conformance inventory and rehearse the populated Externa 1.x expansion.
+Register the public API when implementation lands. The current change is
+documentation. No schema, runtime behavior or product data changes are
+included.
