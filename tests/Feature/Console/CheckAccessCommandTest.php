@@ -236,6 +236,26 @@ it('does not require the group tables for a product group source with the group 
         ->toContain('cannot be listed');
 });
 
+it('requires every resource dependency even when a product manages its migrations (F2)', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    config()->set('access.migrations.groups', false);
+    config()->set('access.migrations.principals', false);
+    app()->forgetScopedInstances();
+    app()->instance(GroupRoleSourceContract::class, Mockery::mock(GroupRoleSourceContract::class));
+
+    foreach (['user_group_role', 'user_group_user', 'user_groups', 'principals'] as $table) {
+        Schema::drop($table);
+    }
+
+    expect(Artisan::call('access:check'))->toBe(1);
+    $diagnostic = Artisan::output();
+
+    foreach (['principals', 'user_groups', 'user_group_role', 'user_group_user', 'resource_grants',
+        'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry'] as $dependency) {
+        expect($diagnostic)->toContain("Table [{$dependency}] is missing on the default connection");
+    }
+});
+
 it('still requires the group tables when the package source reads product-owned tables (F2)', function (): void {
     // Externa 1.x: group migrations off, the same tables owned by the product.
     config()->set('access.migrations.groups', false);

@@ -6,6 +6,7 @@ namespace Qiick\Access\Resources;
 
 use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Grammar;
+use InvalidArgumentException;
 
 /** SQL assembled only from quoted registry identifiers or a framework query.
  *
@@ -13,7 +14,12 @@ use Illuminate\Database\Grammar;
  */
 final readonly class RegisteredSqlExpression implements Expression
 {
-    public function __construct(private string $sql) {}
+    public function __construct(private string $sql)
+    {
+        if (trim($sql) === '') {
+            throw new InvalidArgumentException('A registered SQL expression must contain a predicate or projection.');
+        }
+    }
 
     public function getValue(Grammar $grammar): string
     {

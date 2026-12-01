@@ -47,6 +47,12 @@ final class PerimeterBuilder extends Builder
         }
 
         $scoped = clone parent::applyScopes();
+        $query = $scoped->getQuery();
+
+        if ($query->from !== $resource->table || $query->joins !== null || $query->unions !== null) {
+            throw new PerimeterMissingException('Compose joined resources from separately authorized perimeter relations.');
+        }
+
         $authorized = app(PerimeterEvaluatorService::class)->constraintFor($request)->query()->selectRaw('1')
             ->whereColumn('access_authorized.record_key', $resource->table.'.'.$resource->recordColumn);
 
@@ -126,6 +132,34 @@ final class PerimeterBuilder extends Builder
     public function decrement($column, $amount = 1, array $extra = []): never
     {
         throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
+    }
+
+    /** @param array<string, int|float> $columns
+     * @param  array<string, mixed>  $extra
+     */
+    public function incrementEach(array $columns, array $extra = []): never
+    {
+        throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
+    }
+
+    /** @param array<string, int|float> $columns
+     * @param  array<string, mixed>  $extra
+     */
+    public function decrementEach(array $columns, array $extra = []): never
+    {
+        throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
+    }
+
+    /** @param string|list<string>|null $column */
+    public function touch($column = null): never
+    {
+        throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
+    }
+
+    /** @param array<array-key, mixed> $bindings */
+    public function fromQuery($query, $bindings = []): never
+    {
+        throw new PerimeterMissingException('Use the registered perimeter relation to hydrate resource models.');
     }
 
     /** @param array<array-key, mixed> $parameters */

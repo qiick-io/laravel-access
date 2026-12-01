@@ -14,9 +14,19 @@ final class PerimeterFixtureGovernance implements ResourceGrantGovernanceContrac
 {
     public bool $shouldRefuse = false;
 
+    public int|string|null $grantor = null;
+
+    /** @var list<string> */
+    public array $authorizations = [];
+
+    /** @var list<array{operation: string, before: ?array<array-key, mixed>, after: ?array<array-key, mixed>}> */
+    public array $snapshots = [];
+
     public function authorize(?string $organisationId, string $operation): int|string|null
     {
-        return null;
+        $this->authorizations[] = $operation;
+
+        return $this->grantor;
     }
 
     public function assertDelegable(ResourceGrantData $grant): void {}
@@ -28,5 +38,7 @@ final class PerimeterFixtureGovernance implements ResourceGrantGovernanceContrac
         if ($this->shouldRefuse) {
             throw new RuntimeException('The fixture mirror is unavailable.');
         }
+
+        $this->snapshots[] = ['operation' => $operation, 'before' => $before, 'after' => $after];
     }
 }

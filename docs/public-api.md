@@ -168,20 +168,33 @@ The registry describes managed types, resource relations, actions,
 constraints and sources. The actor adapter verifies the effective principal
 and coarse credential scopes before returning a context. It supplies
 `ResourceCredentialWitnessData` for a credential on the grants connection.
+For delegated subjects, it supplies the verified human owner's audience
+names separately in `PerimeterActorData::ownerAudiences`.
 Register a `ResourceConstraintCompilerContract` for a product operator
 over typed operand columns. The evaluator groups its SQL inside the
 grant and owns the tenant join.
-Administration and role writes use the governed actions. Use
-`ResourceGrantContainmentService` to prove containment for every applicable
-live authority lane under the write lock.
+Ordinary grant and enrollment actions prove containment against fresh
+package grants of the verified human actor under the write lock. Product
+governance and role-delegation adapters can restrict those writes further.
+When the package cannot prove a delegation, use a separately authorized
+provisioning action. Server code fixes `isProvisioning: true`, the policy
+authorizes the `provision-` operation, and the audit records the mode.
+Group and role audit snapshots include the affected subject and previous
+and resulting memberships or roles. The sink maps internal user keys
+to pseudonymous audit references.
 
 `PerimeterEvaluatorService` returns the authorized SQL relation for
 list, search and export, plus record and field queries. Use
-`orderedKeys()` for an indexed keyset page. The internal index range
-does not determine the returned cursor. Use
+`orderedKeys()` for a keyset page. For sparse equality policies, register
+`ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
+index on the tenant, attribute and record columns. Use a typed column whose equality collation
+matches its operand. The SQL selects its index path from the live grant
+branches and applies the complete perimeter before the page limit.
+Read execution leaves the global write mutex unchanged. Use
 `GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
 `PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
 restoration fails closed. Product queue payloads carry public record IDs.
+Compose joins and unions from separately authorized SQL relations.
 Registered write adapters check the existing relation and pass a single
 typed SQL candidate to `allowsProspective()` in the same write transaction.
 Use role-write guards on subject models and `SyncResourceRolesAction` for

@@ -15,7 +15,8 @@ interface PerimeterActorResolverContract
 {
     /**
      * Return null for an unverified actor, a revoked credential, or a coarse
-     * scope that does not cover this request. Resolve on each use.
+     * scope that does not cover this request. Resolve on each use and derive
+     * the human owner's audiences separately from the actor's audiences.
      */
     public function resolve(PerimeterRequestData $request): ?PerimeterActorData;
 }

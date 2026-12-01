@@ -69,3 +69,16 @@ one million records. The protected builder refuses unscoped hydration and
 reload after revocation. The fixture injects unscoped reads, late filtering
 and legacy ACL reads and checks that the reusable conformance checks flag
 them. Products run the same kit against their own production inventory.
+
+`tests/Feature/Resources/RedTeamPerimeterTest.php` checks that the protected
+builder refuses joined and raw hydration, that the scanner flags aliased
+and interpolated SQL, and that read permissions cannot authorize bulk
+writes. Its transaction cases cover concurrent readers and committed
+revocation. The scale cases exercise distinct grant predicates and sparse
+keyset pages on the registered equality index.
+
+The package delegation tests cover ordinary grant creation and replacement,
+group enrollment and restore, role changes and principal activation with
+independently verified authority. They verify closed failure when actor,
+terms, role or membership windows disagree and confirm that the audited
+provisioning decision is explicit.

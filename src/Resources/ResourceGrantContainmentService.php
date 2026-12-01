@@ -71,18 +71,20 @@ final readonly class ResourceGrantContainmentService
             return true;
         }
 
-        $name = $grantedTerms[0]['constraint_name'];
+        $operator = $grantedTerms[0]['operator'];
 
-        if (! is_string($name) || ! isset($resource->attributes[$name]) || ! in_array($grantedTerms[0]['operator'], ['at_least', 'at_most'], true)) {
+        if (! in_array($operator, ['at_least', 'at_most'], true)) {
             return false;
         }
 
+        // The encoder verified both ordinal operands against this registered
+        // order. Equal bounds already matched the canonical envelope.
+        $name = (string) $grantedTerms[0]['constraint_name'];
         $order = $resource->attributes[$name]->order;
         $given = array_search($grantedTerms[0]['value_text'], $order, true);
         $wanted = array_search($requestedTerms[0]['value_text'], $order, true);
 
-        return $given !== false && $wanted !== false
-            && ($grantedTerms[0]['operator'] === 'at_most' ? $wanted <= $given : $given <= $wanted);
+        return $operator === 'at_most' ? $wanted < $given : $given < $wanted;
     }
 
     /**

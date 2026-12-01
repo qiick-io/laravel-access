@@ -71,7 +71,8 @@ return new class extends Migration
             $table->dateTime('revoked_at')->nullable();
             $table->string('source', 96)->collation($collation);
             $table->uuid('source_public_id')->nullable();
-            $table->unsignedSmallInteger('source_slot')->nullable();
+            // PostgreSQL has no unsigned smallint. Preserve the full registered slot range.
+            $table->unsignedInteger('source_slot')->nullable();
             $table->unsignedBigInteger('source_revision')->nullable();
             $table->foreignId('created_by')->nullable()->index()->constrained($users)->restrictOnDelete();
             $table->foreignId('revoked_by')->nullable()->index()->constrained($users)->restrictOnDelete();
@@ -99,7 +100,7 @@ return new class extends Migration
             $table->unsignedSmallInteger('requirement');
             $table->unsignedSmallInteger('position');
             $table->string('constraint_name', 96)->collation($collation);
-            $table->unsignedSmallInteger('constraint_version');
+            $table->unsignedInteger('constraint_version');
             $table->string('operator', 24)->collation($collation);
             $table->string('operand_type', 12)->collation($collation);
             $table->string('value_text', 512)->nullable()->collation($collation);
@@ -115,7 +116,7 @@ return new class extends Migration
         $schema->create('resource_grant_source_slots', static function (Blueprint $table) use ($collation): void {
             $table->string('source', 96)->collation($collation);
             $table->uuid('source_public_id');
-            $table->unsignedSmallInteger('source_slot');
+            $table->unsignedInteger('source_slot');
             $table->unsignedBigInteger('highest_applied_revision');
             $table->primary(['source', 'source_public_id', 'source_slot'], 'access_grant_source_slot_key');
         });

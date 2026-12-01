@@ -28,6 +28,9 @@ final readonly class PerimeterConstraintData
      */
     public function query(): Builder
     {
-        return ($this->build)()->useWritePdo();
+        $query = ($this->build)();
+        $query->useWritePdo();
+
+        return $query;
     }
 }

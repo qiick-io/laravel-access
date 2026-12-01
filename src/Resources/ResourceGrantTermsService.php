@@ -23,15 +23,16 @@ final class ResourceGrantTermsService
     {
         $terms = [];
         $canonical = [];
-        $branches = $envelope['access.any-of'] ?? [$envelope];
+        $hasAlternatives = array_key_exists('access.any-of', $envelope);
+        $branches = $hasAlternatives ? $envelope['access.any-of'] : [$envelope];
 
         if (! is_array($branches) || ! array_is_list($branches) || $branches === [] || count($branches) > 16
-            || (array_key_exists('access.any-of', $envelope) && count($envelope) !== 1)) {
+            || ($hasAlternatives && count($envelope) !== 1)) {
             throw new InvalidArgumentException('Invalid resource constraint branches.');
         }
 
         foreach ($branches as $branch => $constraints) {
-            if (! is_array($constraints) || ($constraints !== [] && array_is_list($constraints))) {
+            if (! is_array($constraints) || (($hasAlternatives || $constraints !== []) && array_is_list($constraints))) {
                 throw new InvalidArgumentException('Each resource constraint branch must be an object.');
             }
 
@@ -43,6 +44,12 @@ final class ResourceGrantTermsService
 
         if (count($terms) > 512) {
             throw new InvalidArgumentException('Too many resource constraint terms.');
+        }
+
+        if ($hasAlternatives && array_any($canonical, static fn (object $branch): bool => get_object_vars($branch) === [])) {
+            // A branch made explicitly unrestricted dominates the alternatives.
+            // Store the canonical unrestricted grant, not an ambiguous empty arm.
+            return $this->encode($resource, []);
         }
 
         return [

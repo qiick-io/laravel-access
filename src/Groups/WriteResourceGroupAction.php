@@ -15,6 +15,7 @@ use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Contracts\ResourceRoleDelegationContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\ExclusiveSuperAdmin;
+use Qiick\Access\Resources\ResourceDelegationService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\SuperAdminMutex;
@@ -34,6 +35,7 @@ final readonly class WriteResourceGroupAction
         private ResourceRoleDelegationContract $delegation,
         private ResourceGrantGovernanceContract $governance,
         private ResourceRoleWriteContextService $roles,
+        private ResourceDelegationService $containment,
     ) {}
 
     /**
@@ -41,7 +43,7 @@ final readonly class WriteResourceGroupAction
      *
      * @api
      */
-    public function addMember(UserGroup $group, Model&Authenticatable $member, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null): void
+    public function addMember(UserGroup $group, Model&Authenticatable $member, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false): void
     {
         if ($startsAt !== null && $expiresAt !== null && $startsAt >= $expiresAt) {
             throw new LogicException('A resource group membership needs a nonempty window.');
@@ -59,7 +61,7 @@ final readonly class WriteResourceGroupAction
                 'starts_at' => $startsAt?->setTimezone($zone)->format('Y-m-d H:i:s'),
                 'expires_at' => $expiresAt?->setTimezone($zone)->format('Y-m-d H:i:s'),
             ]]);
-        }, $startsAt, $expiresAt);
+        }, $startsAt, $expiresAt, $isProvisioning);
     }
 
     /** @api */
@@ -73,19 +75,19 @@ final readonly class WriteResourceGroupAction
     /** @param list<int> $roleIds
      * @api
      */
-    public function syncRoles(UserGroup $group, array $roleIds): void
+    public function syncRoles(UserGroup $group, array $roleIds, bool $isProvisioning = false): void
     {
         $this->change($group, 'group-role-sync', null, $roleIds, static function (UserGroup $storedGroup) use ($roleIds): void {
             $storedGroup->roles()->sync($roleIds);
-        });
+        }, isProvisioning: $isProvisioning);
     }
 
     /** @api */
-    public function restore(UserGroup $group): void
+    public function restore(UserGroup $group, bool $isProvisioning = false): void
     {
         $this->change($group, 'group-restore', null, [], static function (UserGroup $storedGroup): void {
             $storedGroup->restore();
-        });
+        }, isProvisioning: $isProvisioning);
     }
 
     /** @api */
@@ -114,13 +116,13 @@ final readonly class WriteResourceGroupAction
     /** @param list<int> $roleIds
      * @param  Closure(UserGroup): void  $apply
      */
-    private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null): void
+    private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false): void
     {
         $connection = $group->getConnection();
         SuperAdminMutex::assertCommittedIsolation($connection);
         $actor = $this->actors->current()->user;
 
-        $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt): void {
+        $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt, $isProvisioning): void {
             SuperAdminMutex::acquire($connection);
             $storedGroup = $group->newQuery()->withTrashed()->whereKey($group->getKey())->lockForUpdate()->firstOrFail();
 
@@ -128,29 +130,42 @@ final readonly class WriteResourceGroupAction
                 throw new LogicException('Resource group change is outside the authorized boundary.');
             }
 
-            $this->governance->authorize($storedGroup->organisation_id, $operation);
-            $members = $storedGroup->members()->get()->filter(static fn (Model $member): bool => $member instanceof Authenticatable)->values()->all();
+            $isEnrolment = ! in_array($operation, ['group-delete', 'group-force-delete', 'group-member-removal'], true);
+            $grantor = $isEnrolment
+                ? $this->containment->authorize($storedGroup->organisation_id, $operation, $isProvisioning)
+                : $this->governance->authorize($storedGroup->organisation_id, $operation);
+            $members = [];
+
+            foreach ($storedGroup->members()->get() as $member) {
+                if (! $member instanceof Authenticatable) {
+                    throw new LogicException('A resource group has an unrecognized member model.');
+                }
+
+                $members[] = $member;
+            }
 
             if ($newMember !== null) {
                 $members[] = $newMember;
             }
 
-            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt): void {
-                if (! in_array($operation, ['group-delete', 'group-force-delete', 'group-member-removal'], true)) {
+            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning): void {
+                if ($isEnrolment) {
+                    if (! $isProvisioning) {
+                        $this->containment->assertGroup($connection, $storedGroup, $operation, $roleIds, $grantor);
+                    }
+
                     $this->delegation->assertGroupChange($storedGroup, $operation, $newMember, $roleIds, $startsAt, $expiresAt);
                 }
 
+                $before = $this->snapshot($storedGroup, $newMember, $isProvisioning);
                 $this->roles->run($storedGroup, static fn () => $apply($storedGroup));
-                $this->governance->record($connection, $operation, null, [
-                    'public_id' => $storedGroup->getAttribute('public_id'),
-                    'organisation_id' => $storedGroup->organisation_id,
-                ]);
+                $this->governance->record($connection, $operation, $before, $storedGroup->exists ? $this->snapshot($storedGroup, $newMember, $isProvisioning) : null);
             };
             $applyWithExclusivity = function () use ($members, $applyAndAudit, $actor): void {
                 if ($members === []) {
                     $applyAndAudit();
                 } else {
-                    $this->exclusive->write(array_values($members), $applyAndAudit, $actor);
+                    $this->exclusive->write($members, $applyAndAudit, $actor);
                 }
             };
 
@@ -162,5 +177,29 @@ final readonly class WriteResourceGroupAction
                 $applyWithExclusivity();
             }
         });
+    }
+
+    /**
+     * Only authorization-relevant facts go to the restricted audit sink.
+     * Products map internal user keys to their pseudonymous audit subjects.
+     *
+     * @return array<string, mixed>
+     */
+    private function snapshot(UserGroup $group, (Model&Authenticatable)|null $member, bool $isProvisioning): array
+    {
+        $roles = $group->roles();
+        $roleId = $roles->getRelated()->qualifyColumn('public_id');
+        $membership = $member === null ? null : $group->getConnection()->table('user_group_user')
+            ->where('user_group_id', $group->getKey())->where('user_id', $member->getKey())->first(['starts_at', 'expires_at']);
+
+        return [
+            'public_id' => $group->getAttribute('public_id'),
+            'organisation_id' => $group->organisation_id,
+            'is_deleted' => $group->trashed(),
+            'role_public_ids' => $roles->orderBy($roleId)->pluck($roleId)->all(),
+            'member_key' => $member?->getKey(),
+            'membership' => $membership === null ? null : (array) $membership,
+            'is_provisioning' => $isProvisioning,
+        ];
     }
 }

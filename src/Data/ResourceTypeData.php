@@ -31,5 +31,7 @@ final readonly class ResourceTypeData
         public ?string $model = null,
         public ?string $fieldColumn = null,
         public ?string $parentType = null,
+        public ?string $pageIndexAttribute = null,
+        public ?string $pageIndexName = null,
     ) {}
 }

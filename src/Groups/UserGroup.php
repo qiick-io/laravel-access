@@ -24,7 +24,20 @@ class UserGroup extends Model
 
     protected $table = 'user_groups';
 
-    protected $guarded = ['id', 'public_id', 'organisation_id', 'is_instance'];
+    protected $guarded = [];
+
+    /**
+     * Product models can guard more fields. Identity and boundary come from
+     * the authorized writer even when a product extends the model.
+     *
+     * @return list<string>
+     */
+    public function getGuarded(): array
+    {
+        $guarded = parent::getGuarded();
+
+        return $guarded === ['*'] ? $guarded : [...array_values($guarded), 'id', 'public_id', 'organisation_id', 'is_instance'];
+    }
 
     /** @return list<string> */
     public function uniqueIds(): array

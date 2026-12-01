@@ -25,7 +25,7 @@ interface PrincipalDirectory
      * @throws \InvalidArgumentException when organisations are required and none is given
      * @throws \LogicException when the principal was erased (a GDPR tombstone)
      */
-    public function forMember(Authenticatable $user, ?string $organisationId): Principal;
+    public function forMember(Authenticatable $user, ?string $organisationId, bool $isProvisioning = false): Principal;
 
     /**
      * A service or agent principal, optionally owned by another principal.

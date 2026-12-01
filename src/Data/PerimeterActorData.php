@@ -12,6 +12,7 @@ final readonly class PerimeterActorData
 {
     /**
      * @param  list<string>  $audiences  Server-verified audience membership names.
+     * @param  list<string>  $ownerAudiences  Verified for this actor's current human root, independently from the actor's audiences.
      */
     public function __construct(
         public string $principalId,
@@ -22,5 +23,6 @@ final readonly class PerimeterActorData
         public bool $isDelegated = false,
         public array $audiences = [],
         public ?ResourceCredentialWitnessData $localCredential = null,
+        public array $ownerAudiences = [],
     ) {}
 }

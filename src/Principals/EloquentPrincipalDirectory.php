@@ -19,6 +19,7 @@ use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\Resources\ResourceDelegationService;
 use Qiick\Access\SuperAdminMutex;
 
 /**
@@ -40,7 +41,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         private readonly ConfigRepository $config,
     ) {}
 
-    public function forMember(Authenticatable $user, ?string $organisationId): Principal
+    public function forMember(Authenticatable $user, ?string $organisationId, bool $isProvisioning = false): Principal
     {
         $organisationId = $this->normalisedOrganisationId($organisationId);
 
@@ -51,22 +52,30 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         $connection = $this->erasureConnection();
         SuperAdminMutex::assertCommittedIsolation($connection);
 
-        return $connection->transaction(function () use ($connection, $user, $organisationId): Principal {
+        return $connection->transaction(function () use ($connection, $user, $organisationId, $isProvisioning): Principal {
             SuperAdminMutex::acquire($connection);
             $existing = $this->query()->where('type', 'user')->where('organisation_id', $organisationId)
                 ->where('user_id', $user->getAuthIdentifier())->lockForUpdate()->first();
             $shouldActivate = $existing === null || $existing->deactivation_reason === DeactivationReasonEnum::Offboarded;
 
             if ($shouldActivate) {
+                $containment = app(ResourceDelegationService::class);
+                $grantor = $containment->authorize($organisationId, 'principal-activation', $isProvisioning);
+
+                if (! $isProvisioning) {
+                    $containment->assertMembership($connection, $user, $organisationId, $existing, $grantor);
+                }
+
                 app(ResourceRoleDelegationContract::class)->assertPrincipalActivation($user, $organisationId, $existing);
             }
 
             $principal = $this->persistMember($user, $organisationId);
 
             if ($shouldActivate) {
-                app(ResourceGrantGovernanceContract::class)->record($connection, 'principal-activation', null, [
-                    'public_id' => $principal->id,
-                    'organisation_id' => $organisationId,
+                $priorState = $existing === null ? null : ['public_id' => $existing->id, 'organisation_id' => $organisationId,
+                    'deactivated_at' => $existing->deactivated_at?->toIso8601ZuluString()];
+                app(ResourceGrantGovernanceContract::class)->record($connection, 'principal-activation', $priorState, [
+                    'public_id' => $principal->id, 'organisation_id' => $organisationId, 'deactivated_at' => null, 'is_provisioning' => $isProvisioning,
                 ]);
             }
 
@@ -171,7 +180,18 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     {
         // On the principal model's connection, so the cascade is atomic where
         // the rows live, not on the default connection.
-        $ownedIds = $this->database->connection($this->query()->getModel()->getConnectionName())->transaction(function () use ($principal, $reason, $shouldMarkErased): array {
+        $connection = $this->erasureConnection();
+        $usesResourcePerimeter = $this->config->get('access.resource_grants.enabled') === true;
+
+        if ($usesResourcePerimeter) {
+            SuperAdminMutex::assertCommittedIsolation($connection);
+        }
+
+        $ownedIds = $connection->transaction(function () use ($principal, $reason, $shouldMarkErased, $connection, $usesResourcePerimeter): array {
+            if ($usesResourcePerimeter) {
+                SuperAdminMutex::acquire($connection);
+            }
+
             $principalQuery = $this->query()->whereKey($principal->id);
             $deactivatedAt = null;
 

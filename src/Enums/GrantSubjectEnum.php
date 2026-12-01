@@ -22,11 +22,11 @@ enum GrantSubjectEnum: string
      */
     public function column(): string
     {
-        return match ($this) {
-            self::Principal => 'principal_id',
-            self::Group => 'user_group_id',
-            self::Role => 'role_id',
-            self::Audience => 'audience',
-        };
+        return [
+            self::Principal->value => 'principal_id',
+            self::Group->value => 'user_group_id',
+            self::Role->value => 'role_id',
+            self::Audience->value => 'audience',
+        ][$this->value];
     }
 }

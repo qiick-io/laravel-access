@@ -6,6 +6,7 @@ namespace Qiick\Access\Resources;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use LogicException;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
@@ -26,10 +27,11 @@ final readonly class SyncResourceRolesAction
         private ResourceRoleWriteContextService $roles,
         private ResourceRoleDelegationContract $delegation,
         private ResourceGrantGovernanceContract $governance,
+        private ResourceDelegationService $containment,
     ) {}
 
     /** @param list<int> $roleIds */
-    public function execute(Model&Authenticatable $subject, array $roleIds, ?string $organisationId): void
+    public function execute(Model&Authenticatable $subject, array $roleIds, ?string $organisationId, bool $isProvisioning = false): void
     {
         if ($this->teams->currentId() !== $organisationId || ! $subject->exists || ! method_exists($subject, 'syncRoles')
             || ! in_array(GuardsResourceRoleWritesTrait::class, class_uses_recursive($subject), true)) {
@@ -37,16 +39,41 @@ final readonly class SyncResourceRolesAction
         }
 
         $actor = $this->actors->current();
-        $this->superAdmins->write($subject, function () use ($subject, $roleIds, $organisationId): void {
-            $this->governance->authorize($organisationId, 'role-sync');
+        $this->superAdmins->write($subject, function () use ($subject, $roleIds, $organisationId, $isProvisioning): void {
+            $grantor = $this->containment->authorize($organisationId, 'role-sync', $isProvisioning);
+            $relations = $this->roleRelation($subject);
+            $column = $relations->getRelated()->qualifyColumn('public_id');
+            $before = $relations->orderBy($column)->pluck($column)->all();
+
+            if (! $isProvisioning) {
+                $added = array_values(array_diff($roleIds, $relations->allRelatedIds()->all()));
+                $this->containment->assertRoles($subject->getConnection(), $organisationId, $added, $grantor);
+            }
+
             $this->delegation->assertRoleChange($subject, $roleIds, $organisationId);
             $this->roles->run($subject, static function () use ($subject, $roleIds): void {
                 $subject->syncRoles($roleIds);
             });
-            $this->governance->record($subject->getConnection(), 'role-sync', null, [
-                'organisation_id' => $organisationId,
-                'role_ids' => $roleIds,
-            ]);
+            $subjectContext = ['organisation_id' => $organisationId, 'subject_key' => $subject->getKey(), 'is_provisioning' => $isProvisioning];
+            $this->governance->record($subject->getConnection(), 'role-sync',
+                [...$subjectContext, 'role_public_ids' => $before],
+                [...$subjectContext, 'role_public_ids' => $this->roleRelation($subject)->orderBy($column)->pluck($column)->all()],
+            );
         }, $actor->user);
+    }
+
+    /** @template SubjectType of Model
+     * @param  SubjectType  $subject
+     * @return MorphToMany<Model, SubjectType>
+     */
+    private function roleRelation(Model $subject): MorphToMany
+    {
+        $relation = method_exists($subject, 'roles') ? $subject->roles() : null;
+
+        if (! $relation instanceof MorphToMany) {
+            throw new LogicException('A guarded resource role requires the Spatie role relation.');
+        }
+
+        return $relation;
     }
 }

@@ -90,7 +90,7 @@ final class ResourceRegistryService
     private function register(ResourceTypeData $resource): void
     {
         self::assertName($resource->name);
-        self::assertIdentifiers([$resource->table, $resource->recordColumn, $resource->organisationColumn, $resource->fieldColumn]);
+        self::assertIdentifiers([$resource->table, $resource->recordColumn, $resource->organisationColumn, $resource->fieldColumn, $resource->pageIndexName]);
 
         if (isset($this->resources[$resource->name]) || $resource->name === self::OWNER_EQUIVALENT || $resource->actions === []) {
             throw new InvalidArgumentException('Duplicate, reserved, or actionless resource type.');
@@ -145,6 +145,18 @@ final class ResourceRegistryService
 
             if ($attribute->relation !== null) {
                 $this->assertRelation($attribute->relation, $resource);
+            }
+        }
+
+        if (($resource->pageIndexAttribute === null) !== ($resource->pageIndexName === null)) {
+            throw new InvalidArgumentException('A page index requires both an equality attribute and its index name.');
+        }
+
+        if ($resource->pageIndexAttribute !== null) {
+            $index = $resource->attributes[$resource->pageIndexAttribute] ?? null;
+
+            if ($index === null || $index->relation !== null || $index->compiler !== null || ! in_array('equals', $index->operators, true)) {
+                throw new InvalidArgumentException('A page index requires a registered direct scalar equality attribute.');
             }
         }
 

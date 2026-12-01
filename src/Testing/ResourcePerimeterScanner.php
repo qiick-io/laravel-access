@@ -36,11 +36,11 @@ final class ResourcePerimeterScanner
                 $findings[] = ['line' => $token->line, 'reason' => 'dynamic-table'];
             }
 
-            if ($token->id === T_CONSTANT_ENCAPSED_STRING) {
+            if (in_array($token->id, [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) {
                 $value = trim($token->text, "'\"");
 
                 foreach ($protectedTables as $protectedTable) {
-                    if ($value === $protectedTable || preg_match('/\b(?:from|join|update|into)\s+[`"]?'.preg_quote($protectedTable, '/').'\b/i', $value) === 1) {
+                    if ($this->namesProtectedTable($value, $protectedTable)) {
                         $findings[] = ['line' => $tokens[$index]->line, 'reason' => 'protected-table'];
 
                         break;
@@ -50,5 +50,14 @@ final class ResourcePerimeterScanner
         }
 
         return $findings;
+    }
+
+    private function namesProtectedTable(string $value, string $table): bool
+    {
+        $identifier = '[`"]?'.preg_quote($table, '/').'[`"]?';
+        $qualifier = '(?:[`"]?[a-z_][a-z0-9_]*[`"]?\.)?';
+
+        return preg_match('/\A'.$qualifier.$identifier.'(?:\s+(?:as\s+)?[a-z_][a-z0-9_]*)?\z/i', $value) === 1
+            || preg_match('/\b(?:from|join|update|into)\s+'.$qualifier.$identifier.'(?![a-z0-9_])/i', $value) === 1;
     }
 }

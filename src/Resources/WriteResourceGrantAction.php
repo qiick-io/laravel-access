@@ -35,15 +35,16 @@ final readonly class WriteResourceGrantAction
         private ResourceGrantTermsService $terms,
         private ResourceGrantGovernanceContract $governance,
         private Dispatcher $events,
+        private ResourceDelegationService $delegation,
     ) {}
 
     /**
      * Replaying a source revision reuses the active grant ID or returns null
      * when that revision was retired. It never restores a revoked grant.
      */
-    public function create(ResourceGrantData $grant): ?string
+    public function create(ResourceGrantData $grant, bool $isProvisioning = false): ?string
     {
-        return $this->transaction(fn (Connection $database): ?string => $this->write($database, $grant));
+        return $this->transaction(fn (Connection $database): ?string => $this->write($database, $grant, $isProvisioning));
     }
 
     public function revoke(string $publicId, ?string $organisationId, string $reason): bool
@@ -51,14 +52,14 @@ final readonly class WriteResourceGrantAction
         return $this->transaction(fn (Connection $database): bool => $this->revokeGrant($database, $publicId, $organisationId, $reason));
     }
 
-    public function replace(string $publicId, ResourceGrantData $grant, string $reason): string
+    public function replace(string $publicId, ResourceGrantData $grant, string $reason, bool $isProvisioning = false): string
     {
-        return $this->transaction(function (Connection $database) use ($publicId, $grant, $reason): string {
+        return $this->transaction(function (Connection $database) use ($publicId, $grant, $reason, $isProvisioning): string {
             if (! $this->revokeGrant($database, $publicId, $grant->organisationId, $reason)) {
                 throw new RuntimeException('The grant is no longer available for replacement.');
             }
 
-            $replacement = $this->write($database, $grant);
+            $replacement = $this->write($database, $grant, $isProvisioning);
 
             return $replacement ?? throw new RuntimeException('The replacement grant revision was retired.');
         });
@@ -87,12 +88,17 @@ final readonly class WriteResourceGrantAction
         });
     }
 
-    private function write(Connection $database, ResourceGrantData $grant): ?string
+    private function write(Connection $database, ResourceGrantData $grant, bool $isProvisioning): ?string
     {
-        $createdBy = $this->governance->authorize($grant->organisationId, 'create');
+        $createdBy = $this->delegation->authorize($grant->organisationId, 'create', $isProvisioning);
         $resource = $this->registry->find($grant->resourceType);
         $this->validate($database, $grant, $resource === null);
-        $this->governance->assertDelegable($grant);
+
+        if (! $isProvisioning) {
+            $this->delegation->assertGrant($database, $grant, $createdBy);
+            $this->governance->assertDelegable($grant);
+        }
+
         $slot = $this->sourceSlot($database, $grant);
 
         if ($slot !== null && (clone $slot)->where('highest_applied_revision', '>=', $grant->sourceRevision)->exists()) {
@@ -149,7 +155,7 @@ final readonly class WriteResourceGrantAction
             $slot->update(['highest_applied_revision' => $grant->sourceRevision]);
         }
 
-        $this->governance->record($database, 'create', null, $row);
+        $this->governance->record($database, 'create', null, [...$row, 'is_provisioning' => $isProvisioning]);
         $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantCreatedEvent($publicId, $grant->organisationId, $grant->resourceType, $grant->actionKey)));
 
         return $publicId;

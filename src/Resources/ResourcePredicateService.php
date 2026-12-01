@@ -34,7 +34,8 @@ final class ResourcePredicateService
             $records->whereExists($this->relation($records, $resource, $definition)
                 ->where("access_related.{$definition->scopeColumn}", $scope->publicId));
         } elseif ($definition !== null) {
-            $records->where(self::RECORDS.'.'.$definition, $scope->publicId);
+            $candidate = self::RECORDS;
+            $records->where("{$candidate}.{$definition}", $scope->publicId);
         } else {
             $records->whereRaw('1 = 0');
         }
@@ -43,18 +44,19 @@ final class ResourcePredicateService
     public function grantScope(Builder $grants, ResourceTypeData $resource, string $alias = self::GRANTS): void
     {
         $prefix = $alias;
-        $grants->where(function (Builder $scopes) use ($resource, $prefix): void {
+        $candidate = self::RECORDS;
+        $grants->where(function (Builder $scopes) use ($resource, $prefix, $candidate): void {
             $scopes->where("{$prefix}.scope_kind", 'boundary');
 
             foreach ($resource->scopes as $kind => $definition) {
-                $scopes->orWhere(function (Builder $scope) use ($kind, $definition, $resource, $prefix): void {
+                $scopes->orWhere(function (Builder $scope) use ($kind, $definition, $resource, $prefix, $candidate): void {
                     $scope->where("{$prefix}.scope_kind", $kind);
 
                     if ($definition instanceof ResourceRelationData) {
                         $scope->whereExists($this->relation($scope, $resource, $definition)
                             ->whereColumn("access_related.{$definition->scopeColumn}", "{$prefix}.scope_public_id"));
                     } else {
-                        $scope->whereColumn(self::RECORDS.'.'.$definition, "{$prefix}.scope_public_id");
+                        $scope->whereColumn("{$candidate}.{$definition}", "{$prefix}.scope_public_id");
                     }
                 });
             }
@@ -92,7 +94,7 @@ final class ResourcePredicateService
                             $this->comparison($constraint, $attribute, self::RECORDS.'.'.$attribute->column);
                         } else {
                             $related = $this->relation($constraint, $resource, $attribute->relation);
-                            $this->comparison($related, $attribute, 'access_related.'.$attribute->column);
+                            $this->comparison($related, $attribute, "access_related.{$attribute->column}");
                             $constraint->whereExists($related);
                         }
                     });
@@ -100,16 +102,17 @@ final class ResourcePredicateService
             })
             ->groupBy('access_term.grant_id', 'access_term.branch')
             ->having(new Expression('count(distinct access_term.requirement)'), '=', new RegisteredSqlExpression('('.$requirements->toSql().')'));
-        $grants->where("{$prefix}.term_count", '>', 0)->where("{$prefix}.term_count", '=', $count)->whereExists($matches);
+        $grants->where("{$prefix}.term_count", '=', $count)->whereExists($matches);
     }
 
     private function relation(Builder $builder, ResourceTypeData $resource, ResourceRelationData $relation): Builder
     {
-        $related = $builder->getConnection()->table($relation->table.' as access_related')
-            ->selectRaw('1')->whereColumn('access_related.'.$relation->recordColumn, self::RECORDS.'.'.$resource->recordColumn);
+        $candidate = self::RECORDS;
+        $related = $builder->getConnection()->table("{$relation->table} as access_related")
+            ->selectRaw('1')->whereColumn("access_related.{$relation->recordColumn}", "{$candidate}.{$resource->recordColumn}");
 
-        if ($relation->organisationColumn !== null && $resource->organisationColumn !== null) {
-            $related->whereColumn('access_related.'.$relation->organisationColumn, self::RECORDS.'.'.$resource->organisationColumn);
+        if ($relation->organisationColumn !== null) {
+            $related->whereColumn("access_related.{$relation->organisationColumn}", "{$candidate}.{$resource->organisationColumn}");
         }
 
         return $related;
@@ -191,8 +194,6 @@ final class ResourcePredicateService
     private function ordinal(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void
     {
         $query->where(function (Builder $levels) use ($attribute, $operator, $column): void {
-            $levels->whereRaw('1 = 0');
-
             foreach ($attribute->order as $rank => $level) {
                 $covered = $operator === 'at_most' ? array_slice($attribute->order, 0, $rank + 1) : array_slice($attribute->order, $rank);
                 $levels->orWhere(function (Builder $bound) use ($column, $level, $covered): void {

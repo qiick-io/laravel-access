@@ -31,7 +31,7 @@ final class PruneResourceGrantsCommand extends Command
         });
 
         if ($this->option('dry-run')) {
-            $this->line((string) $candidates->count());
+            $this->line(sprintf('%d', $candidates->count()));
 
             return self::SUCCESS;
         }
