@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require PHP 8.4 or later.
 - **Breaking:** every public type carries its role suffix. The twelve
   contracts end with `Contract`, `ActorContext` becomes
   `Data\ActorContextData`, `ActorKind` and `DeactivationReason` move to

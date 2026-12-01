@@ -35,7 +35,7 @@ maintainer's go; until then products install it from the tag.
 
 ## Requirements
 
-- PHP `^8.3`
+- PHP `^8.4`
 - Illuminate auth / contracts / database / http / support `^12.0 \|\| ^13.0`
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
