@@ -10,6 +10,12 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### No `schema_version` column
+
+- Nothing to do: the package tables keep their shape and gain no
+  `schema_version` column before 1.0. The reason is recorded in
+  `docs/decisions/2026-12-01-no-schema-version.md`.
+
 ### Nothing deprecated ships in 1.0
 
 - `PrincipalDirectory::eraseUser()` is removed. Delete users only through the

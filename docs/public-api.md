@@ -293,6 +293,10 @@ package never creates or alters them. Products own the columns they add to
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`),
   so `'abc'` and `'abc '` differ on every engine, as on PostgreSQL and
   SQLite. The other string columns hold enum values or UUID text.
+- **No `schema_version`:** no row stores a serialized payload or a
+  fingerprint, and `metadata` is product-owned JSON the package never reads,
+  so there is no row format to version (F8). See
+  [the decision](decisions/2026-12-01-no-schema-version.md).
 
 ## Error codes
 
