@@ -9,6 +9,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
@@ -231,6 +232,7 @@ it('refuses to save a team-local role with the reserved super-admin name', funct
 it('detects super-admin when the global role arrives only through an instance group', function (): void {
     $registrar = app(PermissionRegistrar::class);
     $registrar->setPermissionsTeamId('org-1');
+    app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => 'org-1']));
     $superAdminRole = Role::create(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => null]);
     // A team-local role of the current organisation, through an organisation group.
     $organisationGroupRole = Role::create(['name' => 'org-viewer', 'guard_name' => 'web', 'organisation_id' => 'org-1']);
@@ -256,6 +258,8 @@ it('detects super-admin when the global role arrives only through an instance gr
 });
 
 it('ignores a team-local role named super-admin that arrives through an instance group', function (): void {
+    app(PermissionRegistrar::class)->setPermissionsTeamId('org-1');
+    app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => 'org-1']));
     $teamLocalRoleId = DB::table('roles')->insertGetId([
         'name' => 'super-admin',
         'guard_name' => 'web',
@@ -263,15 +267,18 @@ it('ignores a team-local role named super-admin that arrives through an instance
     ]);
     $user = SpatieUser::query()->create(['email' => 'group-org-admin@example.com']);
 
-    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
+    $groupRoles = Mockery::mock(GroupRoleWriteSourceContract::class);
     // Every group of the user: here the current-team and instance ones.
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturnUsing(fn (Authenticatable $user): array => [...$groupRoles->roleIdsFor($user), ...$groupRoles->instanceRoleIdsFor($user)]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([$teamLocalRoleId]);
+    $groupRoles->shouldReceive('scheduledInstanceRoleIdsFor')->andReturn([$teamLocalRoleId]);
     $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
-    expect(app(EffectivePermissionResolver::class)->isSuperAdmin($user))->toBeFalse();
+    $resolver = app(EffectivePermissionResolver::class);
+    expect($resolver->isSuperAdmin($user))->toBeFalse()
+        ->and($resolver->hasScheduledSuperAdminRole($user))->toBeFalse();
 });
 
 it('ignores the team filter for a global super-admin assigned in no current team (C30)', function (): void {

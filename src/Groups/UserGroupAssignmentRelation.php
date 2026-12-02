@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Groups;
 
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
@@ -23,10 +24,10 @@ use LogicException;
  */
 final class UserGroupAssignmentRelation extends BelongsToMany
 {
-    /** Keep Laravel's bulk pivot behavior for products without resource grants. */
+    /** Protect direct saves of team-scoped role pivots even without resource grants. */
     public function withGuardedPivot(): static
     {
-        if (config('access.resource_grants.enabled') === true) {
+        if (config('access.resource_grants.enabled') === true || GroupRoleBoundaryService::appliesTo($this->table)) {
             $this->using(UserGroupAssignmentPivot::class);
         }
 
@@ -43,7 +44,10 @@ final class UserGroupAssignmentRelation extends BelongsToMany
     public function attach($ids, array $attributes = [], $touch = true): void
     {
         $this->assertWriteIsHeld();
-        parent::attach($ids, $attributes, $touch);
+        $this->withRoleBoundaryWrite(function () use ($ids, $attributes, $touch): void {
+            $this->assertRoleAssignmentsAreAllowed($ids, $attributes);
+            parent::attach($ids, $attributes, $touch);
+        });
     }
 
     public function detach($ids = null, $touch = true): int
@@ -61,7 +65,19 @@ final class UserGroupAssignmentRelation extends BelongsToMany
     {
         $this->assertWriteIsHeld();
 
-        return parent::sync($ids, $detaching);
+        return $this->withRoleBoundaryWrite(function () use ($ids, $detaching): array {
+            // Check the whole target set before Laravel detaches omitted roles.
+            $this->assertRoleAssignmentsAreAllowed($ids);
+
+            return parent::sync($ids, $detaching);
+        });
+    }
+
+    /** @return array<array-key, mixed> */
+    public function toggle($ids, $touch = true): array
+    {
+        // Laravel detaches first. Roll back those removals if an attachment fails.
+        return $this->withRoleBoundaryWrite(fn (): array => parent::toggle($ids, $touch));
     }
 
     /** @param array<array-key, mixed> $attributes */
@@ -69,7 +85,55 @@ final class UserGroupAssignmentRelation extends BelongsToMany
     {
         $this->assertWriteIsHeld();
 
-        return parent::updateExistingPivot($id, $attributes, $touch);
+        return $this->withRoleBoundaryWrite(function () use ($id, $attributes, $touch): int {
+            $this->assertRoleAssignmentsAreAllowed($id, $attributes);
+
+            return parent::updateExistingPivot($id, $attributes, $touch);
+        });
+    }
+
+    /**
+     * Holds the role boundary across validation and mutation and preserves
+     * batch atomicity when Laravel writes through individual pivot models.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $write
+     * @return TResult
+     */
+    private function withRoleBoundaryWrite(Closure $write): mixed
+    {
+        return GroupRoleBoundaryService::appliesTo($this->table)
+            ? $this->getParent()->getConnection()->transaction($write)
+            : $write();
+    }
+
+    /**
+     * Laravel merges pivot values into the attachment, so validate the keys
+     * as well as the requested roles before any batch write begins.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     */
+    private function assertRoleAssignmentsAreAllowed(mixed $ids, array $attributes = []): void
+    {
+        if (! GroupRoleBoundaryService::appliesTo($this->table)) {
+            return;
+        }
+
+        $roleIds = [];
+        $pivotValues = array_column($this->pivotValues, 'value', 'column');
+
+        foreach ($this->parseIds($ids) as $key => $value) {
+            $values = is_array($value) ? $value + $attributes + $pivotValues : $attributes + $pivotValues;
+
+            if (array_key_exists('role_id', $values) || array_key_exists('user_group_id', $values)) {
+                throw new LogicException('Group role pivot attributes cannot replace the assignment keys.');
+            }
+
+            $roleIds[] = is_array($value) ? $key : $value;
+        }
+
+        GroupRoleBoundaryService::assertAssignable($this->getParent(), $this->getRelated(), $roleIds);
     }
 
     private function assertWriteIsHeld(): void

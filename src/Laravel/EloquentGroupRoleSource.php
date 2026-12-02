@@ -10,9 +10,9 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
-use Qiick\Access\Contracts\GroupRoleSourceContract;
-use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
 use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Groups\GroupRoleBoundaryService;
 
 /**
  * Group roles from the fixed package tables (user_groups / pivots). Soft-deleted
@@ -36,7 +36,7 @@ use Qiick\Access\Contracts\TeamContextContract;
  *
  * @api
  */
-final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAllGroupRolesContract
+final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
 {
     public function __construct(
         private readonly DatabaseManager $database,
@@ -51,8 +51,6 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
      * Runs `$read` with every role lookup as a locking (current) read of the
      * membership, its group (soft-delete state included) and the group's
      * roles, for SuperAdminGuard's recount.
-     *
-     * @internal
      *
      * @template TResult
      *
@@ -104,8 +102,6 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
      * Finds future instance grants so an actor cannot schedule a super-admin
      * promotion that they would be barred from making immediately.
      *
-     * @internal
-     *
      * @return list<int|string>
      */
     public function scheduledInstanceRoleIdsFor(Authenticatable $user): array
@@ -115,8 +111,6 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
 
     /**
      * Pending roles in every organisation matter when checking write exclusivity.
-     *
-     * @internal
      *
      * @return list<int|string>
      */
@@ -200,6 +194,19 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
 
         $constrainGroups($query);
 
+        if ($this->config->get('permission.teams') === true) {
+            $roleClass = $this->config->get('permission.models.role');
+            $teamColumn = $this->config->get('permission.column_names.team_foreign_key', 'team_id');
+
+            if (! is_string($roleClass) || ! is_a($roleClass, Model::class, true) || ! is_string($teamColumn)) {
+                return [];
+            }
+
+            $role = new $roleClass;
+            $query->join($role->getTable(), $role->getQualifiedKeyName(), '=', 'user_group_role.role_id');
+            GroupRoleBoundaryService::restrict($query, $role->qualifyColumn($teamColumn));
+        }
+
         // PostgreSQL refuses FOR UPDATE with DISTINCT; the locking caller only
         // looks names up by these ids, where a duplicate changes nothing.
         $roleIds = ($this->isLockingReads ? $query->lockForUpdate() : $query->distinct())
@@ -224,8 +231,6 @@ final class EloquentGroupRoleSource implements GroupRoleSourceContract, ListsAll
      * where a plain read would use an older snapshot. Only a member on the
      * group tables' connection has memberships, so the lock is taken in the
      * transaction that recounts.
-     *
-     * @internal
      */
     public function lockMembershipsOf(Authenticatable $user): void
     {

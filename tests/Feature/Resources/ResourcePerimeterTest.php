@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Query\Builder as SqlBuilder;
 use Illuminate\Database\Query\Grammars\SQLiteGrammar;
@@ -25,6 +26,9 @@ use Illuminate\Support\Str;
 use Qiick\Access\Console\Commands\PruneResourceGrantsCommand;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\Contracts\PerimeterActorResolverContract;
 use Qiick\Access\Contracts\ResourceConstraintCompilerContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
@@ -52,6 +56,7 @@ use Qiick\Access\Events\ResourceGrantRevokedEvent;
 use Qiick\Access\ExclusiveSuperAdminException;
 use Qiick\Access\Export\AccessExporter;
 use Qiick\Access\Groups\UserGroup;
+use Qiick\Access\Groups\UserGroupAssignmentPivot;
 use Qiick\Access\Groups\UserGroupPolicy;
 use Qiick\Access\Groups\WriteResourceGroupAction;
 use Qiick\Access\Laravel\ResourceAccessServiceProvider;
@@ -1233,6 +1238,228 @@ it('guards direct pivot model persistence on both sides of group assignments', f
     $action->syncRoles($group, [$role], isProvisioning: true);
     $action->removeMember($group, $member);
     expect($group->roles()->sole()->getKey())->toBe($role)->and($group->members()->exists())->toBeFalse();
+});
+
+it("restricts group permission resolution to roles within each group's boundary", function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = SpatieUser::query()->findOrFail(1);
+    $organisationGroup = perimeterUserGroup();
+    $instanceGroup = perimeterUserGroup(null, true);
+    $legacyGroup = perimeterUserGroup(null);
+    $localRole = perimeterFixtureRole('local editor');
+    $globalRole = perimeterFixtureRole('global viewer', null);
+    $foreignRole = perimeterFixtureRole('other organisation administrator', PERIMETER_SIBLING);
+    $organisationGroup->roles()->attach($localRole);
+    $instanceGroup->roles()->attach($globalRole);
+    $legacyGroup->roles()->attach($globalRole);
+
+    foreach ([$organisationGroup, $instanceGroup, $legacyGroup] as $group) {
+        $group->members()->attach($member);
+        DB::table('user_group_role')->insert(['user_group_id' => $group->id, 'role_id' => $foreignRole]);
+    }
+
+    foreach ([$localRole => 'can-edit-users', $globalRole => 'can-show-users', $foreignRole => 'can-delete-users'] as $roleId => $permissionName) {
+        $permission = DB::table('permissions')->insertGetId(['name' => $permissionName, 'guard_name' => 'web']);
+        DB::table('role_has_permissions')->insert(['role_id' => $roleId, 'permission_id' => $permission]);
+    }
+
+    $resolver = app(EffectivePermissionResolver::class);
+    $source = app(GroupRoleSourceContract::class);
+    expect($source)->toBeInstanceOf(GroupRoleWriteSourceContract::class)
+        ->and($resolver->hasPermission($member, 'can-delete-users'))->toBeFalse()
+        ->and($resolver->permissionsFor($member))->toBe(['can-edit-users', 'can-show-users'])
+        ->and($resolver->roleNamesFor($member))->toBe(['global viewer', 'local editor'])
+        ->and($source->allRoleIdsFor($member))->toBe([$localRole, $globalRole])
+        ->and($source->instanceRoleIdsFor($member))->toBe([$globalRole]);
+
+    DB::transaction(function () use ($source, $member, $localRole, $globalRole): void {
+        $source->withLockingReads(function () use ($source, $member, $localRole, $globalRole): void {
+            expect($source->roleIdsFor($member))->toBe([$localRole, $globalRole, $globalRole]);
+            DB::table('user_group_user')->where('user_id', $member->id)->update(['starts_at' => now('UTC')->addDay()]);
+            expect($source->scheduledRoleIdsFor($member))->toBe([$localRole, $globalRole, $globalRole])
+                ->and($source->scheduledInstanceRoleIdsFor($member))->toBe([$globalRole])
+                ->and($source->allRoleIdsFor($member))->toBe([]);
+        });
+    });
+});
+
+it('RT33 keeps product group sources within the active role boundary', function (?string $currentOrganisation, array $expectedRoles, array $expectedPermissions): void {
+    configurePerimeterRoleContext($currentOrganisation);
+    $member = SpatieUser::query()->findOrFail(1);
+    $roles = [
+        'local editor' => perimeterFixtureRole('local editor'),
+        'global viewer' => perimeterFixtureRole('global viewer', null),
+        'sibling administrator' => perimeterFixtureRole('sibling administrator', PERIMETER_SIBLING),
+        'unassigned global role' => perimeterFixtureRole('unassigned global role', null),
+    ];
+
+    foreach (['local editor' => 'can-edit-users', 'global viewer' => 'can-show-users', 'sibling administrator' => 'can-delete-users', 'unassigned global role' => 'can-invite-users'] as $name => $permissionName) {
+        $permission = DB::table('permissions')->insertGetId(['name' => $permissionName, 'guard_name' => 'web']);
+        DB::table('role_has_permissions')->insert(['role_id' => $roles[$name], 'permission_id' => $permission]);
+    }
+
+    $groupSource = Mockery::mock(GroupRoleSourceContract::class);
+    $groupSource->shouldReceive('roleIdsFor')->with($member)->andReturn([$roles['local editor'], $roles['global viewer'], $roles['sibling administrator']]);
+    $groupSource->shouldReceive('instanceRoleIdsFor')->with($member)->andReturn([]);
+    app()->instance(GroupRoleSourceContract::class, $groupSource);
+
+    $resolver = app(EffectivePermissionResolver::class);
+    $expectedRoleIds = array_map(fn (string $name): string => (string) $roles[$name], $expectedRoles);
+    sort($expectedRoleIds, SORT_STRING);
+
+    expect($resolver->hasPermission($member, 'can-delete-users'))->toBeFalse()
+        ->and($resolver->permissionsFor($member))->toBe($expectedPermissions)
+        ->and($resolver->roleNamesFor($member))->toBe($expectedRoles)
+        ->and($resolver->effectiveRoleIds($member))->toBe($expectedRoleIds);
+})->with([
+    'organisation context' => [PERIMETER_ORGANISATION, ['global viewer', 'local editor'], ['can-edit-users', 'can-show-users']],
+    'instance context' => [null, ['global viewer'], ['can-show-users']],
+]);
+
+it('checks the role boundary again when loading group permissions', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = SpatieUser::query()->findOrFail(1);
+    $role = perimeterFixtureRole('local editor');
+    $permission = DB::table('permissions')->insertGetId(['name' => 'can-edit-users', 'guard_name' => 'web']);
+    DB::table('role_has_permissions')->insert(['role_id' => $role, 'permission_id' => $permission]);
+
+    $groupSource = Mockery::mock(GroupRoleSourceContract::class);
+    $groupSource->shouldReceive('roleIdsFor')->andReturn([$role]);
+    $groupSource->shouldReceive('instanceRoleIdsFor')->andReturn([]);
+    app()->instance(GroupRoleSourceContract::class, $groupSource);
+
+    $hasMoved = false;
+    DB::listen(static function (QueryExecuted $query) use ($role, &$hasMoved): void {
+        // Change the role definition after the current-team name query returns.
+        if (! $hasMoved && str_starts_with($query->sql, 'select') && $query->bindings === [$role, PERIMETER_ORGANISATION]) {
+            $hasMoved = true;
+            DB::table('roles')->where('id', $role)->update(['organisation_id' => PERIMETER_SIBLING]);
+        }
+    });
+
+    expect(app(EffectivePermissionResolver::class)->permissionsFor($member))->toBe([])
+        ->and($hasMoved)->toBeTrue();
+});
+
+it('counts group roles from other teams when checking super-admin exclusivity', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = SpatieUser::query()->findOrFail(1);
+    $superAdmin = perimeterFixtureRole('super-admin', null);
+    $siblingRole = perimeterFixtureRole('sibling editor', PERIMETER_SIBLING);
+
+    $groupSource = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
+    $groupSource->shouldReceive('instanceRoleIdsFor')->with($member)->andReturn([$superAdmin]);
+    $groupSource->shouldReceive('allRoleIdsFor')->with($member)->andReturn([$superAdmin, $siblingRole]);
+    app()->instance(GroupRoleSourceContract::class, $groupSource);
+
+    $resolver = app(EffectivePermissionResolver::class);
+    expect($resolver->holdsMixedSuperAdmin($member))->toBeTrue()
+        ->and($resolver->isSuperAdmin($member))->toBeFalse();
+});
+
+it('rejects out-of-scope group role pivots before mutating assignments', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $localRole = perimeterFixtureRole('local viewer');
+    $globalRole = perimeterFixtureRole('global viewer', null);
+    $foreignRole = perimeterFixtureRole('foreign viewer', PERIMETER_SIBLING);
+    $group = perimeterUserGroup();
+    $foreignGroup = perimeterUserGroup(PERIMETER_SIBLING);
+    $instance = perimeterUserGroup(null, true);
+    $scopeMessage = 'A group can only be assigned global roles or roles from its own organisation.';
+    $identityMessage = 'Group role pivot keys must match the group and cannot be changed.';
+    $relation = $group->roles();
+    $relation->attach($localRole);
+    $pivot = $relation->sole()->pivot;
+    $roleModel = $relation->getRelated();
+    $member = SpatieUser::query()->findOrFail(1);
+    expect($pivot->where('user_group_id', $group->id)->exists())->toBeTrue();
+
+    expect(fn () => $relation->attach([$globalRole, $foreignRole]))->toThrow(LogicException::class, $scopeMessage)
+        ->and(fn () => $relation->sync([$globalRole, $foreignRole]))->toThrow(LogicException::class, $scopeMessage)
+        ->and(fn () => $relation->toggle([$localRole, $foreignRole]))->toThrow(LogicException::class, $scopeMessage)
+        ->and(fn () => $instance->roles()->attach($localRole))->toThrow(LogicException::class, $scopeMessage)
+        ->and(fn () => $relation->attach($globalRole, ['user_group_id' => $foreignGroup->id]))->toThrow(LogicException::class, 'assignment keys')
+        ->and(fn () => $relation->sync([$localRole => ['role_id' => $foreignRole]]))->toThrow(LogicException::class, 'assignment keys')
+        ->and(fn () => $relation->withPivotValue('role_id', $foreignRole)->attach($globalRole))->toThrow(LogicException::class, 'assignment keys')
+        ->and(fn () => $group->roles()->updateExistingPivot($localRole, ['role_id' => $foreignRole]))->toThrow(LogicException::class, 'assignment keys')
+        ->and(fn () => $group->roles()->attach(new Role))->toThrow(LogicException::class, 'persisted role')
+        ->and(fn () => $group->roles()->newPivot(['user_group_id' => $group->id, 'role_id' => $foreignRole])->save())->toThrow(LogicException::class, $scopeMessage)
+        ->and(fn () => $group->roles()->newPivot(['user_group_id' => $foreignGroup->id, 'role_id' => $globalRole])->save())->toThrow(LogicException::class, $identityMessage)
+        ->and(fn () => $group->roles()->newPivot(['role_id' => $globalRole])->save())->toThrow(LogicException::class, $identityMessage)
+        ->and(fn () => $pivot->forceFill(['role_id' => $foreignRole])->saveQuietly())->toThrow(LogicException::class, $identityMessage)
+        ->and(fn () => $group->roles()->newExistingPivot(['user_group_id' => $foreignGroup->id, 'role_id' => $localRole])
+            ->forceFill(['user_group_id' => $group->id])->save())->toThrow(LogicException::class, $identityMessage)
+        ->and(fn () => UserGroupAssignmentPivot::fromAttributes($member, ['user_group_id' => $group->id, 'role_id' => $globalRole], 'user_group_role')->setRelatedModel($roleModel)->save())->toThrow(LogicException::class, 'needs its group and role models')
+        ->and(fn () => UserGroupAssignmentPivot::fromAttributes($group, ['user_group_id' => $group->id, 'role_id' => $globalRole], 'user_group_role')->save())->toThrow(LogicException::class, 'needs its group and role models')
+        ->and(fn () => $group->roles()->attach([$globalRole, $localRole]))->toThrow(QueryException::class)
+        ->and($group->roles()->allRelatedIds()->all())->toBe([$localRole]);
+
+    foreach (['increment', 'decrement', 'incrementQuietly', 'decrementQuietly'] as $method) {
+        expect(fn () => $pivot->{$method}('role_id'))->toThrow(LogicException::class, 'counter updates');
+    }
+
+    foreach (['incrementEach', 'decrementEach', 'incrementEachQuietly', 'decrementEachQuietly'] as $method) {
+        expect(fn () => $pivot->{$method}(['role_id' => 1]))->toThrow(LogicException::class, 'counter updates');
+    }
+
+    // The boundary comes from storage even when the caller's model was changed in memory.
+    $group->organisation_id = PERIMETER_SIBLING;
+    expect(fn () => $group->roles()->attach($foreignRole))->toThrow(LogicException::class, $scopeMessage);
+    $group->refresh();
+
+    config()->set('access.resource_grants.enabled', true);
+    expect(fn () => $group->roles()->attach([]))->toThrow(LogicException::class, 'Use the guarded Access role action');
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->twice();
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+
+    expect(fn () => $action->syncRoles($group, [$foreignRole], isProvisioning: true))->toThrow(LogicException::class, $scopeMessage)
+        ->and($group->roles()->allRelatedIds()->all())->toBe([$localRole]);
+
+    $action->syncRoles($group, [$globalRole, $globalRole], isProvisioning: true);
+    expect($group->roles()->allRelatedIds()->all())->toBe([$globalRole]);
+});
+
+it('rejects retaining an out-of-scope role through a group role sync', function (): void {
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('foreign reader', PERIMETER_SIBLING);
+    DB::table('user_group_role')->insert(['user_group_id' => $group->id, 'role_id' => $role]);
+
+    expect(fn () => $group->roles()->syncWithoutDetaching([$role]))->toThrow(LogicException::class, 'its own organisation');
+
+    $group->roles()->sync([]);
+    expect($group->roles()->allRelatedIds()->all())->toBe([]);
+});
+
+it('preserves scheduled roles and membership locks for a decorated group role source', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = SpatieUser::query()->findOrFail(1);
+    $instance = perimeterUserGroup(null, true);
+    $organisation = perimeterUserGroup();
+    $instance->roles()->attach(perimeterFixtureRole('super-admin', null));
+    $organisation->roles()->attach(perimeterFixtureRole('local reader'));
+    $startsAt = now('UTC')->addDay();
+    $instance->members()->attach($member, ['starts_at' => $startsAt]);
+    $organisation->members()->attach($member, ['starts_at' => $startsAt]);
+
+    $source = app(GroupRoleSourceContract::class);
+    $decorator = Mockery::mock(GroupRoleWriteSourceContract::class);
+    $decorator->shouldReceive('scheduledInstanceRoleIdsFor')->with($member)->twice()->andReturnUsing($source->scheduledInstanceRoleIdsFor(...));
+    $decorator->shouldReceive('scheduledRoleIdsFor')->with($member)->once()->andReturnUsing($source->scheduledRoleIdsFor(...));
+    $decorator->shouldReceive('allRoleIdsFor')->with($member)->once()->andReturnUsing($source->allRoleIdsFor(...));
+    $decorator->shouldReceive('lockMembershipsOf')->with($member)->once()->andReturnUsing($source->lockMembershipsOf(...));
+    $decorator->shouldReceive('withLockingReads')->once()->andReturnUsing($source->withLockingReads(...));
+    app()->instance(GroupRoleSourceContract::class, $decorator);
+
+    $resolver = app(EffectivePermissionResolver::class);
+    DB::transaction(function () use ($resolver, $member): void {
+        $resolver->lockRoleAssignments($member);
+        $resolver->withLockingReads(function () use ($resolver, $member): void {
+            expect($resolver->hasScheduledSuperAdminRole($member))->toBeTrue()
+                ->and($resolver->hasConflictingSuperAdminAssignments($member))->toBeTrue();
+        });
+    });
 });
 
 it('reserves deny in storage but refuses it at the write boundary and fails closed on a stored deny', function (): void {
