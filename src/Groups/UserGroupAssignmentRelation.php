@@ -23,6 +23,16 @@ use LogicException;
  */
 final class UserGroupAssignmentRelation extends BelongsToMany
 {
+    /** Keep Laravel's bulk pivot behavior for products without resource grants. */
+    public function withGuardedPivot(): static
+    {
+        if (config('access.resource_grants.enabled') === true) {
+            $this->using(UserGroupAssignmentPivot::class);
+        }
+
+        return $this;
+    }
+
     /** Keep the same membership metadata on both sides of the pivot. */
     public function withMembershipDetails(): static
     {
@@ -64,8 +74,12 @@ final class UserGroupAssignmentRelation extends BelongsToMany
 
     private function assertWriteIsHeld(): void
     {
-        $parent = $this->getParent();
+        self::assertAssignmentWriteIsHeld($this->getParent());
+    }
 
+    /** The relation and its pivot model use the same transaction owner. */
+    public static function assertAssignmentWriteIsHeld(?Model $parent): void
+    {
         if ($parent instanceof UserGroup) {
             $parent->assertResourceWriteIsHeld();
         } elseif (config('access.resource_grants.enabled') === true) {

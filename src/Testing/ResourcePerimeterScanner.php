@@ -22,7 +22,8 @@ final class ResourcePerimeterScanner
         foreach ($tokens as $index => $token) {
             if (in_array($token->text, ['withoutGlobalScope', 'withoutGlobalScopes', 'withoutGlobalScopesExcept',
                 'newQueryWithoutScopes', 'newQueryForRestoration', 'assignRole', 'syncRoles', 'removeRole', 'withoutPerimeter',
-                'getQuery', 'toBase', 'attach', 'detach', 'syncWithoutDetaching'], true)) {
+                'getQuery', 'toBase', 'newPivotQuery', 'newPivotStatement', 'newPivotStatementForId',
+                'attach', 'detach', 'syncWithoutDetaching'], true)) {
                 $findings[] = ['line' => $token->line, 'reason' => 'guarded-operation'];
             }
 

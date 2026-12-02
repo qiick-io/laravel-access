@@ -100,7 +100,7 @@ it('flags each guarded query and membership escape hatch', function (string $ope
 })->with([
     'withoutGlobalScope', 'withoutGlobalScopes', 'withoutGlobalScopesExcept',
     'newQueryWithoutScopes', 'newQueryForRestoration', 'assignRole', 'syncRoles', 'removeRole',
-    'withoutPerimeter', 'getQuery', 'toBase', 'attach', 'detach', 'syncWithoutDetaching',
+    'withoutPerimeter', 'getQuery', 'toBase', 'newPivotQuery', 'newPivotStatement', 'newPivotStatementForId', 'attach', 'detach', 'syncWithoutDetaching',
 ]);
 
 it('distinguishes qualified literals and dynamic tables around comments and whitespace', function (): void {
@@ -113,5 +113,19 @@ PHP;
     expect((new ResourcePerimeterScanner)->inspect($source, ['secret']))->toBe([
         ['line' => 2, 'reason' => 'protected-table'],
         ['line' => 3, 'reason' => 'dynamic-table'],
+    ]);
+});
+
+it('flags raw writes to the protected group tables', function (): void {
+    $source = <<<'PHP'
+<?php
+DB::table('user_groups')->update($attributes);
+DB::statement('delete from user_group_user where user_id = ?', $members);
+DB::table('user_group_role')->insert($assignments);
+PHP;
+    expect((new ResourcePerimeterScanner)->inspect($source, ['user_groups', 'user_group_user', 'user_group_role']))->toBe([
+        ['line' => 2, 'reason' => 'protected-table'],
+        ['line' => 3, 'reason' => 'protected-table'],
+        ['line' => 4, 'reason' => 'protected-table'],
     ]);
 });
