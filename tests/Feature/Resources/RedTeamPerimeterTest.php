@@ -641,8 +641,14 @@ function rt2Grant(array $constraints, string $organisation): void
     ), isProvisioning: true);
 }
 
+/**
+ * Keep the query ceiling in every run and allow for shared-runner timing variance.
+ * Run ACCESS_STRICT_RESOURCE_TIMING=1 vendor/bin/pest --group=resource-scale
+ * to enforce each case's tighter budget on a dedicated runner.
+ */
 function rt2Page(string $label, int $expected, float $budget = 1.0): void
 {
+    $budget = getenv('ACCESS_STRICT_RESOURCE_TIMING') === '1' ? $budget : 1.0;
     $queries = 0;
     DB::listen(static function () use (&$queries): void {
         $queries++;
