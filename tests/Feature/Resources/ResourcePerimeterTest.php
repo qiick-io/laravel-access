@@ -269,7 +269,7 @@ it('gives groups stable public identity and exposes scheduled member and role me
     {
         protected $guarded = ['managed_field' => 'source'];
 
-        protected $fillable = ['name', 'organisation_id', 'source_connection_public_id'];
+        protected $fillable = ['organisation_id', 'name', 'source_connection_public_id'];
     };
     $managed = ['id', 'public_id', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'deleted_at',
         'organisation_key', 'source_connection_key', 'deletion_key'];

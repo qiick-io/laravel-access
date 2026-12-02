@@ -26,11 +26,6 @@ class UserGroup extends Model
     use HasUuids;
     use SoftDeletes;
 
-    private const array MANAGED_ATTRIBUTES = [
-        'id', 'public_id', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'deleted_at',
-        'organisation_key', 'source_connection_key', 'deletion_key',
-    ];
-
     protected $table = 'user_groups';
 
     protected $guarded = [];
@@ -45,7 +40,7 @@ class UserGroup extends Model
     {
         $guarded = parent::getGuarded();
 
-        return $guarded === ['*'] ? $guarded : array_values(array_unique([...$guarded, ...self::MANAGED_ATTRIBUTES]));
+        return $guarded === ['*'] ? $guarded : array_values(array_unique([...$guarded, ...self::managedAttributes()]));
     }
 
     /**
@@ -56,7 +51,16 @@ class UserGroup extends Model
      */
     public function getFillable(): array
     {
-        return array_values(array_diff(parent::getFillable(), self::MANAGED_ATTRIBUTES));
+        return array_values(array_diff(parent::getFillable(), self::managedAttributes()));
+    }
+
+    /** @return list<string> */
+    private static function managedAttributes(): array
+    {
+        return [
+            'id', 'public_id', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'deleted_at',
+            'organisation_key', 'source_connection_key', 'deletion_key',
+        ];
     }
 
     /**
