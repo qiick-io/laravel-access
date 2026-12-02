@@ -132,6 +132,25 @@ final readonly class PerimeterEvaluatorService
         $unanchored = $database->table('resource_grant_terms as access_branch')->selectRaw('1')
             ->whereIn('access_branch.grant_id', $grantIds);
         $branches = $records->newQuery();
+        $equalities = array_filter(
+            $resource->attributes,
+            static fn (ResourceAttributeData $attribute, string $name): bool => in_array('equals', $attribute->operators, true)
+                && ($name === $resource->pageIndexAttribute || $attribute->pageIndexName !== null),
+            ARRAY_FILTER_USE_BOTH,
+        );
+        $indexedEquality = $database->table('resource_grant_terms as access_equality')->selectRaw('1')
+            ->whereColumn('access_equality.grant_id', 'access_anchor.grant_id')
+            ->whereColumn('access_equality.branch', 'access_anchor.branch')
+            ->where('access_equality.operator', 'equals')
+            ->where(static function (Builder $conditions) use ($equalities): void {
+                foreach ($equalities as $name => $attribute) {
+                    $conditions->orWhere(static fn (Builder $term): Builder => $term->where([
+                        'access_equality.constraint_name' => $name,
+                        'access_equality.constraint_version' => $attribute->version,
+                        'access_equality.operand_type' => $attribute->operandType,
+                    ]));
+                }
+            });
 
         foreach ($resource->attributes as $name => $attribute) {
             if ($attribute->relation !== null || $attribute->compiler !== null) {
@@ -140,8 +159,8 @@ final readonly class PerimeterEvaluatorService
 
             $operators = array_intersect(['at_most', 'at_least', 'prefix'], $attribute->operators);
 
-            if ($name === $resource->pageIndexAttribute || $attribute->pageIndexName !== null) {
-                $operators = [...$operators, ...array_intersect(['equals'], $attribute->operators)];
+            if (isset($equalities[$name])) {
+                $operators[] = 'equals';
             }
 
             foreach ($operators as $operator) {
@@ -152,6 +171,12 @@ final readonly class PerimeterEvaluatorService
                     ->whereColumn('access_anchor.branch', 'access_branch.branch'));
                 $operand = "access_anchor.value_{$attribute->operandType}";
                 $values = $anchors->whereIn('access_anchor.grant_id', $grantIds)->select("{$operand} as operand")->distinct();
+
+                if ($operator !== 'equals' && $equalities !== []) {
+                    // Every row allowed by this branch must satisfy its indexed equality requirement.
+                    $values->whereNotExists($indexedEquality);
+                }
+
                 $relation = $name === $resource->pagePrefixAttribute && $operator === 'prefix' ? $resource->pagePrefixRelation : null;
                 $indexName = $relation !== null ? $resource->pagePrefixIndexName
                     : ($attribute->pageIndexName ?? ($name === $resource->pageIndexAttribute ? $resource->pageIndexName : null));

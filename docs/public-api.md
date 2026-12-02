@@ -197,16 +197,19 @@ For sparse paths, register `pagePrefixAttribute`, `pagePrefixRelation` and
 and every ancestor obtained by removing whole path segments. Its
 `scopeColumn` contains the exact prefix. Index the boundary, prefix and
 record columns together and maintain the relation in the same transaction
-as the resource path. For types with page indexes, a direct prefix attribute
-can also use a binary-collated index on the resource table's boundary, path
-and record columns. That index supports the range between the least active
-prefix and the greatest prefix
-upper bound, without a separate ancestor registration. Prefer the ancestor
-relation when active prefixes span a broad range of unrelated paths. Each
-anchor has its own lookup. Branches with no usable anchor use the ordered
-resource index, so a custom predicate or an unindexed column has a data-dependent
-cost. The final perimeter checks the actual resource and deduplicates authorized
-keys before applying the page limit.
+as the resource path. Register the ancestor relation for resources that
+need consistently sparse pages across several independently granted prefixes.
+It looks up each prefix separately. A direct prefix attribute can use a
+binary-collated index on the resource table's boundary, path and record
+columns. Its range spans the active prefix operands, so widely separated
+prefixes can still cover many paths.
+
+Within a grant branch, a registered equality requirement drives candidate
+selection ahead of prefix and ordinal terms. Alternative branches keep
+their own lookups. Branches with no usable anchor use the ordered resource
+index, so a custom predicate or an unindexed column has a data-dependent
+cost. The final perimeter checks every required term on the actual resource
+and deduplicates authorized keys before applying the page limit.
 
 Authorization SQL uses the current transaction connection. A reusable,
 nonlocking primary connection compares committed epochs for the reader's
