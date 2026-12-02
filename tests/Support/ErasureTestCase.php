@@ -38,7 +38,7 @@ abstract class ErasureTestCase extends PackageTestCase
     {
         try {
             foreach (['principals', 'user_group_user', 'user_group_role', 'user_groups', 'model_has_roles', 'model_has_permissions', 'role_has_permissions', 'roles', 'permissions', 'users'] as $table) {
-                Schema::dropIfExists($table);
+                Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists($table));
             }
         } finally {
             parent::tearDown();

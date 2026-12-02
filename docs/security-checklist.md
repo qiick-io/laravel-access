@@ -57,3 +57,29 @@ a user) and the connection-name boot check (`Feature/BootChecksPhpUnitTest`
 › fails when a database connection reports a name other than its key).
 
 Summary: 22 covered (AC11 once #67 and #72 merge), 5 partial (AC8, AC14, AC17, P4, P6), 2 product or out of scope (AC16, P5), 0 gap.
+
+## Resource grant conformance
+
+The resource engine fixtures in `tests/Feature/Resources/ResourcePerimeterTest.php`
+run on SQLite, MySQL, MariaDB and PostgreSQL. They verify complete grant
+composition, unsupported effects, live role and membership boundaries,
+credential ceilings, field filtering, registry activation, transactional
+audit and mirror failures, privacy operations, and a selective plan over
+one million records. The protected builder refuses unscoped hydration and
+reload after revocation. The fixture injects unscoped reads, late filtering
+and legacy ACL reads and checks that the reusable conformance checks flag
+them. Products run the same kit against their own production inventory.
+
+`tests/Feature/Resources/RedTeamPerimeterTest.php` checks that the protected
+builder refuses joined and raw hydration, that the scanner flags aliased
+and interpolated SQL, and that read permissions cannot authorize bulk
+writes. Its transaction cases cover unrelated tenant and subject writes,
+idempotent membership, reuse of the freshness connection, and a required
+retry after committed revocation. The scale cases exercise distinct grants
+and sparse equality, nested-prefix and mixed keyset pages.
+
+The package delegation tests cover ordinary grant creation and replacement,
+group enrollment and restore, role changes and principal activation with
+independently verified authority. They verify closed failure when actor,
+terms, role or membership windows disagree and confirm that the audited
+provisioning decision is explicit.

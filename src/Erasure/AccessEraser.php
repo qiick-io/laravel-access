@@ -16,6 +16,7 @@ use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SubjectErasedEvent;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
+use Qiick\Access\Resources\ResourceGrantPrivacyService;
 use RuntimeException;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -92,6 +93,9 @@ final class AccessEraser
     private function eraseDatabaseStores(Connection $connection, int|string $userId, string $morphClass, array $publicIds, ?string $organisationId, bool $isDryRun): array
     {
         $schema = $connection->getSchemaBuilder();
+        $resourceGrants = $schema->hasTable('resource_grants')
+            ? (new ResourceGrantPrivacyService($this->principals))->erase($connection, $userId, $organisationId, $isDryRun)
+            : null;
         $principals = $schema->hasTable('principals')
             ? $this->principals->erasePrincipals($userId, $publicIds, $organisationId, $isDryRun)
             : ['anonymised' => 0, 'tombstones' => 0];
@@ -100,6 +104,11 @@ final class AccessEraser
             'cleartext:principals.id' => $this->counts(kept: $principals['tombstones']),
             'user_group_user' => $this->counts(),
         ];
+
+        if ($resourceGrants !== null) {
+            $stores['resource_grants'] = $this->counts(deleted: $resourceGrants['deleted'], anonymised: $resourceGrants['anonymised']);
+            $stores['resource_grant_terms'] = $this->counts(deleted: $resourceGrants['terms']);
+        }
 
         if ($schema->hasTable('user_group_user')) {
             $inScope = static fn (Builder $query): Builder => $organisationId === null ? $query : $query->whereIn('user_group_id', $connection->table('user_groups')

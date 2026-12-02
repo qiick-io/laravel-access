@@ -117,6 +117,11 @@ final class CheckAccessCommand extends Command
             $tables[] = 'principals';
         }
 
+        if ($config->get('access.resource_grants.enabled') === true) {
+            $tables = array_values(array_unique([...$tables, 'principals', 'user_groups', 'user_group_user',
+                'user_group_role', 'resource_grants', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry', 'resource_grant_epochs']));
+        }
+
         // Every super-admin write takes its mutex, whoever migrates the table.
         $tables[] = 'access_locks';
 

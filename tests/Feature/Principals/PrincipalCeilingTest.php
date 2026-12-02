@@ -44,7 +44,7 @@ beforeEach(function (): void {
     config()->set('access.principals.instance_types', ['instance_service']);
 
     foreach (['principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
-        Schema::dropIfExists($table);
+        Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists($table));
     }
 
     Schema::create('users', function (Blueprint $table): void {
@@ -78,9 +78,11 @@ beforeEach(function (): void {
 afterEach(function (): void {
     app(PermissionRegistrar::class)->setPermissionsTeamId(null);
 
-    foreach (['principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
-        Schema::dropIfExists($table);
-    }
+    Schema::withoutForeignKeyConstraints(static function (): void {
+        foreach (['principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
+            Schema::dropIfExists($table);
+        }
+    });
 
     config()->set('access.principals.organisation_required', false);
     config()->set('access.principals.instance_types', []);

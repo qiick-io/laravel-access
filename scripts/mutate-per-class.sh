@@ -52,18 +52,33 @@ DECLARATION_ONLY_FILES=(
   src/Contracts/LegacyGateBeforeContract.php
   src/Contracts/ListsAllGroupRolesContract.php
   src/Contracts/PermissionVocabularyContract.php
+  src/Contracts/PerimeterActorResolverContract.php
+  src/Contracts/ResourceConstraintCompilerContract.php
+  src/Contracts/ResourceGrantGovernanceContract.php
+  src/Contracts/ResourceRoleDelegationContract.php
   src/Contracts/RoleCatalogContract.php
   src/Contracts/TeamContextContract.php
   src/Contracts/TwoFactorPolicyContract.php
   src/Contracts/TwoFactorResponderContract.php
   src/Events/PrincipalCreatedEvent.php
   src/Events/PrincipalDeactivatedEvent.php
+  src/Events/ResourceGrantCreatedEvent.php
+  src/Events/ResourceGrantRevokedEvent.php
   src/Events/SubjectErasedEvent.php
   src/Events/SuperAdminBypassWithheldEvent.php
   src/Laravel/NoTeamContext.php
   src/Enums/DeactivationReasonEnum.php
+  src/Enums/BypassReasonEnum.php
+  src/Enums/GrantEffectEnum.php
+  src/Data/PerimeterActorData.php
+  src/Data/ResourceAttributeData.php
+  src/Data/ResourceGrantData.php
+  src/Data/ResourceRelationData.php
+  src/Data/ResourceSourceData.php
+  src/Data/ResourceTypeData.php
   src/Principals/PrincipalDirectory.php
   src/Principals/UserHasPrincipalsException.php
+  src/Resources/PerimeterMissingException.php
 )
 
 minimum="${MUTATE_MIN:-95}"
@@ -99,7 +114,8 @@ while IFS= read -r file; do
     fi
   done
 
-  vendor/bin/pest --mutate --min="${minimum}" --path="${file}" "${zero_mutations_flag[@]+"${zero_mutations_flag[@]}"}" --parallel | tee "${output}"
+  # The million-row benchmark runs on each engine, independent of mutation.
+  vendor/bin/pest --mutate --min="${minimum}" --path="${file}" "${zero_mutations_flag[@]+"${zero_mutations_flag[@]}"}" --exclude-group=resource-scale --parallel | tee "${output}"
   status=${PIPESTATUS[0]}
   set -e
   echo "::endgroup::"

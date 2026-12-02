@@ -13,10 +13,15 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use LogicException;
+use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
+use Qiick\Access\Contracts\ResourceRoleDelegationContract;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\Resources\ResourceDelegationService;
+use Qiick\Access\Resources\ResourceEpochService;
+use Qiick\Access\SuperAdminMutex;
 
 /**
  * PrincipalDirectory over the package principals table.
@@ -37,9 +42,51 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         private readonly ConfigRepository $config,
     ) {}
 
-    public function forMember(Authenticatable $user, ?string $organisationId): Principal
+    public function forMember(Authenticatable $user, ?string $organisationId, bool $isProvisioning = false): Principal
     {
         $organisationId = $this->normalisedOrganisationId($organisationId);
+
+        if ($this->config->get('access.resource_grants.enabled') !== true) {
+            return $this->persistMember($user, $organisationId);
+        }
+
+        $connection = $this->erasureConnection();
+        SuperAdminMutex::assertCommittedIsolation($connection);
+
+        return $connection->transaction(function () use ($connection, $user, $organisationId, $isProvisioning): Principal {
+            SuperAdminMutex::acquire($connection, shouldAdvance: false);
+            $existing = $this->query()->where('type', 'user')->where('organisation_id', $organisationId)
+                ->where('user_id', $user->getAuthIdentifier())->lockForUpdate()->first();
+
+            if ($existing !== null && $existing->deactivation_reason !== DeactivationReasonEnum::Offboarded) {
+                $this->assertNotErased($existing);
+
+                return $existing;
+            }
+
+            SuperAdminMutex::acquire($connection);
+            $containment = app(ResourceDelegationService::class);
+            $grantor = $containment->authorize($organisationId, 'principal-activation', $isProvisioning);
+
+            if (! $isProvisioning) {
+                $containment->assertMembership($connection, $user, $organisationId, $existing, $grantor);
+            }
+
+            app(ResourceRoleDelegationContract::class)->assertPrincipalActivation($user, $organisationId, $existing);
+            $principal = $this->persistMember($user, $organisationId);
+            ResourceEpochService::advance($connection, $organisationId, 'principal', $principal->id);
+            $priorState = $existing === null ? null : ['public_id' => $existing->id, 'organisation_id' => $organisationId,
+                'deactivated_at' => $existing->deactivated_at?->toIso8601ZuluString()];
+            app(ResourceGrantGovernanceContract::class)->record($connection, 'principal-activation', $priorState, [
+                'public_id' => $principal->id, 'organisation_id' => $organisationId, 'deactivated_at' => null, 'is_provisioning' => $isProvisioning,
+            ]);
+
+            return $principal;
+        });
+    }
+
+    private function persistMember(Authenticatable $user, ?string $organisationId): Principal
+    {
 
         // The membership unique index makes this idempotent under concurrency.
         $principal = Principal::unguarded(fn (): Principal => $this->query()->createOrFirst(
@@ -47,9 +94,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             ['name' => $this->displayName($user)],
         ));
 
-        if ($principal->deactivation_reason === DeactivationReasonEnum::Erased) {
-            throw new LogicException('The principal was erased and cannot be reactivated; a new principal needs a new decision (C17).');
-        }
+        $this->assertNotErased($principal);
 
         // Only an offboarding is undone by a new membership: an admin, owner
         // or expiry deactivation outlives the next login. The
@@ -59,6 +104,13 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             ->update(['deactivated_at' => null, 'deactivation_reason' => null]);
 
         return $this->announceIfCreated($principal->refresh());
+    }
+
+    private function assertNotErased(Principal $principal): void
+    {
+        if ($principal->deactivation_reason === DeactivationReasonEnum::Erased) {
+            throw new LogicException('The principal was erased and cannot be reactivated; a new principal needs a new decision (C17).');
+        }
     }
 
     public function createService(
@@ -135,7 +187,18 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     {
         // On the principal model's connection, so the cascade is atomic where
         // the rows live, not on the default connection.
-        $ownedIds = $this->database->connection($this->query()->getModel()->getConnectionName())->transaction(function () use ($principal, $reason, $shouldMarkErased): array {
+        $connection = $this->erasureConnection();
+        $usesResourcePerimeter = $this->config->get('access.resource_grants.enabled') === true;
+
+        if ($usesResourcePerimeter) {
+            SuperAdminMutex::assertCommittedIsolation($connection);
+        }
+
+        $ownedIds = $connection->transaction(function () use ($principal, $reason, $shouldMarkErased, $connection, $usesResourcePerimeter): array {
+            if ($usesResourcePerimeter) {
+                SuperAdminMutex::acquire($connection);
+            }
+
             $principalQuery = $this->query()->whereKey($principal->id);
             $deactivatedAt = null;
 
@@ -155,7 +218,11 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
                 $principalQuery->whereNull('deactivated_at');
             }
 
-            $principalQuery->update(['deactivated_at' => $deactivatedAt ?? now(), 'deactivation_reason' => $reason->value]);
+            $changed = $principalQuery->update(['deactivated_at' => $deactivatedAt ?? now(), 'deactivation_reason' => $reason->value]);
+
+            if ($usesResourcePerimeter && $changed > 0) {
+                ResourceEpochService::advance($connection, $principal->organisation_id, 'principal', $principal->id);
+            }
 
             return $this->deactivateOwned($principal->id);
         });
@@ -171,6 +238,29 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     public function erasureConnection(): Connection
     {
         return $this->database->connection($this->query()->getModel()->getConnectionName());
+    }
+
+    /**
+     * Direct principal and ownership links establish whose grant data may be read.
+     * Call before unlinking the principals in the erasure transaction.
+     *
+     * @internal
+     *
+     * @return list<string>
+     */
+    public function resourceGrantSubjectIds(int|string $userId, ?string $organisationId): array
+    {
+        $roots = [];
+
+        foreach ($this->subjectPrincipals($userId, [], $organisationId)->useWritePdo()->pluck('id') as $principalId) {
+            if (is_string($principalId)) {
+                $roots[] = $principalId;
+            }
+        }
+
+        $owned = array_merge([], ...array_map(fn (string $principalId): array => $this->ownedIds($principalId, $organisationId), $roots));
+
+        return array_values(array_unique([...$roots, ...$owned]));
     }
 
     /**
@@ -326,6 +416,10 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         if (! $isDryRun) {
+            if ($this->config->get('access.resource_grants.enabled') === true) {
+                ResourceEpochService::advance($this->erasureConnection(), $principal->organisation_id, 'principal', $principal->id);
+            }
+
             $principal->saveQuietly();
         }
 

@@ -53,7 +53,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     config()->set('access.principals.model', Principal::class);
     config()->set('access.principals.types', ['user', 'service', 'agent']);
-    Schema::dropIfExists('principals');
+    Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists('principals'));
     Schema::dropIfExists('users');
     config()->set('access.principals.organisation_required', false);
     config()->set('access.principals.instance_types', []);

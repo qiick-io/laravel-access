@@ -37,7 +37,11 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `AuthorizationResponderContract` (interface)
 - `GroupRoleSourceContract` (interface)
 - `ListsAllGroupRolesContract` (interface)
+- `PerimeterActorResolverContract` (interface)
 - `PermissionVocabularyContract` (interface)
+- `ResourceConstraintCompilerContract` (interface)
+- `ResourceGrantGovernanceContract` (interface)
+- `ResourceRoleDelegationContract` (interface)
 - `RoleCatalogContract` (interface)
 - `TeamContextContract` (interface)
 - `TwoFactorPolicyContract` (interface)
@@ -46,11 +50,24 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 ### `Qiick\Access\Data`
 
 - `ActorContextData` (class)
+- `PerimeterActorData` (class)
+- `PerimeterConstraintData` (class)
+- `PerimeterRequestData` (class)
+- `ResourceAttributeData` (class)
+- `ResourceCredentialWitnessData` (class)
+- `ResourceGrantData` (class)
+- `ResourceRelationData` (class)
+- `ResourceScopeData` (class)
+- `ResourceSourceData` (class)
+- `ResourceTypeData` (class)
 
 ### `Qiick\Access\Enums`
 
 - `ActorKindEnum` (enum)
+- `BypassReasonEnum` (enum)
 - `DeactivationReasonEnum` (enum)
+- `GrantEffectEnum` (enum)
+- `GrantSubjectEnum` (enum)
 
 ### `Qiick\Access\Erasure`
 
@@ -65,8 +82,16 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 
 - `PrincipalCreatedEvent` (class)
 - `PrincipalDeactivatedEvent` (class)
+- `ResourceGrantCreatedEvent` (class)
+- `ResourceGrantRevokedEvent` (class)
 - `SubjectErasedEvent` (class)
 - `SuperAdminBypassWithheldEvent` (class)
+
+### `Qiick\Access\Groups`
+
+- `UserGroup` (class)
+- `UserGroupPolicy` (class)
+- `WriteResourceGroupAction` (class)
 
 ### `Qiick\Access\Http\Concerns`
 
@@ -99,6 +124,20 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `PrincipalDirectory` (interface)
 - `UserHasPrincipalsException` (class)
 
+### `Qiick\Access\Resources`
+
+- `ActivateResourcePolicyAction` (class)
+- `GuardsResourcePerimeterTrait` (trait)
+- `GuardsResourceRoleWritesTrait` (trait)
+- `PerimeterBuilder` (class)
+- `PerimeterEvaluatorService` (class)
+- `PerimeterMissingException` (class)
+- `ResourceGrantContainmentService` (class)
+- `ResourceMaintenanceService` (class)
+- `ResourceRegistryService` (class)
+- `SyncResourceRolesAction` (class)
+- `WriteResourceGrantAction` (class)
+
 ### `Qiick\Access\Rules`
 
 - `ExclusiveSuperAdminRoleRule` (class)
@@ -110,13 +149,88 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `AssertsRolesSchema` (class)
 - `AssertsSpatieTeamSchema` (class)
 - `DirectPermissionCheckScanner` (class)
+- `PerimeterConformanceService` (class)
 - `ProbeAbility` (class)
+- `ResourcePerimeterScanner` (class)
 - `TrustApiGuardInConsole` (class)
 
 ## Behaviour frozen at 1.0
 
 These rules are part of the contract, not implementation details; each has a
 test named in [security-checklist.md](security-checklist.md).
+
+### Resource grants
+
+Enable `access.resource_grants.enabled` and bind `ResourceRegistryService`,
+`PerimeterActorResolverContract`, `ActiveUsersContract`,
+`ResourceGrantGovernanceContract` and `ResourceRoleDelegationContract`.
+The registry describes managed types, resource relations, actions,
+constraints and sources. The actor adapter verifies the effective principal
+and coarse credential scopes before returning a context. It supplies
+`ResourceCredentialWitnessData` for a credential on the grants connection.
+For delegated subjects, it supplies the verified human owner's audience
+names separately in `PerimeterActorData::ownerAudiences`.
+Register a `ResourceConstraintCompilerContract` for a product operator
+over typed operand columns. The evaluator groups its SQL inside the
+grant and owns the tenant join.
+Ordinary grant and enrollment actions prove containment against fresh
+package grants of the verified human actor under the write lock. Product
+governance and role-delegation adapters can restrict those writes further.
+When the package cannot prove a delegation, use a separately authorized
+provisioning action. Server code fixes `isProvisioning: true`, the policy
+authorizes the `provision-` operation, and the audit records the mode.
+Group and role audit snapshots include the affected subject and previous
+and resulting memberships or roles. The sink maps internal user keys
+to pseudonymous audit references.
+
+`PerimeterEvaluatorService` returns the authorized SQL relation for
+list, search and export, plus record and field queries. Use
+`orderedKeys()` for a keyset page. For sparse equality policies, register
+`ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
+index on the tenant, attribute and record columns. Use a typed column whose
+equality collation matches its operand.
+
+For sparse paths, register `pagePrefixAttribute`, `pagePrefixRelation` and
+`pagePrefixIndexName`. The relation contains each record's complete path
+and every ancestor obtained by removing whole path segments. Its
+`scopeColumn` contains the exact prefix. Index the boundary, prefix and
+record columns together and maintain the relation in the same transaction
+as the resource path. Equality and prefix anchors drive separate indexed
+lookups. Branches without either registered anchor use the ordered resource
+index. The final perimeter checks the actual resource and deduplicates
+authorized keys before applying the page limit.
+
+Authorization SQL uses the current transaction connection. A reusable,
+nonlocking primary connection compares committed epochs for the reader's
+boundary and dependency subjects with the transaction snapshot. A
+relevant change raises SQLSTATE `40001`. Retry the whole transaction to
+see the new policy. An unrelated subject or tenant leaves that snapshot
+valid. Reads leave the global write mutex unchanged. Use
+`GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
+`PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
+restoration fails closed. Product queue payloads carry public record IDs.
+Use separately authorized SQL relations to compose joins, unions and
+subquery projections. A protected model builder refuses raw `getQuery()`.
+Registered write adapters check the existing relation and pass a single
+typed SQL candidate to `allowsProspective()` in the same write transaction.
+Use role-write guards on subject models and `SyncResourceRolesAction` for
+Spatie pivots. Product tests register production entry points and independent
+expected observations through `PerimeterConformanceService`. Scan product
+queries including legacy ACL tables retained for rollback.
+
+The package loads `resource_grants`, `resource_grant_terms`,
+`resource_grant_source_slots`, `resource_grant_epochs` and
+`resource_grant_registry` with `access.resource_grants.migrations`
+enabled. Products retaining their own migrations use
+`access-resource-migrations` and disable the package migration loader.
+The `effect` column reserves `allow` and `deny`. The current writer
+rejects `deny` and a matching reserved effect fails closed on read.
+Activate a reviewed registry with `ActivateResourcePolicyAction`.
+Readers and writers using a different revision fail closed.
+`access:prune-resource-grants --dry-run` counts eligible rows.
+The daily schedule is controlled by `access.resource_grants.schedule`.
+Retention defaults to 365 days and can be extended with
+`access.resource_grants.prune_days`.
 
 - **`Gate::before` order**:
   no user → abstain; a bound actor that is not the Gate user → abstain; an

@@ -15,6 +15,7 @@ use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Erasure\AccessEraser;
 use Qiick\Access\Erasure\ErasureSubject;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
+use Qiick\Access\Resources\ResourceGrantPrivacyService;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -66,6 +67,11 @@ final class AccessExporter
                 : []),
             'user_group_user' => $this->observed($schema->hasTable('user_group_user') ? $this->memberships($subject) : []),
         ];
+
+        if ($schema->hasTable('resource_grants')) {
+            $stores['resource_grants'] = $this->observed((new ResourceGrantPrivacyService($this->principals))
+                ->export($subject->connection, $subject->key, $subject->organisationId));
+        }
 
         foreach (['model_has_roles' => 'roles', 'model_has_permissions' => 'permissions'] as $pivot => $grantedTable) {
             $table = config()->string("permission.table_names.{$pivot}");

@@ -83,7 +83,7 @@ return new class extends Migration
 
         // After the create: PostgreSQL needs the primary key before a self-reference.
         Schema::table('principals', function (Blueprint $table): void {
-            $table->foreign('owner_principal_id')->references('id')->on('principals')->nullOnDelete();
+            $table->foreign('owner_principal_id')->references('id')->on('principals')->restrictOnDelete();
         });
 
         AccessSchema::ensureConstraints();
@@ -91,6 +91,8 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('principals');
+        // SQLite checks restrictive self-references while dropping a populated
+        // table. This explicit rollback drops the entire ownership relation.
+        Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists('principals'));
     }
 };
