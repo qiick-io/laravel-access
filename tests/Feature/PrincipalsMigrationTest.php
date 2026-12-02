@@ -68,14 +68,30 @@ it('creates the principals table with the design columns', function (): void {
 
     expect(Schema::hasColumns('principals', [
         'id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'name', 'created_by',
-        'expires_at', 'deactivated_at', 'deactivation_reason', 'source', 'external_id', 'metadata', 'created_at', 'updated_at',
-        'organisation_key', 'instance_type',
+        'expires_at', 'deactivated_at', 'deactivation_reason', 'source', 'source_connection_public_id', 'external_id',
+        'metadata', 'created_at', 'updated_at', 'organisation_key', 'source_connection_key', 'instance_type',
     ]))->toBeTrue()
         ->and(collect(Schema::getIndexes('principals'))->pluck('name'))->toContain('principals_membership_unique');
 
     principalsMigration()->down();
 
     expect(Schema::hasTable('principals'))->toBeFalse();
+})->group('engines');
+
+it('allows two identity-provider connections in one organisation to reuse an external ID', function (): void {
+    principalsMigration()->up();
+    $provenance = ['organisation_id' => (string) Str::uuid(), 'source' => 'scim', 'external_id' => 'fixture-subject'];
+    $firstConnection = (string) Str::uuid();
+    $secondConnection = (string) Str::uuid();
+    $firstPrincipal = insertPrincipal([...$provenance, 'user_id' => 1, 'source_connection_public_id' => $firstConnection]);
+    $secondPrincipal = insertPrincipal([...$provenance, 'user_id' => 2, 'source_connection_public_id' => $secondConnection]);
+    $defaultPrincipal = insertPrincipal($provenance);
+
+    expect(DB::table('principals')->where('id', $firstPrincipal)->value('source_connection_key'))->toBe($firstConnection)
+        ->and(DB::table('principals')->where('id', $secondPrincipal)->value('source_connection_key'))->toBe($secondConnection)
+        ->and(DB::table('principals')->where('id', $defaultPrincipal)->value('source_connection_key'))->toBe('')
+        ->and(fn () => insertPrincipal([...$provenance, 'source_connection_public_id' => $firstConnection]))->toThrow(QueryException::class)
+        ->and(fn () => insertPrincipal($provenance))->toThrow(QueryException::class);
 })->group('engines');
 
 it('keys provisioned principals by source and case-exact external id in each boundary', function (): void {

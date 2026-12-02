@@ -59,14 +59,16 @@ The package also ships the `principals` table, loaded while
   organisations table in its own migration, **restrict on delete**, never
   cascade or set null), `owner_principal_id` (**restrict on delete**), `name`,
   `created_by` (null on delete), `expires_at`, `deactivated_at`,
-  `deactivation_reason`, `metadata`, and nullable `source` and `external_id`.
+  `deactivation_reason`, `metadata`, and nullable `source`,
+  `source_connection_public_id` and `external_id`.
 - UNIQUE (`organisation_key`, `user_id`), where `organisation_key` is a stored
   generated column (the organisation id, or `''` at instance level): one
   principal per user and organisation, and one per user at instance level,
   with no NULL hole on any engine.
-- UNIQUE (`organisation_key`, `source`, `external_id`) for a provisioned
-  principal. Use a registered source name with the case-exact external ID.
-  Erasure clears both columns on the subject and owned tombstones.
+- UNIQUE (`organisation_key`, `source`, `source_connection_key`,
+  `external_id`) for a provisioned principal. Use a registered source name
+  with the case-exact external ID. A null UUID maps to the source's default
+  connection slot. Erasure clears provenance on subject and owned tombstones.
 - products with organisations set `access.principals.organisation_required`
   to `true` **before migrating**: a CHECK (triggers on SQLite) then requires an
   organisation on every principal except the `access.principals.instance_types`

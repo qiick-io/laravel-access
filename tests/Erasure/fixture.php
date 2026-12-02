@@ -36,8 +36,8 @@ return new class implements ErasureFixture
     {
         return [
             'principals' => [
-                ...array_fill_keys(['type', 'organisation_id', 'expires_at', 'deactivated_at', 'deactivation_reason', 'created_at', 'updated_at', 'organisation_key', 'instance_type'], 'other'),
-                ...array_fill_keys(['user_id', 'owner_principal_id', 'name', 'created_by', 'source', 'external_id', 'metadata'], 'personal'),
+                ...array_fill_keys(['type', 'organisation_id', 'expires_at', 'deactivated_at', 'deactivation_reason', 'created_at', 'updated_at', 'organisation_key', 'source_connection_key', 'instance_type'], 'other'),
+                ...array_fill_keys(['user_id', 'owner_principal_id', 'name', 'created_by', 'source', 'source_connection_public_id', 'external_id', 'metadata'], 'personal'),
                 'id' => 'retained',
             ],
             'user_groups' => array_fill_keys(['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'created_at', 'updated_at', 'deleted_at', 'organisation_key', 'source_connection_key', 'deletion_key'], 'other'),
@@ -98,6 +98,7 @@ return new class implements ErasureFixture
             'created_by' => $person->userId,
             'name' => $person->identifiers[0],
             'source' => 'scim',
+            'source_connection_public_id' => (string) Str::uuid(),
             'external_id' => $person->identifiers[0],
             'metadata' => json_encode(['notes' => $person->identifiers[1]], JSON_THROW_ON_ERROR),
         ]);
@@ -109,6 +110,7 @@ return new class implements ErasureFixture
             'created_by' => $person->userId,
             'name' => $person->identifiers[2],
             'source' => 'scim',
+            'source_connection_public_id' => (string) Str::uuid(),
             'external_id' => $person->identifiers[2],
             'metadata' => json_encode(['notes' => $person->otherPersonalValues[1]], JSON_THROW_ON_ERROR),
         ]);

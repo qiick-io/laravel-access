@@ -94,13 +94,14 @@ it('requires principal provenance columns on a product-owned table because erasu
     config()->set('access.migrations.principals', false);
     Schema::table('principals', function (Blueprint $table) use ($column): void {
         $table->dropUnique('principals_organisation_source_external_unique');
+        $table->dropColumn('source_connection_key');
         $table->dropColumn($column);
     });
 
     $this->artisan('access:check')
-        ->expectsOutputToContain('Columns [principals.source, principals.external_id] are required')
+        ->expectsOutputToContain('Columns [principals.source, principals.source_connection_public_id, principals.external_id] are required')
         ->assertFailed();
-})->with(['source', 'external_id']);
+})->with(['source', 'source_connection_public_id', 'external_id']);
 
 it('requires group connection provenance on package-owned groups or with resource grants enabled (F2)', function (): void {
     // Replace the table with the legacy product shape. Dropping its generated

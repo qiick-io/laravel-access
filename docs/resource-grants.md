@@ -540,6 +540,10 @@ Restore rechecks delegation and validity. An explicitly revoked grant
 never comes back on restore. Check group read/list roles under the
 same protected query path.
 
+With resource grants enabled, `WriteResourceGroupAction` owns lifecycle
+changes and writes through `members()` and `roles()`. Direct lifecycle
+updates and pivot mutators require the action's locked group transaction.
+
 Bind the product model to its policy with `Gate::policy()` and implement
 `permissionFor()` using the product vocabulary. Apply extra record rules
 through `allowsProductRules()`. Use `UserGroup::forOrganisation()` with the
@@ -565,8 +569,9 @@ The database protects linked principals from raw deletes. Re-enable
 access on restore only through the delegated, authorized lifecycle path.
 Boot-check the required principal/group schema and registry.
 Principal provisioning identity uses the same case-exact identifier and is
-unique per organisation and source. An erasure clears provenance on subject
-and owned principal tombstones.
+unique per organisation, source and connection. A null connection uses the
+default slot. Erasure clears provenance on subject and owned principal
+tombstones.
 
 ## Audit, personal export and erasure
 
@@ -835,8 +840,8 @@ historical timestamps. Expand in product-owned forward-only migrations.
    organisations and scope-level name reuse only after the rollback
    reader window and verification of scoped keys.
 2. Seed one stable default organisation. Backfill group and role team
-   keys, defaults and uniqueness via additive migration with the
-   compatibility build. Pass the teams rehearsal before importing role
+   keys, then rebuild the Spatie pivot primary keys and role uniqueness
+   under a writer fence. Pass the teams rehearsal before importing role
    grants. Tenantize resource references before the first cutover.
    Keep instance super-admin identity protected and separate
    from ordinary tenant roles. Add principals and locks. Give active,

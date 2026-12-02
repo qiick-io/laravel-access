@@ -162,8 +162,8 @@ final class CheckAccessCommand extends Command
                     $problems[] = 'Column [user_groups.source_connection_public_id] is missing on the default connection; see the package upgrade instructions.';
                 }
 
-                if ($schema->hasTable('principals') && ! $schema->hasColumns('principals', ['source', 'external_id'])) {
-                    $problems[] = 'Columns [principals.source, principals.external_id] are required on the default connection; erasure would fail. See the package upgrade instructions.';
+                if ($schema->hasTable('principals') && ! $schema->hasColumns('principals', ['source', 'source_connection_public_id', 'external_id'])) {
+                    $problems[] = 'Columns [principals.source, principals.source_connection_public_id, principals.external_id] are required on the default connection; erasure would fail. See the package upgrade instructions.';
                 }
 
                 // AccessEraser writes granted_by whenever the table exists, so

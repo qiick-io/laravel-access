@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\Resources\ResourceRoleWriteContextService;
 
 /** The shared group identity, lifecycle and membership relations.
  *
@@ -91,10 +93,27 @@ class UserGroup extends Model
         return ['is_instance' => 'boolean', 'metadata' => 'array'];
     }
 
+    /**
+     * @param  QueryBuilder  $query
+     * @return UserGroupBuilder<$this>
+     */
+    public function newEloquentBuilder($query): UserGroupBuilder
+    {
+        return new UserGroupBuilder($query, $this);
+    }
+
+    /** @internal Used by this model's lifecycle builder and group pivot relations. */
+    public function assertResourceWriteIsHeld(): void
+    {
+        if (config('access.resource_grants.enabled') === true) {
+            app(ResourceRoleWriteContextService::class)->assertHeld($this);
+        }
+    }
+
     /** @return BelongsToMany<Model, $this> */
     public function members(): BelongsToMany
     {
-        return $this->belongsToMany(MigrationSettings::userModel(), 'user_group_user', 'user_group_id', 'user_id')
+        return $this->groupAssignment(MigrationSettings::userModel(), 'user_group_user', 'user_id', 'members')
             ->withPivot('starts_at', 'expires_at', 'source', 'granted_by')->withTimestamps();
     }
 
@@ -107,6 +126,19 @@ class UserGroup extends Model
             throw new \LogicException('The configured Access role model is invalid.');
         }
 
-        return $this->belongsToMany($role, 'user_group_role', 'user_group_id', 'role_id')->withTimestamps();
+        return $this->groupAssignment($role, 'user_group_role', 'role_id', 'roles')->withTimestamps();
+    }
+
+    /**
+     * Keep the guarded relation specific to the two package-owned pivots.
+     *
+     * @param  class-string<Model>  $relatedClass
+     * @return UserGroupAssignmentRelation<Model, $this>
+     */
+    private function groupAssignment(string $relatedClass, string $table, string $relatedPivotKey, string $relationship): UserGroupAssignmentRelation
+    {
+        $related = $this->newRelatedInstance($relatedClass);
+
+        return new UserGroupAssignmentRelation($related->newQuery(), $this, $table, 'user_group_id', $relatedPivotKey, $this->getKeyName(), $related->getKeyName(), $relationship);
     }
 }

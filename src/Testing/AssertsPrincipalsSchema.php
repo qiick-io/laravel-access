@@ -65,15 +65,16 @@ final class AssertsPrincipalsSchema
 
         foreach ([
             'id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'name', 'created_by', 'expires_at',
-            'deactivated_at', 'deactivation_reason', 'source', 'external_id', 'metadata', 'created_at', 'updated_at', 'organisation_key', 'instance_type',
+            'deactivated_at', 'deactivation_reason', 'source', 'source_connection_public_id', 'external_id', 'metadata',
+            'created_at', 'updated_at', 'organisation_key', 'source_connection_key', 'instance_type',
         ] as $column) {
             if (! $schema->hasColumn('principals', $column)) {
                 throw new RuntimeException("Principals schema: expected column [principals.{$column}].");
             }
         }
 
-        if (! $schema->hasIndex('principals', ['organisation_key', 'source', 'external_id'], 'unique')) {
-            throw new RuntimeException('Principals schema: expected a unique index on [principals.organisation_key,source,external_id].');
+        if (! $schema->hasIndex('principals', ['organisation_key', 'source', 'source_connection_key', 'external_id'], 'unique')) {
+            throw new RuntimeException('Principals schema: expected a unique index on [principals.organisation_key,source,source_connection_key,external_id].');
         }
     }
 

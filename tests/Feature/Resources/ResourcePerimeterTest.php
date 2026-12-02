@@ -306,15 +306,17 @@ it('gives groups stable public identity and exposes scheduled member and role me
 it('lists groups only in the selected organisation or installation boundary', function (): void {
     $organisationGroup = perimeterUserGroup();
     $installationGroup = perimeterUserGroup(null);
+    $instanceGroup = perimeterUserGroup(null, isInstance: true);
     perimeterUserGroup(PERIMETER_SIBLING);
     perimeterUserGroup()->delete();
 
     expect(UserGroup::query()->forOrganisation(PERIMETER_ORGANISATION)->sole()->is($organisationGroup))->toBeTrue()
-        ->and(UserGroup::query()->forOrganisation(null)->sole()->is($installationGroup))->toBeTrue();
+        ->and(UserGroup::query()->forOrganisation(null)->orderBy('id')->pluck('id')->all())->toBe([$installationGroup->id, $instanceGroup->id]);
 });
 
 it('checks group authority again for enrollment, role sync and restoration', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
     $group = perimeterUserGroup();
     $member = SpatieUser::query()->findOrFail(1);
     $role = perimeterFixtureRole('editor');
@@ -996,6 +998,72 @@ it('registers role identity and refuses out-of-context lifecycle changes when en
     Log::shouldHaveReceived('warning')->with('A resource role changed outside its guarded transaction.')->twice();
     $unrelated = new class extends Model {};
     event('eloquent.deleting: '.$unrelated::class, [$unrelated]);
+});
+
+it('allows a group lifecycle change only for the locked group held by the action', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    $sibling = perimeterUserGroup(PERIMETER_SIBLING);
+    $group->delete();
+    $sibling->delete();
+    config()->set('access.resource_grants.enabled', true);
+
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once()->with(Mockery::type(UserGroup::class), 'group-restore', null, [], null, null);
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+
+    $group->deleted_at = null;
+    expect(fn () => $group->save())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $group->saveQuietly())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->restore())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->update(['user_groups.DELETED_AT' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->forceDelete())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $action->restore($sibling, isProvisioning: true))->toThrow(LogicException::class, 'outside the authorized boundary');
+
+    $group->refresh();
+    $group->name = 'Renamed group';
+    expect($group->save())->toBeTrue()
+        ->and($group->trashed())->toBeTrue()
+        ->and($sibling->fresh()->trashed())->toBeTrue();
+
+    $action->restore($group, isProvisioning: true);
+    expect($group->fresh()->trashed())->toBeFalse()
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'group', $group->id))->toBe(1);
+    $action->forceDelete($group);
+    expect(UserGroup::withTrashed()->find($group->id))->toBeNull()
+        ->and($sibling->fresh()->trashed())->toBeTrue();
+});
+
+it('guards raw group pivot writes even when a caller opens a transaction', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    $group = perimeterUserGroup();
+    $member = SpatieUser::query()->findOrFail(1);
+    $role = perimeterFixtureRole('editor');
+
+    DB::transaction(function () use ($group, $member, $role): void {
+        foreach (['members' => $member->getKey(), 'roles' => $role] as $relationName => $relatedKey) {
+            $relation = $group->{$relationName}();
+            expect(fn () => $relation->attach($relatedKey))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->sync([$relatedKey]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->sync([]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->detach($relatedKey))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->updateExistingPivot($relatedKey, ['updated_at' => now()]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and($relation->exists())->toBeFalse();
+        }
+    });
+
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->times(3);
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $action->addMember($group, $member, isProvisioning: true);
+    $action->addMember($group, $member, expiresAt: new DateTimeImmutable('2099-01-01T00:00:00Z'), isProvisioning: true);
+    $action->syncRoles($group, [$role], isProvisioning: true);
+
+    expect($group->members()->sole()->pivot->expires_at)->toBe('2099-01-01 00:00:00')
+        ->and($group->roles()->sole()->getKey())->toBe($role);
 });
 
 it('reserves deny in storage but refuses it at the write boundary and fails closed on a stored deny', function (): void {

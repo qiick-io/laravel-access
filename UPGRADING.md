@@ -44,8 +44,9 @@ the freeze.
   soft-deleted group no longer reserves its name or `external_id`.
 - `user_groups.source_connection_public_id` scopes an external group ID to
   a connection. Local and single-connection rows can keep a null connection.
-- Principal provenance uses nullable `source` and `external_id`. The user
-  and owner links both require restrictive foreign keys.
+- Principal provenance uses nullable `source`, `source_connection_public_id`
+  and `external_id`. The user and owner links both require restrictive
+  foreign keys.
 
 Beta adopters run `php artisan migrate:fresh --seed` (local data is
 disposable before 1.0), or keep their data with one application migration
@@ -126,7 +127,7 @@ Schema::table('user_groups', function (Blueprint $table): void {
     $table->unique(['organisation_key', 'source', 'source_connection_key', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
 });
 
-Schema::table('principals', function (Blueprint $table) use ($caseExactCollation): void {
+Schema::table('principals', function (Blueprint $table) use ($caseExactCollation, $sourceConnectionIdText): void {
     if (! Schema::hasColumn('principals', 'source')) {
         $table->string('source', 16)->nullable();
     }
@@ -135,8 +136,23 @@ Schema::table('principals', function (Blueprint $table) use ($caseExactCollation
         $table->string('external_id')->nullable()->collation($caseExactCollation);
     }
 
-    if (! Schema::hasIndex('principals', 'principals_organisation_source_external_unique')) {
-        $table->unique(['organisation_key', 'source', 'external_id'], 'principals_organisation_source_external_unique');
+    if (! Schema::hasColumn('principals', 'source_connection_public_id')) {
+        $table->uuid('source_connection_public_id')->nullable();
+    }
+
+    if (! Schema::hasColumn('principals', 'source_connection_key')) {
+        $table->string('source_connection_key', 36)->storedAs("COALESCE({$sourceConnectionIdText}, '')");
+    }
+});
+
+$principalSourceKey = ['organisation_key', 'source', 'source_connection_key', 'external_id'];
+Schema::table('principals', function (Blueprint $table) use ($principalSourceKey): void {
+    if (! Schema::hasIndex('principals', $principalSourceKey, 'unique')) {
+        if (Schema::hasIndex('principals', 'principals_organisation_source_external_unique')) {
+            $table->dropUnique('principals_organisation_source_external_unique');
+        }
+
+        $table->unique($principalSourceKey, 'principals_organisation_source_external_unique');
     }
 });
 

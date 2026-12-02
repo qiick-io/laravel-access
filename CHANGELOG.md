@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Provider connection scopes for group external IDs and per-organisation
-  principal provenance. The create migrations carry the new columns and
+- Provider connection scopes for group and principal external IDs.
+  The create migrations carry the new columns and
   keys, and principal erasure clears provenance on retained tombstones.
 - A written Externa 1.x group migration and application rollback rehearsal.
 
@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The shared group model guards provisioning and boundary fields in product
   fillable lists. The group policy checks the bound actor and refreshes the
-  instance super-admin verdict. The group schema assertion rejects global
-  name constraints that prevent reuse across organisations.
+  instance super-admin verdict. Lifecycle updates and group pivot mutations
+  use the guarded group transaction when resource grants are enabled. The
+  schema assertion rejects global names that prevent reuse across organisations.
 - The super-admin guard works on MariaDB before 11.1 (10.11 LTS): its
   isolation check read `@@transaction_isolation`, which those versions do
   not have, so every super-admin write failed with error 1193. It now reads
