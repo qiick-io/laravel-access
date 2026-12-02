@@ -30,7 +30,7 @@ final class PerimeterBuilder extends Builder
     /** @param ModelType $model */
     public function __construct(QueryBuilder $query, Model $model)
     {
-        parent::__construct($query);
+        parent::__construct(PerimeterReadBuilder::fromQuery($query));
         $this->setModel($model);
     }
 
@@ -100,6 +100,12 @@ final class PerimeterBuilder extends Builder
     public function toBase(): QueryBuilder
     {
         return $this->applyScopes()->query;
+    }
+
+    /** Laravel also forwards some write methods directly to the pending query. */
+    public function setQuery($query): static
+    {
+        return parent::setQuery(PerimeterReadBuilder::fromQuery($query));
     }
 
     /** @param  array<array-key, mixed>  $columns */
@@ -241,16 +247,5 @@ final class PerimeterBuilder extends Builder
     public function fromQuery($query, $bindings = []): never
     {
         throw new PerimeterMissingException('Use the registered perimeter relation to hydrate resource models.');
-    }
-
-    /** @param array<array-key, mixed> $parameters */
-    public function __call($method, $parameters)
-    {
-        if (in_array(strtolower($method), ['insert', 'insertgetid', 'insertorignore', 'insertorignorereturning', 'insertusing',
-            'insertorignoreusing', 'truncate', 'updatefrom', 'updateorinsert'], true)) {
-            throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
-        }
-
-        return parent::__call($method, $parameters);
     }
 }

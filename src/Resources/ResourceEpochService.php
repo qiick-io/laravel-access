@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Connectors\ConnectionFactory;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use PDOException;
 use WeakMap;
 
@@ -60,29 +61,55 @@ final class ResourceEpochService
      * nonlocking primary session compares committed epochs with its snapshot.
      * An epoch ahead of the snapshot requires retrying the whole transaction.
      *
-     * @param  Closure(): list<string>  $subjects
+     * @param  Closure(): array<string, list<string>>  $subjectsByBoundary
      */
-    public function assertCurrent(Connection $database, ?string $boundary, Closure $subjects): void
+    public function assertCurrent(Connection $database, Closure $subjectsByBoundary): void
     {
         if ($database->getDriverName() === 'sqlite' && $database->getDatabaseName() === ':memory:') {
             return;
         }
 
-        $query = $database->table('resource_grant_epochs')->useWritePdo()->select(['subject_key', 'version'])
-            ->where(function (Builder $epochs) use ($boundary, $subjects): void {
-                $epochs->where('boundary_key', $boundary ?? 'instance')->whereIn('subject_key', $subjects());
-            })->orWhere('boundary_key', 'registry');
-        $snapshot = (clone $query)->pluck('version', 'subject_key')->all();
+        $query = $database->table('resource_grant_epochs')->useWritePdo()->select(['boundary_key', 'subject_key', 'version'])
+            ->where('boundary_key', 'registry');
 
-        /** @var array<string, mixed> $configuration */
-        $configuration = $database->getConfig();
-        $primary = $this->primaries[$database] ??= $this->connections->make($configuration, $database->getName());
-        $committed = $primary->query()->fromSub($query, 'access_committed_epochs')->useWritePdo()->pluck('version', 'subject_key');
+        foreach ($subjectsByBoundary() as $boundary => $subjects) {
+            $query->orWhere(static function (Builder $epochs) use ($boundary, $subjects): void {
+                $epochs->where('boundary_key', $boundary)->whereIn('subject_key', $subjects);
+            });
+        }
 
-        foreach ($committed as $subject => $version) {
-            if ($version > ($snapshot[$subject] ?? 0)) {
+        /** @var Collection<int, object{boundary_key: string, subject_key: string, version: int|numeric-string}> $snapshotEpochs */
+        $snapshotEpochs = (clone $query)->get();
+        $snapshot = [];
+
+        foreach ($snapshotEpochs as $epoch) {
+            $snapshot[$epoch->boundary_key][$epoch->subject_key] = $epoch->version;
+        }
+
+        $primary = $this->primaries[$database] ??= $this->primary($database);
+        /** @var Collection<int, object{boundary_key: string, subject_key: string, version: int|numeric-string}> $committed */
+        $committed = $primary->query()->fromSub($query, 'access_committed_epochs')->useWritePdo()->get();
+
+        foreach ($committed as $epoch) {
+            if ($epoch->version > ($snapshot[$epoch->boundary_key][$epoch->subject_key] ?? 0)) {
                 throw new PDOException('SQLSTATE[40001]: Serialization failure: resource authorization changed; retry the transaction.', 40001);
             }
         }
+    }
+
+    private function primary(Connection $database): Connection
+    {
+        /** @var array<string, mixed> $configuration */
+        $configuration = $database->getConfig();
+        $name = $database->getName();
+        $connections = $this->connections;
+        $primary = $connections->make($configuration, $name);
+        $primary->setReconnector(static function (Connection $disconnected) use ($connections, $configuration, $name): void {
+            // Replace only the epoch session PDO, never the reader's transaction.
+            $fresh = $connections->make($configuration, $name);
+            $disconnected->setPdo($fresh->getRawPdo());
+        });
+
+        return $primary;
     }
 }

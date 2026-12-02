@@ -424,6 +424,12 @@ it('preserves the last instance administrator and checks the existing members of
     expect(fn () => $action->syncRoles($mixed, [$role], isProvisioning: true))->toThrow(ExclusiveSuperAdminException::class)
         ->and($mixed->roles()->count())->toBe(0);
 
+    $action->removeMember($mixed, $member);
+    $action->removeMember($mixed, $member);
+    expect($mixed->members()->count())->toBe(0)
+        ->and(perimeterEpoch(null, 'instance-member', $member->id))->toBe(1)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'instance-member', $member->id))->toBe(0);
+
     $this->app->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, ['current' => new ActorContextData(ActorKindEnum::WebSession, $member)]));
     expect(fn () => app(WriteResourceGroupAction::class)->delete($instance))->toThrow(LogicException::class, 'outside the authorized boundary');
 });
