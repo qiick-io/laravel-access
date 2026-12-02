@@ -255,10 +255,10 @@ final readonly class PerimeterEvaluatorService
     private function prefixRange(Builder $records, ResourceTypeData $resource, ?string $boundary, Builder $values, string $column, string $driver): Builder
     {
         $actual = ResourcePredicateService::RECORDS.'.'.$column;
-        $operand = ResourcePredicateService::exactText($records, 'access_prefix_bounds.operand', $driver);
+        $operand = ResourcePredicateService::exactText($records, 'access_anchor.value_text', $driver);
         $isMysqlFamily = in_array($driver, ['mysql', 'mariadb'], true);
         $successor = $isMysqlFamily ? "concat({$operand}, '0')" : "{$operand} || '0'";
-        $bounds = $records->newQuery()->fromSub($values, 'access_prefix_bounds');
+        $bounds = $values->distinct(false);
         $lower = (clone $bounds)->select(new RegisteredSqlExpression("min({$operand})"));
         $upper = $bounds->select(new RegisteredSqlExpression("max({$successor})"));
         $filters = $records->newQuery();
@@ -275,23 +275,48 @@ final readonly class PerimeterEvaluatorService
             $filters->where($qualified, '>=', $lower)->where($qualified, '<', $upper);
         }
 
-        if ($driver === 'mariadb') {
+        if (in_array($driver, ['mariadb', 'pgsql'], true)) {
             // Materialize the covering range before ORDER BY encourages a primary-key scan.
             $candidate = ResourcePredicateService::RECORDS;
             $key = "{$candidate}.{$resource->recordColumn}";
-            $range = $filters->from($resource->table.' as '.$candidate)->select("{$key} as record_key")->distinct();
+            $table = "{$resource->table} as {$candidate}";
+            $range = $filters->from($table)->select("{$key} as record_key")->distinct();
 
             if ($resource->organisationColumn !== null) {
                 $range->where("{$candidate}.{$resource->organisationColumn}", $boundary);
             }
 
-            return $records->fromSub($range, 'access_path_range')
-                ->join($resource->table.' as '.$candidate, $key, '=', 'access_path_range.record_key');
+            if ($driver === 'mariadb') {
+                $this->excludeDisjointPrefixRange($range, $resource, $boundary, $actual, $lower, $upper);
+            }
+
+            return $records->fromSub($range, 'access_path_range')->join($table, $key, '=', 'access_path_range.record_key');
         }
 
         $this->prependFilters($records, $filters);
 
         return $records;
+    }
+
+    /** Index endpoints let MariaDB skip its covering index scan for a disjoint prefix range. */
+    private function excludeDisjointPrefixRange(Builder $range, ResourceTypeData $resource, ?string $boundary, string $actual, Builder $lower, Builder $upper): void
+    {
+        $candidate = ResourcePredicateService::RECORDS;
+        $endpoints = $range->newQuery()->from("{$resource->table} as {$candidate}")->whereNotNull($actual);
+
+        if ($resource->organisationColumn !== null) {
+            $endpoints->where("{$candidate}.{$resource->organisationColumn}", $boundary);
+        }
+
+        $columnSql = $range->getGrammar()->wrap($actual);
+        $collation = ResourcePredicateService::exactCollation('mariadb');
+        $first = (clone $endpoints)->select($actual)->orderBy($actual)->limit(1);
+        $last = $endpoints->select($actual)->orderByDesc($actual)->limit(1);
+        $native = (clone $first)->select(new RegisteredSqlExpression("collation({$columnSql})"));
+        $gate = $range->newQuery()->whereRaw(new RegisteredSqlExpression(
+            "(({$native->toSql()}) <> ? or ((({$last->toSql()}) collate {$collation}) >= ({$lower->toSql()}) and (({$first->toSql()}) collate {$collation}) < ({$upper->toSql()})))",
+        ), [...$native->getBindings(), $collation, ...$last->getBindings(), ...$lower->getBindings(), ...$first->getBindings(), ...$upper->getBindings()]);
+        $this->prependFilters($range, $gate);
     }
 
     /** Put cheap candidate filters ahead of the complete perimeter on engines that use predicate order. */

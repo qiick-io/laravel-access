@@ -387,6 +387,14 @@ it('keeps WAL snapshot reads nonlocking and detects a committed authorization ch
             expect(fn () => $evaluator->allows(rtRequest(), 1))->toThrow(PDOException::class, 'SQLSTATE[40001]');
             $reader->rollBack();
         }
+
+        $agent = $writer->table('principals')->where('id', RT_AGENT);
+        $agent->update(['deactivated_at' => now('UTC')]);
+        $reader->beginTransaction();
+        expect($evaluator->allows(rtRequest(), 1))->toBeFalse();
+        $agent->update(['deactivated_at' => null]);
+        ResourceEpochService::advance($writer, RT_ORGANISATION, 'principal', RT_AGENT);
+        expect(fn () => $evaluator->allows(rtRequest(), 1))->toThrow(PDOException::class, 'SQLSTATE[40001]');
     } finally {
         DB::setDefaultConnection($previous);
         $reader->rollBack();
@@ -407,6 +415,33 @@ it('RT5 fails the whole evaluation closed on an eligible reserved deny outside t
     DB::table('resource_grants')->where('public_id', $deny)->update(['effect' => 'deny', 'scope_kind' => 'product', 'scope_public_id' => RT_SIBLING]);
     $evaluator = app(PerimeterEvaluatorService::class);
     expect($evaluator->allows(rtRequest(), 1))->toBeFalse()->and($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([]);
+});
+
+it('keeps pages inside the verified credential profile and rejects an eligible reserved deny', function (): void {
+    rtGrant();
+    $profile = rtGrant(subject: RT_CEILING);
+    app(PerimeterActorResolverContract::class)->actor = new PerimeterActorData(RT_PERSON, RT_ORGANISATION, 'web', RT_CEILING, true, true);
+    $evaluator = app(PerimeterEvaluatorService::class);
+    $page = static fn (): array => $evaluator->orderedKeys(rtRequest(), null, 2);
+    expect($page())->toBe([1, 2]);
+
+    $principal = DB::table('principals')->where('id', RT_CEILING);
+    $principal->update(['deactivated_at' => now('UTC')]);
+    expect($page())->toBe([]);
+    $principal->update(['deactivated_at' => null]);
+
+    $grant = DB::table('resource_grants')->where('public_id', $profile);
+    $grant->update(['source' => 'unregistered', 'source_public_id' => RT_SIBLING, 'source_slot' => 1, 'source_revision' => 1]);
+    expect($page())->toBe([]);
+    $grant->update(['source' => 'manual', 'source_public_id' => null, 'source_slot' => null, 'source_revision' => null,
+        'scope_kind' => 'product', 'scope_public_id' => RT_SIBLING]);
+    expect($page())->toBe([]);
+    $grant->update(['scope_kind' => 'boundary', 'scope_public_id' => null]);
+    expect($page())->toBe([1, 2]);
+
+    $deny = rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]], subject: RT_CEILING);
+    DB::table('resource_grants')->where('public_id', $deny)->update(['effect' => 'deny']);
+    expect($page())->toBe([]);
 });
 
 it('RT6 stays within budget with one thousand distinct live grants on one million rows', function (): void {
@@ -501,11 +536,9 @@ it('sends portable page projections and index instructions to each MySQL-family 
             ->and(substr_count($sql, 'STRAIGHT_JOIN'))->toBe($hasPrefixIndex || $driver === 'mariadb' ? 4 : 3)
             ->and(substr_count($sql, '`access_candidate`.`id` as record_key'))->toBe($driver === 'mysql' ? 6 : 4)
             ->and($sql)->toContain('`access_multiple_values` limit 1 offset 1')
+            ->and(preg_match('/`access_candidate`\.`area` = \(select distinct .*? limit 1\) and not exists/', $sql))->toBe(1)
             ->and(str_contains($sql, 'SET_VAR(optimizer_switch'))->toBe($driver === 'mysql');
-
-        if ($driver === 'mariadb') {
-            expect($sql)->toContain('force index (perimeter_area_tenant)');
-        }
+        expect(str_contains($sql, 'force index (perimeter_area_tenant)'))->toBe($driver === 'mariadb');
 
         if ($hasPrefixIndex) {
             expect($sql)->toContain('FORCE INDEX (`perimeter_prefix_tenant`)');
@@ -513,6 +546,15 @@ it('sends portable page projections and index instructions to each MySQL-family 
             expect($sql)->toContain('`access_candidate`.`path` >= ((select min(')
                 ->and($sql)->toContain('`access_candidate`.`path` < ((select max(concat(');
             expect(str_contains($sql, '`access_path_range`'))->toBe($driver === 'mariadb');
+
+            if ($driver === 'mariadb') {
+                expect($sql)->toContain('select distinct `access_candidate`.`id` as `record_key` from `perimeter_fixtures` as `access_candidate`')
+                    ->and($sql)->toContain('`access_candidate`.`organisation_id` = ?) as `access_path_range` inner join `perimeter_fixtures` as `access_candidate` on `access_candidate`.`id` = `access_path_range`.`record_key`')
+                    ->and($sql)->toContain('select collation(`access_candidate`.`path`) from `perimeter_fixtures` as `access_candidate`')
+                    ->and(substr_count($sql, '`access_candidate`.`path` is not null and `access_candidate`.`organisation_id` = ?'))->toBe(3)
+                    ->and(substr_count($sql, 'order by `access_candidate`.`path` asc limit 1'))->toBe(2)
+                    ->and(substr_count($sql, 'order by `access_candidate`.`path` desc limit 1'))->toBe(1);
+            }
         }
     } finally {
         DB::setDefaultConnection($connectionName);
@@ -547,6 +589,7 @@ it('keeps the PostgreSQL limit within each equality and ordinal index lookup', f
         expect(substr_count($connection->pageSql, 'inner join lateral'))->toBe(3)
             ->and($connection->pageSql)->toContain('"access_candidate"."area" >= "access_page_values"."operand" and "access_candidate"."area" <= "access_page_values"."operand"')
             ->and($connection->pageSql)->toContain('select distinct "access_value_page"."record_key" from')
+            ->and($connection->pageSql)->toContain('as "access_path_range" inner join "perimeter_fixtures" as "access_candidate"')
             ->and($connection->pageSql)->toContain('order by "access_candidate"."area" asc, "access_candidate"."id" asc limit 2) as "access_value_page"')
             ->and($connection->pageSql)->toContain('order by "access_candidate"."visibility" asc, "access_candidate"."id" asc limit 2) as "access_value_page"');
     } finally {
@@ -615,7 +658,7 @@ function rt2Page(string $label, int $expected, float $budget = 1.0): void
     expect(max($samples))->toBeLessThan($budget)->and($queries)->toBeLessThanOrEqual(6);
 }
 
-function rtRegisterPrefixPageIndex(bool $hasEqualityIndex = true): void
+function rtRegisterPrefixPageIndex(bool $hasEqualityIndex = true, array $additionalAttributes = []): void
 {
     $driver = DB::connection()->getDriverName();
     $collation = match ($driver) {
@@ -652,7 +695,7 @@ function rtRegisterPrefixPageIndex(bool $hasEqualityIndex = true): void
     $resource = $previous->find('fixture.item');
     app()->instance(ResourceRegistryService::class, new ResourceRegistryService([
         new ResourceTypeData('fixture.item', 'perimeter_fixtures', 'id', 'organisation_id', $resource->actions,
-            bundles: $resource->bundles, scopes: $resource->scopes, attributes: $resource->attributes,
+            bundles: $resource->bundles, scopes: $resource->scopes, attributes: [...$resource->attributes, ...$additionalAttributes],
             model: $resource->model, pageIndexAttribute: $hasEqualityIndex ? 'fixture.area' : null,
             pageIndexName: $hasEqualityIndex ? 'perimeter_area_tenant' : null,
             pagePrefixAttribute: 'fixture.path', pagePrefixRelation: new ResourceRelationData('perimeter_prefixes', 'record_id', 'prefix', 'organisation_id'),
@@ -697,13 +740,22 @@ it('merges prefix and equality candidates without duplicate records or sibling a
 });
 
 it('uses a prefix-only index and refuses candidate witnesses from another tenant', function (): void {
-    rtRegisterPrefixPageIndex(hasEqualityIndex: false);
+    rtRegisterPrefixPageIndex(hasEqualityIndex: false, additionalAttributes: [
+        'fixture.visibility' => new ResourceAttributeData('visibility', 'text', ['at_most'], order: ['public', 'internal', 'restricted']),
+    ]);
     rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/other']]);
     $evaluator = app(PerimeterEvaluatorService::class);
     expect($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([1]);
     DB::table('perimeter_prefixes')->where('record_id', 1)->update(['organisation_id' => RT_SIBLING]);
     expect($evaluator->allows(rtRequest(), 1))->toBeTrue()
         ->and($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([]);
+});
+
+it('reserves an ancestor index for its own prefix attribute', function (): void {
+    rtRegisterPrefixPageIndex(additionalAttributes: ['fixture.secondary' => new ResourceAttributeData('area', 'text', ['prefix'])]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/other']]);
+    rtGrant(['fixture.secondary' => ['version' => 1, 'operator' => 'prefix', 'value' => 'policy']]);
+    expect(app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), null, 3))->toBe([1, 2, 3]);
 });
 
 it('RT13 does not hand out the unscoped base query of a perimeter builder', function (): void {
@@ -943,7 +995,8 @@ it('pages the finite ordinals and exact segments in key order without duplicate 
     expect($pageSql)->toContain('access_levels.operand = ? and access_anchor.value_text in (?, ?, ?)')
         ->and($pageSql)->toContain('access_levels.operand = ? and access_anchor.value_text in (?, ?)')
         ->and($pageSql)->toContain('access_levels.operand = ? and access_anchor.value_text in (?)')
-        ->and($pageSql)->toContain('from perimeter_fixtures as access_candidate where access_candidate.path');
+        ->and(preg_match('/access_candidate\.path(?: COLLATE \w+)? >= /', $pageSql))->toBe(1)
+        ->and(preg_match('/access_candidate\.path(?: COLLATE \w+)? < /', $pageSql))->toBe(1);
 
     $serializedBindings = implode('|', $pageBindings);
     expect($serializedBindings)->toContain('public|internal|restricted|fixture.visibility')
@@ -957,7 +1010,7 @@ it('pages the finite ordinals and exact segments in key order without duplicate 
         ->and($evaluator->orderedKeys(rtRequest(), 2, 50))->toBe([3]);
 });
 
-it('keeps named equality indexes after attributes that require a product compiler', function (): void {
+it('keeps named equality indexes after attributes that require a product compiler', function (bool $hasLegacyIndex): void {
     $compiler = new class implements ResourceConstraintCompilerContract
     {
         public function constrain(Illuminate\Database\Query\Builder $predicate, string $operator, string $candidateColumn, string $operandColumn): void
@@ -967,9 +1020,10 @@ it('keeps named equality indexes after attributes that require a product compile
     };
     $resource = new ResourceTypeData('fixture.named', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
         'custom.path' => new ResourceAttributeData('path', 'text', ['prefix'], compiler: $compiler),
-        'fixed.area' => new ResourceAttributeData('area', 'text', ['equals'], pageIndexName: 'perimeter_area_tenant'),
-    ]);
-    $plain = new ResourceTypeData('fixture.plain', 'perimeter_fixtures', 'id', 'organisation_id', ['read']);
+        'fixed.area' => new ResourceAttributeData('area', 'text', ['equals'], pageIndexName: $hasLegacyIndex ? null : 'perimeter_area_tenant'),
+    ], pageIndexAttribute: $hasLegacyIndex ? 'fixed.area' : null, pageIndexName: $hasLegacyIndex ? 'perimeter_area_tenant' : null);
+    $plain = new ResourceTypeData('fixture.plain', 'perimeter_fixtures', 'id', 'organisation_id', ['read'],
+        attributes: ['plain.area' => new ResourceAttributeData('area', 'text', ['equals'])]);
     $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource, $plain]));
     $request = new PerimeterRequestData($resource->name, 'read', RT_ORGANISATION, new ResourceScopeData('boundary'));
     $writer = app(WriteResourceGrantAction::class);
@@ -987,13 +1041,13 @@ it('keeps named equality indexes after attributes that require a product compile
     $evaluator = app(PerimeterEvaluatorService::class);
     expect($evaluator->orderedKeys($request, null, 3))->toBe([1, 2, 3])
         ->and($pageSql)->toContain('order by access_candidate.area asc, access_candidate.id asc limit 3')
-        ->and($pageSql)->toContain('access_candidate.area = ')
-        ->and($pageSql)->not->toContain('access_prefix_bounds')
+        ->and($pageSql)->toContain(DB::connection()->getDriverName() === 'pgsql' ? 'access_candidate.area >= ' : 'access_candidate.area = ')
+        ->and($pageSql)->not->toContain('select min(access_anchor.value_text')
         ->and($pageBindings)->toContain('fixed.area');
     $plainRequest = new PerimeterRequestData($plain->name, 'read', RT_ORGANISATION, $request->scope);
     expect($evaluator->orderedKeys($plainRequest, 1, 1))->toBe([2])
-        ->and($pageSql)->not->toContain('access_indexed_page');
-});
+        ->and($pageSql)->not->toContain('access_page_grants');
+})->with([true, false]);
 
 it('validates named indexes on direct equality and ordinal attributes', function (): void {
     foreach ([
