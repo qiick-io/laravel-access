@@ -120,6 +120,13 @@ return new class extends Migration
             $table->unsignedBigInteger('highest_applied_revision');
             $table->primary(['source', 'source_public_id', 'source_slot'], 'access_grant_source_slot_key');
         });
+        $schema->create('resource_grant_epochs', static function (Blueprint $table) use ($collation): void {
+            $table->string('boundary_key', 36)->collation($collation);
+            $table->string('subject_key', 64)->collation($collation);
+            $table->unsignedBigInteger('version')->default(0);
+            $table->primary(['boundary_key', 'subject_key'], 'access_grant_epoch_key');
+        });
+
         $schema->create('resource_grant_registry', static function (Blueprint $table): void {
             $table->unsignedSmallInteger('id')->primary();
             $table->unsignedBigInteger('revision');
@@ -170,6 +177,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('resource_grant_registry');
+        Schema::dropIfExists('resource_grant_epochs');
         Schema::dropIfExists('resource_grant_terms');
         Schema::dropIfExists('resource_grant_source_slots');
         Schema::dropIfExists('resource_grants');

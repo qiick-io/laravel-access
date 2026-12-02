@@ -251,7 +251,7 @@ it('requires every resource dependency even when a product manages its migration
     $diagnostic = Artisan::output();
 
     foreach (['principals', 'user_groups', 'user_group_role', 'user_group_user', 'resource_grants',
-        'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry'] as $dependency) {
+        'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry', 'resource_grant_epochs'] as $dependency) {
         expect($diagnostic)->toContain("Table [{$dependency}] is missing on the default connection");
     }
 });

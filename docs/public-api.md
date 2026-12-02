@@ -187,14 +187,30 @@ to pseudonymous audit references.
 list, search and export, plus record and field queries. Use
 `orderedKeys()` for a keyset page. For sparse equality policies, register
 `ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
-index on the tenant, attribute and record columns. Use a typed column whose equality collation
-matches its operand. The SQL selects its index path from the live grant
-branches and applies the complete perimeter before the page limit.
-Read execution leaves the global write mutex unchanged. Use
+index on the tenant, attribute and record columns. Use a typed column whose
+equality collation matches its operand.
+
+For sparse paths, register `pagePrefixAttribute`, `pagePrefixRelation` and
+`pagePrefixIndexName`. The relation contains each record's complete path
+and every ancestor obtained by removing whole path segments. Its
+`scopeColumn` contains the exact prefix. Index the boundary, prefix and
+record columns together and maintain the relation in the same transaction
+as the resource path. Equality and prefix anchors drive separate indexed
+lookups. Branches without either registered anchor use the ordered resource
+index. The final perimeter checks the actual resource and deduplicates
+authorized keys before applying the page limit.
+
+Authorization SQL uses the current transaction connection. A reusable,
+nonlocking primary connection compares committed epochs for the reader's
+boundary and dependency subjects with the transaction snapshot. A
+relevant change raises SQLSTATE `40001`. Retry the whole transaction to
+see the new policy. An unrelated subject or tenant leaves that snapshot
+valid. Reads leave the global write mutex unchanged. Use
 `GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
 `PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
 restoration fails closed. Product queue payloads carry public record IDs.
-Compose joins and unions from separately authorized SQL relations.
+Use separately authorized SQL relations to compose joins, unions and
+subquery projections. A protected model builder refuses raw `getQuery()`.
 Registered write adapters check the existing relation and pass a single
 typed SQL candidate to `allowsProspective()` in the same write transaction.
 Use role-write guards on subject models and `SyncResourceRolesAction` for
@@ -203,7 +219,8 @@ expected observations through `PerimeterConformanceService`. Scan product
 queries including legacy ACL tables retained for rollback.
 
 The package loads `resource_grants`, `resource_grant_terms`,
-`resource_grant_source_slots` and `resource_grant_registry` with `access.resource_grants.migrations`
+`resource_grant_source_slots`, `resource_grant_epochs` and
+`resource_grant_registry` with `access.resource_grants.migrations`
 enabled. Products retaining their own migrations use
 `access-resource-migrations` and disable the package migration loader.
 The `effect` column reserves `allow` and `deny`. The current writer

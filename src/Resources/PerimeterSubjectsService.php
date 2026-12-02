@@ -75,6 +75,72 @@ final readonly class PerimeterSubjectsService
         return $query;
     }
 
+    /**
+     * Snapshot dependencies include deleted groups that can be restored. A
+     * newly assigned group or direct role advances the user's own epoch.
+     *
+     * @param  list<string>  $principals
+     * @param  list<int|string|null>  $users
+     * @return list<string>
+     */
+    public function epochSubjects(Connection $database, PerimeterActorData $actor, array $principals, array $users, string $instant): array
+    {
+        $groups = $database->table('user_group_user as access_membership')
+            ->join('user_groups as member_groups', 'member_groups.id', '=', 'access_membership.user_group_id')
+            ->whereIn('access_membership.user_id', $users)->where('member_groups.organisation_id', $actor->organisationId)
+            ->where(fn (Builder $starts): Builder => $starts->whereNull('access_membership.starts_at')->orWhere('access_membership.starts_at', '<=', $instant))
+            ->where(fn (Builder $expires): Builder => $expires->whereNull('access_membership.expires_at')->orWhere('access_membership.expires_at', '>', $instant))
+            ->select('member_groups.id');
+        $roles = $this->roleMemberships($database, $actor, $users, $groups, $instant);
+
+        return [
+            ...$this->epochKeys('principal', $principals),
+            ...$this->epochKeys('group', $groups->useWritePdo()->pluck('member_groups.id')),
+            ...$this->epochKeys('role', $roles->useWritePdo()->pluck('access_roles.id')),
+            ...$this->epochKeys('audience', array_intersect([...$actor->audiences, ...$actor->ownerAudiences], $this->registry->audiences)),
+        ];
+    }
+
+    /** @param  list<int|string|null>  $users */
+    private function roleMemberships(Connection $database, PerimeterActorData $actor, array $users, Builder $groups, string $instant): Builder
+    {
+        $table = config()->string('permission.table_names.roles', 'roles');
+        $roles = $database->table("{$table} as access_roles")->where('access_roles.guard_name', $actor->guard)
+            ->where(function (Builder $memberships) use ($actor, $users, $groups, $database, $instant): void {
+                $memberships->whereExists($this->directRoleAssignments($memberships, $actor)->whereIn(
+                    'access_direct_role.'.config()->string('permission.column_names.model_morph_key', 'model_id'), $users,
+                ))->orWhereExists($database->table('user_group_role')->selectRaw('1')
+                    ->whereIn('user_group_id', $groups)->whereColumn('role_id', 'access_roles.id'));
+
+                if ($actor->ceilingPrincipalId !== null) {
+                    $memberships->orWhereExists($database->table('resource_grant_terms as bindings')->selectRaw('1')
+                        ->join('resource_grants as profiles', 'profiles.id', '=', 'bindings.grant_id')
+                        ->whereColumn('bindings.value_uuid', 'access_roles.public_id')
+                        ->where('bindings.constraint_name', 'access.role-binding')->where('profiles.principal_id', $actor->ceilingPrincipalId)
+                        ->whereNull('profiles.revoked_at')
+                        ->where(fn (Builder $expires): Builder => $expires->whereNull('profiles.expires_at')->orWhere('profiles.expires_at', '>', $instant)));
+                }
+            });
+
+        return $this->scopeRole($roles, $actor);
+    }
+
+    /** @param iterable<mixed> $values
+     * @return list<string>
+     */
+    private function epochKeys(string $kind, iterable $values): array
+    {
+        $keys = [];
+
+        foreach ($values as $value) {
+            if (is_int($value) || is_string($value)) {
+                $keys[] = ResourceEpochService::subject($kind, $value);
+            }
+        }
+
+        return $keys;
+    }
+
     public function apply(Builder $grants, PerimeterActorData $actor, string $principalId, int|string|null $userId, string $instant, string $alias, ?ResourceGrantData $delegation = null): void
     {
         $grants->where(function (Builder $subjects) use ($actor, $principalId, $userId, $instant, $alias, $delegation): void {
@@ -120,6 +186,11 @@ final readonly class PerimeterSubjectsService
         $query = $grants->getConnection()->table($roles.' as access_roles')->selectRaw('1')
             ->whereColumn('access_roles.id', "{$alias}.role_id")->where('access_roles.guard_name', $actor->guard);
 
+        return $this->scopeRole($query, $actor);
+    }
+
+    private function scopeRole(Builder $query, PerimeterActorData $actor): Builder
+    {
         if ($actor->organisationId !== null) {
             $query->where('access_roles.name', '<>', $this->roleCatalog->superAdminRoleName());
         }
@@ -170,14 +241,20 @@ final readonly class PerimeterSubjectsService
 
     private function directRoles(Builder $query, PerimeterActorData $actor, int|string $userId): Builder
     {
-        $table = config()->string('permission.table_names.model_has_roles', 'model_has_roles');
         $modelColumn = config()->string('permission.column_names.model_morph_key', 'model_id');
+
+        return $this->directRoleAssignments($query, $actor)->where("access_direct_role.{$modelColumn}", $userId);
+    }
+
+    private function directRoleAssignments(Builder $query, PerimeterActorData $actor): Builder
+    {
+        $table = config()->string('permission.table_names.model_has_roles', 'model_has_roles');
         $configuredRoleColumn = config('permission.column_names.role_pivot_key');
         $roleColumn = is_string($configuredRoleColumn) && $configuredRoleColumn !== '' ? $configuredRoleColumn : 'role_id';
         $modelClass = MigrationSettings::userModel();
         $direct = $query->getConnection()->table("{$table} as access_direct_role")->selectRaw('1')
             ->whereColumn("access_direct_role.{$roleColumn}", 'access_roles.id')
-            ->where("access_direct_role.{$modelColumn}", $userId)->where('access_direct_role.model_type', (new $modelClass)->getMorphClass());
+            ->where('access_direct_role.model_type', (new $modelClass)->getMorphClass());
 
         if (config('permission.teams') === true) {
             $team = config()->string('permission.column_names.team_foreign_key', 'team_id');

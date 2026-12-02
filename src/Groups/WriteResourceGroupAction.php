@@ -16,6 +16,7 @@ use Qiick\Access\Contracts\ResourceRoleDelegationContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Resources\ResourceDelegationService;
+use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\SuperAdminMutex;
@@ -159,7 +160,17 @@ final readonly class WriteResourceGroupAction
 
                 $before = $this->snapshot($storedGroup, $newMember, $isProvisioning);
                 $this->roles->run($storedGroup, static fn () => $apply($storedGroup));
-                $this->governance->record($connection, $operation, $before, $storedGroup->exists ? $this->snapshot($storedGroup, $newMember, $isProvisioning) : null);
+                $after = $storedGroup->exists ? $this->snapshot($storedGroup, $newMember, $isProvisioning) : null;
+
+                if ($before !== $after) {
+                    if ($newMember === null) {
+                        ResourceEpochService::advance($connection, $storedGroup->organisation_id, 'group', $storedGroup->id);
+                    } else {
+                        ResourceEpochService::advanceForUser($connection, $storedGroup->organisation_id, $newMember);
+                    }
+                }
+
+                $this->governance->record($connection, $operation, $before, $after);
             };
             $applyWithExclusivity = function () use ($members, $applyAndAudit, $actor): void {
                 if ($members === []) {

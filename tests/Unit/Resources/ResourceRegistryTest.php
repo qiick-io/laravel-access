@@ -202,3 +202,21 @@ it('requires a qualified page index name and matching equality declaration', fun
     'missing index attribute' => [['pageIndexName' => 'documents_by_area'], 'A page index requires both an equality attribute and its index name.'],
     'unsafe index name' => [['pageIndexName' => 'documents.by_area'], 'Invalid resource SQL identifier.'],
 ]);
+
+it('requires a complete and boundary-safe prefix index descriptor', function (array $overrides, string $message): void {
+    $requirements = array_replace([
+        'name' => 'files', 'table' => 'files', 'recordColumn' => 'id', 'organisationColumn' => 'organisation_id',
+        'actions' => ['read'], 'attributes' => ['path' => new ResourceAttributeData('path', 'text', ['prefix'])],
+        'pagePrefixAttribute' => 'path', 'pagePrefixRelation' => new ResourceRelationData('file_prefixes', 'file_id', 'prefix', 'organisation_id'),
+        'pagePrefixIndexName' => 'file_prefix_lookup',
+    ], $overrides);
+    expect(fn () => new ResourceRegistryService([new ResourceTypeData(...$requirements)]))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'missing attribute' => [['pagePrefixAttribute' => null], 'A prefix page index needs'],
+    'missing relation' => [['pagePrefixRelation' => null], 'A prefix page index needs'],
+    'missing index' => [['pagePrefixIndexName' => null], 'A prefix page index needs'],
+    'invalid index name' => [['pagePrefixIndexName' => 'file.prefixes'], 'Invalid resource SQL identifier.'],
+    'cross-boundary relation' => [['pagePrefixRelation' => new ResourceRelationData('file_prefixes', 'file_id', 'prefix', null)], 'Registered resource relations must prove'],
+    'no built-in prefix' => [['attributes' => ['path' => new ResourceAttributeData('path', 'text', ['equals'])]], 'A prefix page index needs'],
+    'relation-backed attribute' => [['attributes' => ['path' => new ResourceAttributeData('path', 'text', ['prefix'], relation: new ResourceRelationData('files', 'id', 'prefix', 'organisation_id'))]], 'A prefix page index needs'],
+]);

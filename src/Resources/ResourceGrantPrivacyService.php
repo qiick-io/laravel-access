@@ -37,6 +37,7 @@ final readonly class ResourceGrantPrivacyService
         $governance = app(ResourceGrantGovernanceContract::class);
         $owned->orderBy('id')->lockForUpdate()->chunkById(100, static function ($grants) use ($connection, $governance): void {
             foreach ($grants as $grant) {
+                /** @var object{public_id: string, organisation_id: ?string, source: string, source_public_id: ?string, source_slot: ?int, id: int, principal_id: string} $grant */
                 // A mirror can retire the affected policy by public reference.
                 // Erasure audit never serializes the former predicate or subject.
                 $governance->record($connection, 'erase', [
@@ -47,6 +48,7 @@ final readonly class ResourceGrantPrivacyService
                     'source_slot' => $grant->source_slot,
                 ], null);
                 $connection->table('resource_grants')->where('id', $grant->id)->delete();
+                ResourceEpochService::advance($connection, $grant->organisation_id, 'principal', $grant->principal_id);
             }
         });
         $attributed->where('created_by', $userId)->update(['created_by' => null]);

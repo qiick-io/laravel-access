@@ -18,6 +18,7 @@ use Qiick\Access\Principals\Principal;
 use Qiick\Access\Resources\GuardsResourcePerimeterTrait;
 use Qiick\Access\Resources\GuardsResourceRoleWritesTrait;
 use Qiick\Access\Resources\PerimeterEvaluatorService;
+use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 use Qiick\Access\Resources\WriteResourceGrantAction;
@@ -34,6 +35,7 @@ final class ResourceAccessServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(PerimeterEvaluatorService::class);
+        $this->app->scoped(ResourceEpochService::class);
         $this->app->scoped(WriteResourceGrantAction::class);
         $this->app->scoped(ResourceRoleWriteContextService::class);
     }

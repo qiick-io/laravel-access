@@ -39,6 +39,7 @@ final readonly class ActivateResourcePolicyAction
                 throw new RuntimeException('The resource registry revision is stale or already active.');
             }
 
+            ResourceEpochService::advance($connection, 'registry', 'revision', 1);
             $this->governance->record($connection, 'activate-registry', ['revision' => $expectedRevision], ['revision' => $this->registry->revision]);
         });
     }

@@ -55,9 +55,15 @@ final readonly class SyncResourceRolesAction
                 $subject->syncRoles($roleIds);
             });
             $subjectContext = ['organisation_id' => $organisationId, 'subject_key' => $subject->getKey(), 'is_provisioning' => $isProvisioning];
+            $after = $this->roleRelation($subject)->orderBy($column)->pluck($column)->all();
+
+            if ($before !== $after) {
+                ResourceEpochService::advanceForUser($subject->getConnection(), $organisationId, $subject);
+            }
+
             $this->governance->record($subject->getConnection(), 'role-sync',
                 [...$subjectContext, 'role_public_ids' => $before],
-                [...$subjectContext, 'role_public_ids' => $this->roleRelation($subject)->orderBy($column)->pluck($column)->all()],
+                [...$subjectContext, 'role_public_ids' => $after],
             );
         }, $actor->user);
     }

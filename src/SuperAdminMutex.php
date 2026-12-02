@@ -37,7 +37,7 @@ final class SuperAdminMutex
      *
      * @throws PDOException SQLSTATE 40001 when the snapshot predates another super-admin write: retry the whole transaction
      */
-    public static function acquire(ConnectionInterface $connection): void
+    public static function acquire(ConnectionInterface $connection, bool $shouldAdvance = true): void
     {
         $lockedVersion = self::version($connection->table(self::TABLE)->where('name', self::NAME)->lockForUpdate()->value('version'));
 
@@ -54,7 +54,9 @@ final class SuperAdminMutex
             throw new PDOException('SQLSTATE[40001]: Serialization failure: the transaction snapshot predates a concurrent super-admin change; retry the transaction.', 40001);
         }
 
-        $connection->table(self::TABLE)->where('name', self::NAME)->update(['version' => $lockedVersion + 1]);
+        if ($shouldAdvance) {
+            $connection->table(self::TABLE)->where('name', self::NAME)->update(['version' => $lockedVersion + 1]);
+        }
     }
 
     /**

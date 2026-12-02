@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connectors\ConnectionFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\MySqlConnection;
@@ -15,13 +16,17 @@ use Qiick\Access\Data\PerimeterActorData;
 use Qiick\Access\Data\PerimeterRequestData;
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceGrantData;
+use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceScopeData;
 use Qiick\Access\Data\ResourceSourceData;
 use Qiick\Access\Data\ResourceTypeData;
 use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Enums\GrantSubjectEnum;
+use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Resources\PerimeterEvaluatorService;
 use Qiick\Access\Resources\PerimeterMissingException;
+use Qiick\Access\Resources\PerimeterSubjectsService;
+use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Resources\WriteResourceGrantAction;
 use Qiick\Access\Testing\ResourcePerimeterScanner;
@@ -39,7 +44,7 @@ const RT_CEILING = 'd791c038-670c-4a46-9967-f6160aef638a';
 const RT_PRODUCT = 'e791c038-670c-4a46-9967-f6160aef638a';
 
 beforeEach(function (): void {
-    foreach (['resource_grant_registry', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
+    foreach (['resource_grant_registry', 'resource_grant_epochs', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
         'user_groups', 'model_has_roles', 'roles', 'users', 'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields'] as $table) {
         Schema::dropIfExists($table);
     }
@@ -125,7 +130,9 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    foreach (['resource_grant_registry', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
+    Schema::dropIfExists('perimeter_prefixes');
+
+    foreach (['resource_grant_registry', 'resource_grant_epochs', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
         'user_groups', 'model_has_roles', 'roles', 'users', 'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields'] as $table) {
         if ($table === 'principals' && Schema::hasTable($table)) {
             DB::table($table)->update(['owner_principal_id' => null]);
@@ -241,7 +248,7 @@ it('RT4 does not fail a repeatable-read reader because another reader paginated 
     }
 })->skip(fn () => DB::connection()->getDriverName() === 'sqlite', 'server engines only');
 
-it('denies a repeatable-read snapshot after a grant was revoked on the primary', function (): void {
+it('requires a retry for a repeatable-read snapshot after a grant was revoked on the primary', function (): void {
     $grant = rtGrant();
     $connectionName = DB::getDefaultConnection();
     config()->set('database.connections.rt_other', config('database.connections.'.$connectionName));
@@ -257,7 +264,7 @@ it('denies a repeatable-read snapshot after a grant was revoked on the primary',
         DB::setDefaultConnection('rt_other');
         expect(app(WriteResourceGrantAction::class)->revoke($grant, RT_ORGANISATION, 'revoked'))->toBeTrue();
         DB::setDefaultConnection($connectionName);
-        expect(app(PerimeterEvaluatorService::class)->allows(rtRequest(), 1))->toBeFalse();
+        expect(fn () => app(PerimeterEvaluatorService::class)->allows(rtRequest(), 1))->toThrow(PDOException::class, 'SQLSTATE[40001]');
     } finally {
         DB::setDefaultConnection($connectionName);
         $reader->rollBack();
@@ -267,6 +274,14 @@ it('denies a repeatable-read snapshot after a grant was revoked on the primary',
 
 it('keeps WAL snapshot reads nonlocking and detects a committed authorization change', function (): void {
     $grant = rtGrant();
+    DB::table('principals')->insert(['id' => RT_AGENT, 'organisation_id' => RT_ORGANISATION,
+        'name' => 'Agent', 'type' => 'agent', 'owner_principal_id' => RT_PERSON]);
+    rtGrant(subject: RT_AGENT);
+    $ceiling = rtGrant(subject: RT_CEILING);
+    app(PerimeterActorResolverContract::class)->actor = new PerimeterActorData(
+        RT_AGENT, RT_ORGANISATION, 'web', RT_CEILING, true, true, audiences: ['fixture.everyone'],
+        ownerAudiences: ['fixture.everyone'],
+    );
     $previous = DB::getDefaultConnection();
     $file = tempnam(sys_get_temp_dir(), 'resource-snapshot-');
     DB::statement('VACUUM INTO '.DB::connection()->getPdo()->quote($file));
@@ -278,14 +293,50 @@ it('keeps WAL snapshot reads nonlocking and detects a committed authorization ch
 
     try {
         DB::setDefaultConnection('rt_snapshot');
-        expect(app(PerimeterEvaluatorService::class)->allows(rtRequest(), 1))->toBeTrue();
+        $connectionFactory = app(ConnectionFactory::class);
+        $factory = Mockery::mock(ConnectionFactory::class);
+        $factory->shouldReceive('make')->once()->andReturnUsing($connectionFactory->make(...));
+        $this->app->instance(ResourceEpochService::class, new ResourceEpochService($factory));
+        $evaluator = app(PerimeterEvaluatorService::class);
+        expect($evaluator->allows(rtRequest(), 1))->toBeTrue();
         $before = $reader->table('access_locks')->where('name', 'super_admin')->value('version');
         DB::setDefaultConnection('rt_writer');
-        expect(app(PerimeterEvaluatorService::class)->allows(rtRequest(), 1))->toBeTrue()
+        expect($evaluator->allows(rtRequest(), 1))->toBeTrue()
             ->and(DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($before);
+        rt2Grant([], RT_SIBLING);
+        DB::setDefaultConnection('rt_snapshot');
+        expect($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([1, 2]);
+        DB::setDefaultConnection('rt_writer');
         expect(app(WriteResourceGrantAction::class)->revoke($grant, RT_ORGANISATION, 'revoked'))->toBeTrue();
         DB::setDefaultConnection('rt_snapshot');
-        expect(app(PerimeterEvaluatorService::class)->allows(rtRequest(), 1))->toBeFalse();
+        expect(fn () => $evaluator->allows(rtRequest(), 1))->toThrow(static function (PDOException $failure): void {
+            expect($failure->getCode())->toBe(40001)->and($failure->getMessage())->toContain('SQLSTATE[40001]');
+        })
+            ->and(fn () => $evaluator->orderedKeys(rtRequest(), null, 2))->toThrow(PDOException::class, 'SQLSTATE[40001]');
+        $reader->rollBack();
+
+        DB::setDefaultConnection('rt_writer');
+        rtGrant();
+        DB::setDefaultConnection('rt_snapshot');
+        $reader->beginTransaction();
+        expect($evaluator->allows(rtRequest(), 1))->toBeTrue();
+        DB::setDefaultConnection('rt_writer');
+        expect(app(WriteResourceGrantAction::class)->revoke($ceiling, RT_ORGANISATION, 'revoked'))->toBeTrue();
+        DB::setDefaultConnection('rt_snapshot');
+        expect(fn () => $evaluator->allows(rtRequest(), 1))->toThrow(PDOException::class, 'SQLSTATE[40001]');
+        $reader->rollBack();
+
+        $reader->beginTransaction();
+        expect($evaluator->allows(rtRequest(), 1))->toBeFalse();
+        DB::setDefaultConnection('rt_writer');
+        rt2Grant([], RT_ORGANISATION);
+        DB::setDefaultConnection('rt_snapshot');
+        expect(fn () => $evaluator->allows(rtRequest(), 1))->toThrow(PDOException::class, 'SQLSTATE[40001]');
+        $reader->rollBack();
+
+        $reader->beginTransaction();
+        rtGrant(subject: RT_CEILING);
+        expect($evaluator->allows(rtRequest(), 1))->toBeTrue();
     } finally {
         DB::setDefaultConnection($previous);
         $reader->rollBack();
@@ -429,4 +480,311 @@ it('RT10 requires separate authorization before composing joined Eloquent resour
     expect(fn () => PerimeterFixtureModel::query()->forPerimeter(rtRequest())->union(DB::table('perimeter_fixtures'))->get())
         ->toThrow(PerimeterMissingException::class, 'separately authorized perimeter relations');
     expect(fn () => PerimeterFixtureModel::query()->fromQuery('select 1'))->toThrow(PerimeterMissingException::class);
+});
+
+/** @param array<string, mixed> $constraints */
+function rt2Grant(array $constraints, string $organisation): void
+{
+    app(WriteResourceGrantAction::class)->create(new ResourceGrantData(
+        GrantSubjectEnum::Audience, 'fixture.everyone', $organisation, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow, $constraints,
+    ), isProvisioning: true);
+}
+
+function rt2Page(string $label, int $expected): void
+{
+    $queries = 0;
+    DB::listen(static function () use (&$queries): void {
+        $queries++;
+    });
+    $samples = [];
+
+    for ($iteration = 0; $iteration < 3; $iteration++) {
+        $start = hrtime(true);
+        $page = app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), null, 50);
+        $samples[] = round((hrtime(true) - $start) / 1e9, 3);
+        expect($page)->toHaveCount($expected);
+    }
+    fwrite(STDERR, "{$label} ".DB::connection()->getDriverName().' '.json_encode($samples)." {$queries} queries".PHP_EOL);
+    expect(max($samples))->toBeLessThan(1.0)->and($queries)->toBeLessThanOrEqual(6);
+}
+
+function rtRegisterPrefixPageIndex(bool $hasEqualityIndex = true): void
+{
+    $driver = DB::connection()->getDriverName();
+    $collation = match ($driver) {
+        'mysql' => 'utf8mb4_0900_bin',
+        'mariadb' => 'utf8mb4_nopad_bin',
+        'pgsql' => 'C',
+        default => null,
+    };
+    Schema::create('perimeter_prefixes', static function (Blueprint $table) use ($collation): void {
+        $table->uuid('organisation_id');
+        $table->unsignedBigInteger('record_id');
+        $table->string('prefix')->collation($collation);
+        $table->unique(['organisation_id', 'prefix', 'record_id'], 'perimeter_prefix_tenant');
+    });
+
+    $records = DB::table('perimeter_fixtures');
+    $prefixes = DB::table('perimeter_prefixes');
+    $columns = ['organisation_id', 'record_id', 'prefix'];
+    $prefixes->insertUsing($columns, (clone $records)->selectRaw('organisation_id, id, path'));
+    $first = match ($driver) {
+        'pgsql' => "split_part(path, '/', 1)",
+        'sqlite' => "substr(path, 1, instr(path, '/') - 1)",
+        default => "substring_index(path, '/', 1)",
+    };
+    $second = match ($driver) {
+        'pgsql' => "split_part(path, '/', 1) || '/' || split_part(path, '/', 2)",
+        'sqlite' => "substr(path, 1, instr(path, '/') + instr(substr(path, instr(path, '/') + 1), '/') - 1)",
+        default => "substring_index(path, '/', 2)",
+    };
+    $prefixes->insertUsing($columns, (clone $records)->where('path', 'like', '%/%')->selectRaw("organisation_id, id, {$first}"));
+    $prefixes->insertUsing($columns, $records->where('path', 'like', '%/%/%')->selectRaw("organisation_id, id, {$second}"));
+
+    $previous = app(ResourceRegistryService::class);
+    $resource = $previous->find('fixture.item');
+    app()->instance(ResourceRegistryService::class, new ResourceRegistryService([
+        new ResourceTypeData('fixture.item', 'perimeter_fixtures', 'id', 'organisation_id', $resource->actions,
+            bundles: $resource->bundles, scopes: $resource->scopes, attributes: $resource->attributes,
+            model: $resource->model, pageIndexAttribute: $hasEqualityIndex ? 'fixture.area' : null,
+            pageIndexName: $hasEqualityIndex ? 'perimeter_area_tenant' : null,
+            pagePrefixAttribute: 'fixture.path', pagePrefixRelation: new ResourceRelationData('perimeter_prefixes', 'record_id', 'prefix', 'organisation_id'),
+            pagePrefixIndexName: 'perimeter_prefix_tenant'),
+    ], sources: $previous->sources, audiences: $previous->audiences));
+}
+
+it('RT11 pages a sparse set authorized by an unanchored prefix grant', function (): void {
+    rtGrowFixture();
+    $last = (int) DB::table('perimeter_fixtures')->max('id');
+    DB::table('perimeter_fixtures')->where('id', '>', $last - 60)->update(['path' => 'docs/rare/x']);
+    rtRegisterPrefixPageIndex(hasEqualityIndex: false);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/rare']]);
+    rt2Page('RT11', 45);
+})->group('red-team-2-scale', 'resource-scale');
+
+it('RT12 keeps the indexed sparse page when the actor also holds an unrelated unanchored grant', function (): void {
+    rtGrowFixture();
+    $last = (int) DB::table('perimeter_fixtures')->max('id');
+    DB::table('perimeter_fixtures')->where('id', '>', $last - 60)->update(['area' => 'rare']);
+    rtRegisterPrefixPageIndex();
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['rare']]]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/nothing-matches']]);
+    rt2Page('RT12', 45);
+})->group('red-team-2-scale', 'resource-scale');
+
+it('merges prefix and equality candidates without duplicate records or sibling and near-prefix rows', function (): void {
+    rtRegisterPrefixPageIndex();
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/handbook']]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/other']]);
+    $pageSql = null;
+    DB::listen(static function ($statement) use (&$pageSql): void {
+        if (str_contains($statement->sql, 'access_page_prefixes')) {
+            $pageSql = $statement->sql;
+        }
+    });
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([1, 2])
+        ->and($evaluator->orderedKeys(rtRequest(), 1, 2))->toBe([2])
+        ->and(preg_match_all('/not exists \(select \* from [\x60"]resource_grant_terms[\x60"] as [\x60"]access_anchor[\x60"]/', $pageSql ?? ''))->toBe(2);
+});
+
+it('uses a prefix-only index and refuses candidate witnesses from another tenant', function (): void {
+    rtRegisterPrefixPageIndex(hasEqualityIndex: false);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/other']]);
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([1]);
+    DB::table('perimeter_prefixes')->where('record_id', 1)->update(['organisation_id' => RT_SIBLING]);
+    expect($evaluator->allows(rtRequest(), 1))->toBeTrue()
+        ->and($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([]);
+});
+
+it('RT13 does not hand out the unscoped base query of a perimeter builder', function (): void {
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    $paths = null;
+
+    try {
+        $paths = PerimeterFixtureModel::query()->forPerimeter(rtRequest())->getQuery()->pluck('path')->all();
+    } catch (PerimeterMissingException) {
+    }
+    expect($paths === null || $paths === ['docs/other'])->toBeTrue('getQuery() returned '.json_encode($paths));
+});
+
+it('RT13b flags getQuery() on a registered model in the scanner', function (): void {
+    expect((new ResourcePerimeterScanner)->inspect("<?php PerimeterFixtureModel::query()->getQuery()->pluck('path');", ['perimeter_fixtures']))->not->toBe([]);
+});
+
+it('RT14 keeps the join guard when models are hydrated from an already scoped builder', function (): void {
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    $paths = null;
+
+    try {
+        $paths = PerimeterFixtureModel::query()->forPerimeter(rtRequest())->applyScopes()
+            ->join('perimeter_fixtures as leak', 'leak.organisation_id', '=', 'perimeter_fixtures.organisation_id')
+            ->getModels(['leak.path']);
+        $paths = array_map(static fn ($model) => $model->path, $paths);
+    } catch (PerimeterMissingException) {
+    }
+    expect($paths === null || $paths === ['docs/other'])->toBeTrue('getModels() returned '.json_encode($paths));
+});
+
+it('reapplies the mandatory perimeter when filters change after scopes were applied', function (): void {
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    $scoped = PerimeterFixtureModel::query()->forPerimeter(rtRequest())->applyScopes();
+    $models = $scoped->orWhere(static fn (Builder $filters): Builder => $filters->whereKey(3))->getModels();
+    expect(array_map(static fn (Model $model): int => (int) $model->getKey(), $models))->toBe([1])
+        ->and(PerimeterFixtureModel::query()->forPerimeter(rtRequest())->withGlobalScope('paths', static fn (Builder $builder): Builder => $builder->whereKey(1)->orWhere('id', 3))->pluck('id')->all())
+        ->toBe([1])
+        ->and($scoped->forPerimeter(rtRequest('export'))->getModels())->toBe([]);
+});
+
+it('preserves Laravel nested filters, eager loads and removed scopes on a guarded builder', function (): void {
+    rtGrant();
+    $query = PerimeterFixtureModel::query()->forPerimeter(rtRequest())
+        ->withGlobalScope('only-first', static fn (Builder $builder): Builder => $builder->whereKey(1))
+        ->where(static fn (Builder $filter): Builder => $filter->withoutGlobalScope('only-first')->whereKey(2)->with('fixtureRelation'));
+    expect($query->pluck('id')->all())->toBe([2])
+        ->and(array_keys($query->getEagerLoads()))->toBe(['fixtureRelation']);
+    $scoped = PerimeterFixtureModel::query()->forPerimeter(rtRequest())->where('id', 2)->applyScopes();
+    expect($scoped->getModels('path')[0]->path)->toBe('docs/handbook/chapter');
+    expect(PerimeterFixtureModel::query()->forPerimeter(rtRequest())->where('path', null)->exists())->toBeFalse();
+});
+
+it('RT15 rejects a correlated subquery select of another protected row', function (): void {
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    $leak = null;
+
+    try {
+        $leak = PerimeterFixtureModel::query()->forPerimeter(rtRequest())
+            ->addSelect(['leak' => DB::table('perimeter_fixtures as other')->select('other.path')->where('other.id', 3)->limit(1)])
+            ->get()->pluck('leak')->all();
+    } catch (PerimeterMissingException) {
+    }
+    expect($leak === null || $leak === [null])->toBeTrue('subquery select returned '.json_encode($leak));
+});
+
+it('RT16 does not deny a repeatable-read reader because another tenant received a grant', function (): void {
+    rtGrant();
+    DB::table('users')->insert(['id' => 2, 'name' => 'Another subject']);
+    DB::table('principals')->insert(['id' => RT_AGENT, 'organisation_id' => RT_ORGANISATION,
+        'name' => 'Another subject', 'type' => 'user', 'user_id' => 2]);
+    $connectionName = DB::getDefaultConnection();
+    config()->set('database.connections.rt_other', config('database.connections.'.$connectionName));
+    $reader = DB::connection($connectionName);
+    $reader->beginTransaction();
+
+    try {
+        if ($reader->getDriverName() === 'pgsql') {
+            $reader->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+
+        expect(app(PerimeterEvaluatorService::class)->allows(rtRequest(), 1))->toBeTrue();
+        DB::setDefaultConnection('rt_other');
+        rt2Grant([], RT_SIBLING);
+        rtGrant(subject: RT_AGENT);
+        DB::setDefaultConnection($connectionName);
+        $evaluator = app(PerimeterEvaluatorService::class);
+        expect($evaluator->allows(rtRequest(), 1))->toBeTrue()
+            ->and($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([1, 2]);
+    } finally {
+        DB::setDefaultConnection($connectionName);
+        $reader->rollBack();
+        DB::purge('rt_other');
+    }
+})->skip(fn () => DB::connection()->getDriverName() === 'sqlite', 'server engines only');
+
+it('RT17 keeps one primary freshness probe for repeated reads on the current transaction', function (): void {
+    rtGrant();
+    $connectionFactory = app(ConnectionFactory::class);
+    $factory = Mockery::mock(ConnectionFactory::class);
+    $factory->shouldReceive('make')->once()->andReturnUsing($connectionFactory->make(...));
+    $this->app->instance(ResourceEpochService::class, new ResourceEpochService($factory));
+    $evaluator = app(PerimeterEvaluatorService::class);
+    $connection = DB::connection();
+    expect($evaluator->allows(rtRequest(), 1))->toBeTrue();
+    $connection->transaction(static function () use ($evaluator, $connection): void {
+        expect($evaluator->constraintFor(rtRequest())->query()->getConnection())->toBe($connection);
+
+        for ($number = 0; $number < 5; $number++) {
+            expect($evaluator->allows(rtRequest(), 1))->toBeTrue();
+        }
+    });
+})->skip(fn () => DB::connection()->getDriverName() === 'sqlite', 'server engines only');
+
+it('RT18 lists and authorizes on a case-insensitive product column without widening', function (): void {
+    Schema::table('perimeter_fixtures', static function (Blueprint $table): void {
+        $table->string('area')->collation(match (DB::connection()->getDriverName()) {
+            'mysql' => 'utf8mb4_0900_ai_ci',
+            'mariadb' => 'utf8mb4_general_ci',
+            default => null,
+        })->change();
+    });
+    DB::table('perimeter_fixtures')->where('id', 2)->update(['area' => 'SUPPORT']);
+    DB::table('perimeter_fixtures')->where('id', 3)->update(['area' => 'support ']);
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    expect(app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), null, 10))->toBe([1])
+        ->and(app(PerimeterEvaluatorService::class)->allowsMany(rtRequest(), [1, 2, 3]))->toBe([1]);
+})->skip(fn () => ! in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true), 'MySQL family only');
+
+it('RT19 a repeat membership sync of an active principal does not bump the global fence', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    $user = SpatieUser::query()->findOrFail(1);
+    $directory = app(EloquentPrincipalDirectory::class);
+    $before = DB::table('access_locks')->where('name', 'super_admin')->value('version');
+    $directory->forMember($user, RT_ORGANISATION);
+    $directory->forMember($user, RT_ORGANISATION);
+    $after = DB::table('access_locks')->where('name', 'super_admin')->value('version');
+    expect($after)->toBe($before);
+    DB::table('principals')->where('id', RT_PERSON)->update(['deactivation_reason' => 'erased', 'deactivated_at' => now('UTC')]);
+    expect(fn () => $directory->forMember($user, RT_ORGANISATION))->toThrow(LogicException::class, 'The principal was erased');
+});
+
+it('tracks only current memberships, assigned or credential-bound roles, and verified audiences', function (): void {
+    $instant = '2026-12-01 10:00:00';
+    DB::table('user_groups')->insert([
+        ['id' => 1, 'name' => 'Current', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_PERSON, 'deleted_at' => null],
+        ['id' => 2, 'name' => 'Other tenant', 'organisation_id' => RT_SIBLING, 'public_id' => RT_SIBLING, 'deleted_at' => null],
+        ['id' => 3, 'name' => 'Restorable', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_PRODUCT, 'deleted_at' => $instant],
+        ['id' => 4, 'name' => 'Expired', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_CEILING, 'deleted_at' => null],
+        ['id' => 5, 'name' => 'Future', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_AGENT, 'deleted_at' => null],
+    ]);
+    DB::table('user_group_user')->insert([
+        ['user_id' => 1, 'user_group_id' => 1, 'starts_at' => $instant, 'expires_at' => null],
+        ['user_id' => 1, 'user_group_id' => 2, 'starts_at' => null, 'expires_at' => null],
+        ['user_id' => 1, 'user_group_id' => 3, 'starts_at' => null, 'expires_at' => '2026-12-01 10:00:01'],
+        ['user_id' => 1, 'user_group_id' => 4, 'starts_at' => null, 'expires_at' => $instant],
+        ['user_id' => 1, 'user_group_id' => 5, 'starts_at' => '2026-12-01 10:00:01', 'expires_at' => null],
+    ]);
+    DB::table('roles')->insert([
+        ['id' => 1, 'name' => 'Direct', 'guard_name' => 'web', 'organisation_id' => null, 'public_id' => RT_PERSON],
+        ['id' => 2, 'name' => 'Grouped', 'guard_name' => 'web', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_SIBLING],
+        ['id' => 3, 'name' => 'Other guard', 'guard_name' => 'api', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_PRODUCT],
+        ['id' => 4, 'name' => 'Credential', 'guard_name' => 'web', 'organisation_id' => RT_ORGANISATION, 'public_id' => RT_AGENT],
+        ['id' => 5, 'name' => 'Other team assignment', 'guard_name' => 'web', 'organisation_id' => null, 'public_id' => RT_CEILING],
+    ]);
+    DB::table('user_group_role')->insert([['user_group_id' => 1, 'role_id' => 2], ['user_group_id' => 1, 'role_id' => 3]]);
+    $model = (new SpatieUser)->getMorphClass();
+    DB::table('model_has_roles')->insert([
+        ['role_id' => 1, 'model_id' => 1, 'model_type' => $model, 'organisation_id' => RT_ORGANISATION],
+        ['role_id' => 5, 'model_id' => 1, 'model_type' => $model, 'organisation_id' => RT_SIBLING],
+    ]);
+    $profile = rtGrant(['access.role-binding' => ['version' => 1, 'mode' => 'allowlist', 'values' => [RT_AGENT]]], subject: RT_CEILING);
+    $actor = new PerimeterActorData(RT_PERSON, RT_ORGANISATION, 'web', RT_CEILING, true, true,
+        audiences: ['unregistered'], ownerAudiences: ['fixture.everyone']);
+    $subjects = app(PerimeterSubjectsService::class);
+    $expected = [
+        ResourceEpochService::subject('principal', RT_PERSON),
+        ResourceEpochService::subject('group', 1),
+        ResourceEpochService::subject('group', 3),
+        ResourceEpochService::subject('role', 1),
+        ResourceEpochService::subject('role', 2),
+        ResourceEpochService::subject('audience', 'fixture.everyone'),
+    ];
+    $dependencies = static fn (): array => $subjects->epochSubjects(DB::connection(), $actor, [RT_PERSON], [1], $instant);
+    expect($dependencies())->toEqualCanonicalizing([...$expected, ResourceEpochService::subject('role', 4)])
+        ->and(array_unique($dependencies()))->toHaveCount(7);
+    DB::table('resource_grants')->where('public_id', $profile)->update(['expires_at' => $instant]);
+    expect($dependencies())->toEqualCanonicalizing($expected);
+    DB::table('resource_grants')->where('public_id', $profile)->update(['expires_at' => null, 'revoked_at' => $instant]);
+    expect($dependencies())->toEqualCanonicalizing($expected);
 });

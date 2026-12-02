@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Schema;
 pest()->group('engines');
 
 const PACKAGE_TABLES = ['user_groups', 'user_group_user', 'user_group_role', 'principals',
-    'resource_grants', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry'];
+    'resource_grants', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry', 'resource_grant_epochs'];
 
 beforeEach(function (): void {
     foreach ([...array_reverse(PACKAGE_TABLES), 'roles', 'users'] as $table) {

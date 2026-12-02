@@ -155,6 +155,7 @@ final readonly class WriteResourceGrantAction
             $slot->update(['highest_applied_revision' => $grant->sourceRevision]);
         }
 
+        ResourceEpochService::advance($database, $grant->organisationId, $grant->subjectKind->value, $grant->subject);
         $this->governance->record($database, 'create', null, [...$row, 'is_provisioning' => $isProvisioning]);
         $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantCreatedEvent($publicId, $grant->organisationId, $grant->resourceType, $grant->actionKey)));
 
@@ -172,13 +173,21 @@ final readonly class WriteResourceGrantAction
             return false;
         }
 
-        if (! is_string($current->resource_type) || ! is_string($current->action_key)) {
+        if (! is_string($current->resource_type) || ! is_string($current->action_key) || ! is_string($current->subject_kind)) {
             throw new RuntimeException('Invalid stored resource grant.');
+        }
+
+        $kind = GrantSubjectEnum::from($current->subject_kind);
+        $subject = $current->{$kind->column()};
+
+        if (! is_int($subject) && ! is_string($subject)) {
+            throw new RuntimeException('Invalid stored resource grant subject.');
         }
 
         $instant = now('UTC')->format('Y-m-d H:i:s');
         $changes = ['revoked_at' => $instant, 'revoked_by' => $revokedBy, 'revocation_reason' => $reason, 'updated_at' => $instant];
         $query->update($changes);
+        ResourceEpochService::advance($database, $organisationId, $kind->value, $subject);
         $this->governance->record($database, 'revoke', (array) $current, [...(array) $current, ...$changes]);
         $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantRevokedEvent($publicId, $organisationId, $current->resource_type, $current->action_key, $reason)));
 

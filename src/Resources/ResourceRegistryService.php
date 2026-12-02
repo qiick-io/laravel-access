@@ -160,6 +160,19 @@ final class ResourceRegistryService
             }
         }
 
+        self::assertIdentifiers([$resource->pagePrefixIndexName]);
+        $prefix = $resource->attributes[$resource->pagePrefixAttribute ?? ''] ?? null;
+
+        if ($resource->pagePrefixAttribute !== null || $resource->pagePrefixRelation !== null || $resource->pagePrefixIndexName !== null) {
+            if ($prefix === null || $prefix->relation !== null || $prefix->compiler !== null
+                || ! in_array('prefix', $prefix->operators, true)
+                || $resource->pagePrefixRelation === null || $resource->pagePrefixIndexName === null) {
+                throw new InvalidArgumentException('A prefix page index needs a direct built-in prefix attribute and an indexed prefix relation.');
+            }
+
+            $this->assertRelation($resource->pagePrefixRelation, $resource);
+        }
+
         $this->resources[$resource->name] = $resource;
     }
 

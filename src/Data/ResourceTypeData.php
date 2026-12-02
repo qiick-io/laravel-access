@@ -33,5 +33,8 @@ final readonly class ResourceTypeData
         public ?string $parentType = null,
         public ?string $pageIndexAttribute = null,
         public ?string $pageIndexName = null,
+        public ?string $pagePrefixAttribute = null,
+        public ?ResourceRelationData $pagePrefixRelation = null,
+        public ?string $pagePrefixIndexName = null,
     ) {}
 }
