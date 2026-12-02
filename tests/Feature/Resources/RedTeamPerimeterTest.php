@@ -585,13 +585,14 @@ it('keeps the PostgreSQL limit within each equality and ordinal index lookup', f
     DB::setDefaultConnection('rt_plan');
 
     try {
-        expect(app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), null, 2))->toBe([1]);
-        expect(substr_count($connection->pageSql, 'inner join lateral'))->toBe(3)
+        expect(app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), 0, 2))->toBe([1]);
+        expect(substr_count($connection->pageSql, 'inner join lateral'))->toBe(7)
             ->and($connection->pageSql)->toContain('"access_candidate"."area" >= "access_page_values"."operand" and "access_candidate"."area" <= "access_page_values"."operand"')
             ->and($connection->pageSql)->toContain('select distinct "access_value_page"."record_key" from')
-            ->and($connection->pageSql)->toContain('as "access_path_range" inner join "perimeter_fixtures" as "access_candidate"')
-            ->and($connection->pageSql)->toContain('order by "access_candidate"."area" asc, "access_candidate"."id" asc limit 2) as "access_value_page"')
-            ->and($connection->pageSql)->toContain('order by "access_candidate"."visibility" asc, "access_candidate"."id" asc limit 2) as "access_value_page"');
+            ->and($connection->pageSql)->toContain('"access_candidate"."organisation_id" = ? and "access_candidate"."id" > ? order by "access_candidate"."area" asc, "access_candidate"."id" asc offset 0) as "access_lookup"')
+            ->and($connection->pageSql)->toContain('"access_candidate"."id" > ? order by "record_key" asc) as "access_lookup" inner join lateral')
+            ->and($connection->pageSql)->toContain('"access_candidate"."id" = "access_lookup"."record_key" limit 1) as "access_proof"')
+            ->and($connection->pageSql)->toContain('order by "access_lookup"."operand" asc, "access_lookup"."record_key" asc limit 2) as "access_value_page"');
     } finally {
         DB::setDefaultConnection($connectionName);
         DB::purge('rt_plan');
@@ -1039,9 +1040,10 @@ it('keeps named equality indexes after attributes that require a product compile
     $pageBindings = [];
     rtCapturePageSql($pageSql, $pageBindings);
     $evaluator = app(PerimeterEvaluatorService::class);
+    $isPostgres = DB::connection()->getDriverName() === 'pgsql';
     expect($evaluator->orderedKeys($request, null, 3))->toBe([1, 2, 3])
-        ->and($pageSql)->toContain('order by access_candidate.area asc, access_candidate.id asc limit 3')
-        ->and($pageSql)->toContain(DB::connection()->getDriverName() === 'pgsql' ? 'access_candidate.area >= ' : 'access_candidate.area = ')
+        ->and($pageSql)->toContain('order by access_candidate.area asc, access_candidate.id asc '.($isPostgres ? 'offset 0' : 'limit 3'))
+        ->and($pageSql)->toContain($isPostgres ? 'access_candidate.area >= ' : 'access_candidate.area = ')
         ->and($pageSql)->not->toContain('select min(access_anchor.value_text')
         ->and($pageBindings)->toContain('fixed.area');
     $plainRequest = new PerimeterRequestData($plain->name, 'read', RT_ORGANISATION, $request->scope);

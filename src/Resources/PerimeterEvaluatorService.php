@@ -104,7 +104,7 @@ final readonly class PerimeterEvaluatorService
         }
 
         if ($grantCandidates !== null) {
-            $page = $this->indexedPage($records, $resource, $request->organisationId, $key, $pageSize, $driver);
+            $page = $this->indexedPage($records, $resource, $request->organisationId, $after, $key, $pageSize, $driver);
             // Share the live grant ids across all candidate lookups in this statement.
             $grammar = $page->getGrammar();
             $grantTable = $grammar->wrapTable(self::PAGE_GRANTS);
@@ -125,7 +125,7 @@ final readonly class PerimeterEvaluatorService
      * index path. Otherwise a term-driven join selects only indexed values.
      * The choice and both authorization predicates share one SQL snapshot.
      */
-    private function indexedPage(Builder $records, ResourceTypeData $resource, ?string $boundary, string $key, int $size, string $driver): Builder
+    private function indexedPage(Builder $records, ResourceTypeData $resource, ?string $boundary, int|string|null $after, string $key, int $size, string $driver): Builder
     {
         $database = $records->getConnection();
         $grantIds = $database->table(self::PAGE_GRANTS)->select('id')->where('effect', 'allow');
@@ -157,14 +157,14 @@ final readonly class PerimeterEvaluatorService
                     : ($attribute->pageIndexName ?? ($name === $resource->pageIndexAttribute ? $resource->pageIndexName : null));
 
                 if ($operator === 'prefix' && $relation === null) {
-                    $prefix = $this->prefixRange(clone $records, $resource, $boundary, $values, $attribute->column, $driver);
-                    $pages = [$this->limitPage($prefix, $key, $size, $driver, isTermDriven: $driver === 'mariadb')];
+                    $prefix = $this->prefixRange(clone $records, $resource, $boundary, $after, $values, $attribute->column, $driver);
+                    $pages = [$driver === 'pgsql' ? $prefix->limit($size) : $this->limitPage($prefix, $key, $size, $driver, isTermDriven: $driver === 'mariadb')];
                 } elseif ($driver === 'pgsql' && $relation === null) {
                     if ($operator !== 'equals') {
                         $values = $this->ordinalValues($values, $attribute, $operator);
                     }
 
-                    $pages = [$this->lateralPage($records, $values, $attribute->column, $key, $size, $driver)];
+                    $pages = [$this->lateralPage($records, $resource, $values, $attribute->column, $boundary, $after, $size)];
                 } elseif ($relation !== null) {
                     $indexed = $this->indexLookup(clone $records, $resource, $values, $attribute->column, $relation, $indexName, $driver);
                     $pages = [$this->limitPage($indexed, $key, $size, $driver, isTermDriven: true)];
@@ -220,17 +220,38 @@ final readonly class PerimeterEvaluatorService
         return [$this->limitPage($single, $key, $size, $driver), $this->limitPage($indexed, $key, $size, $driver, isTermDriven: true)];
     }
 
-    /** Limit inside each equality probe so PostgreSQL cannot start with the entire candidate table. */
-    private function lateralPage(Builder $records, Builder $values, string $column, string $key, int $size, string $driver): Builder
+    /** Stream each value in index order and authorize each key before counting it toward the limit. */
+    private function lateralPage(Builder $records, ResourceTypeData $resource, Builder $values, string $column, ?string $boundary, int|string|null $after, int $size): Builder
     {
-        $attribute = ResourcePredicateService::RECORDS.'.'.$column;
-        // A closed range retains the attribute in PostgreSQL's ordering requirements.
-        $perValue = (clone $records)->whereColumn($attribute, '>=', 'access_page_values.operand')
-            ->whereColumn($attribute, '<=', 'access_page_values.operand')->orderBy($attribute);
+        $candidate = ResourcePredicateService::RECORDS;
+        $attribute = "{$candidate}.{$column}";
+        $key = "{$candidate}.{$resource->recordColumn}";
+        // Keep the ordered lookup separate from authorization, even when the planner underestimates matches.
+        $lookup = $records->newQuery()->from("{$resource->table} as {$candidate}")
+            ->whereColumn($attribute, '>=', 'access_page_values.operand')->whereColumn($attribute, '<=', 'access_page_values.operand')
+            ->select(["{$key} as record_key", "{$attribute} as operand"])->orderBy($attribute)->orderBy($key)->offset(0);
+
+        if ($resource->organisationColumn !== null) {
+            $lookup->where("{$candidate}.{$resource->organisationColumn}", $boundary);
+        }
+
+        if ($after !== null) {
+            $lookup->where($key, '>', $after);
+        }
+
+        $perValue = $this->proveLookup($records, $lookup, $key)->orderBy('access_lookup.operand')->orderBy('access_lookup.record_key')->limit($size);
 
         return $records->newQuery()->fromSub($values, 'access_page_values')
-            ->joinLateral($this->limitPage($perValue, $key, $size, $driver), 'access_value_page')
+            ->joinLateral($perValue, 'access_value_page')
             ->select('access_value_page.record_key')->distinct()->orderBy('record_key')->limit($size);
+    }
+
+    /** The correlated limit prevents PostgreSQL from sorting all authorized rows before applying the page limit. */
+    private function proveLookup(Builder $records, Builder $lookup, string $key): Builder
+    {
+        $proof = (clone $records)->whereColumn($key, 'access_lookup.record_key')->select(new RegisteredSqlExpression('1'))->limit(1);
+
+        return $records->newQuery()->fromSub($lookup, 'access_lookup')->joinLateral($proof, 'access_proof')->select('access_lookup.record_key');
     }
 
     /** Convert a finite ordinal bound into the candidate values it covers. */
@@ -252,7 +273,7 @@ final readonly class PerimeterEvaluatorService
     }
 
     /** The byte range covers the exact path and all slash descendants. Final SQL proves the actual prefix. */
-    private function prefixRange(Builder $records, ResourceTypeData $resource, ?string $boundary, Builder $values, string $column, string $driver): Builder
+    private function prefixRange(Builder $records, ResourceTypeData $resource, ?string $boundary, int|string|null $after, Builder $values, string $column, string $driver): Builder
     {
         $actual = ResourcePredicateService::RECORDS.'.'.$column;
         $operand = ResourcePredicateService::exactText($records, 'access_anchor.value_text', $driver);
@@ -286,9 +307,15 @@ final readonly class PerimeterEvaluatorService
                 $range->where("{$candidate}.{$resource->organisationColumn}", $boundary);
             }
 
-            if ($driver === 'mariadb') {
-                $this->excludeDisjointPrefixRange($range, $resource, $boundary, $actual, $lower, $upper);
+            if ($after !== null) {
+                $range->where($key, '>', $after);
             }
+
+            if ($driver === 'pgsql') {
+                return $this->proveLookup($records, $range->orderBy('record_key'), $key)->orderBy('access_lookup.record_key');
+            }
+
+            $this->excludeDisjointPrefixRange($range, $resource, $boundary, $actual, $lower, $upper);
 
             return $records->fromSub($range, 'access_path_range')->join($table, $key, '=', 'access_path_range.record_key');
         }
