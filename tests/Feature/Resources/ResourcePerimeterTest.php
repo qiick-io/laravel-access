@@ -1012,10 +1012,12 @@ it('allows a group lifecycle change only for the locked group held by the action
     $delegation->shouldReceive('assertGroupChange')->once()->with(Mockery::type(UserGroup::class), 'group-restore', null, [], null, null);
     app()->instance(ResourceRoleDelegationContract::class, $delegation);
     $action = app(WriteResourceGroupAction::class);
+    $explicitBuilder = $group->newEloquentBuilder($group->getConnection()->query())->whereKey($group->id);
 
     $group->deleted_at = null;
     expect(fn () => $group->save())->toThrow(LogicException::class, 'Use the guarded Access role action')
         ->and(fn () => $group->saveQuietly())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $explicitBuilder->update(['deleted_at' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
         ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->restore())->toThrow(LogicException::class, 'Use the guarded Access role action')
         ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->update(['user_groups.DELETED_AT' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
         ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->forceDelete())->toThrow(LogicException::class, 'Use the guarded Access role action')
@@ -1055,7 +1057,7 @@ it('guards raw group pivot writes even when a caller opens a transaction', funct
     });
 
     $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
-    $delegation->shouldReceive('assertGroupChange')->times(3);
+    $delegation->shouldReceive('assertGroupChange')->times(4);
     app()->instance(ResourceRoleDelegationContract::class, $delegation);
     $action = app(WriteResourceGroupAction::class);
     $action->addMember($group, $member, isProvisioning: true);
@@ -1064,6 +1066,32 @@ it('guards raw group pivot writes even when a caller opens a transaction', funct
 
     expect($group->members()->sole()->pivot->expires_at)->toBe('2099-01-01 00:00:00')
         ->and($group->roles()->sole()->getKey())->toBe($role);
+    $action->syncRoles($group, [], isProvisioning: true);
+    expect($group->roles()->exists())->toBeFalse();
+});
+
+it('preserves Laravel timestamp touches on product group relations when resource grants are disabled', function (): void {
+    Schema::table('roles', static function (Blueprint $table): void {
+        $table->timestamps();
+    });
+    $group = perimeterUserGroup()->setTouchedRelations(['roles']);
+    $roles = $group->roles();
+    $firstRole = perimeterFixtureRole('editor');
+    $secondRole = perimeterFixtureRole('viewer');
+    $updatedAt = static fn (int $role): mixed => DB::table('roles')->where('id', $role)->value('updated_at');
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:00Z'));
+    $roles->attach($firstRole);
+    $roles->attach($secondRole, touch: false);
+    expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:00')->and($updatedAt($secondRole))->toBeNull();
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:01Z'));
+    $roles->updateExistingPivot($secondRole, ['updated_at' => now()]);
+    expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:01')->and($updatedAt($secondRole))->toBe('2026-12-01 10:00:01');
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:02Z'));
+    $roles->detach($secondRole);
+    expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:02');
 });
 
 it('reserves deny in storage but refuses it at the write boundary and fails closed on a stored deny', function (): void {

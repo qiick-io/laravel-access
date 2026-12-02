@@ -32,10 +32,10 @@ final class UserGroupBuilder extends Builder
     public function update(array $values): int
     {
         $group = $this->getModel();
-        $deletedAtColumn = strtolower($group->getDeletedAtColumn());
+        $deletedAtColumn = $group->getDeletedAtColumn();
 
         foreach (array_keys($values) as $column) {
-            if (Str::afterLast(strtolower($column), '.') === $deletedAtColumn) {
+            if (strcasecmp(Str::afterLast($column, '.'), $deletedAtColumn) === 0) {
                 $group->assertResourceWriteIsHeld();
             }
         }
