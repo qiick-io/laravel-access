@@ -7,6 +7,7 @@ namespace Qiick\Access;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -27,9 +28,8 @@ use Spatie\Permission\PermissionRegistrar;
  * identifier and team; scoped per request/job so a missed clear cannot outlive
  * one unit of work.
  *
- * Super-admin is resolved without the Spatie team filter (C30). Group role
- * permission names are loaded for the returned role ids (already team-specific
- * rows when teams are on).
+ * Super-admin is resolved without the Spatie team filter (C30). Effective
+ * group roles are scoped to the current team and global role definitions.
  *
  * @api
  */
@@ -315,15 +315,18 @@ final class EffectivePermissionResolver
         $directRoleIds = $this->pluckRoleIds($user);
         $directRoleNames = $this->pluckRoleNames($user);
         $groupRoleIds = $this->groupRoles->roleIdsFor($user);
-        $groupRoleNames = $this->roleNamesForIds($groupRoleIds);
+        $groupRoleNamesIndexedById = $this->roleNamesForIds($groupRoleIds);
 
-        $roleIds = $this->uniqueSortedIds([...$directRoleIds, ...$groupRoleIds]);
+        $roleIds = $this->uniqueSortedIds([
+            ...$directRoleIds,
+            ...($this->registrar->teams ? array_keys($groupRoleNamesIndexedById) : $groupRoleIds),
+        ]);
 
         $assignedPermissions = $this->uniqueSortedStrings([
             ...$this->pluckPermissionNames($user),
-            ...$this->permissionNamesForRoleIds($groupRoleIds),
+            ...$this->permissionNamesForRoleIds($groupRoleNamesIndexedById),
         ]);
-        $roleNames = [...$directRoleNames, ...$groupRoleNames];
+        $roleNames = [...$directRoleNames, ...$this->stringsOnly($groupRoleNamesIndexedById)];
 
         if ($isSuperAdmin) {
             $roleNames[] = $this->roleCatalog->superAdminRoleName();
@@ -360,7 +363,7 @@ final class EffectivePermissionResolver
         return $this->groupRoles instanceof GroupRoleWriteSourceContract
             && in_array(
                 $this->roleCatalog->superAdminRoleName(),
-                $this->roleNamesForIds($this->groupRoles->scheduledInstanceRoleIdsFor($user), true),
+                $this->stringsOnly($this->roleNamesForIds($this->groupRoles->scheduledInstanceRoleIdsFor($user), isGlobalOnly: true)),
                 true,
             );
     }
@@ -452,7 +455,7 @@ final class EffectivePermissionResolver
 
         $names = [
             ...$this->directRoleNamesInEveryTeam($user),
-            ...$this->roleNamesForIds([...$scheduledRoleIds, ...$groupRoleIds]),
+            ...$this->stringsOnly($this->roleNamesForIds([...$scheduledRoleIds, ...$groupRoleIds], shouldSearchAllTeams: true)),
         ];
 
         return array_diff($names, [$this->roleCatalog->superAdminRoleName()]) !== [];
@@ -501,7 +504,7 @@ final class EffectivePermissionResolver
         // instance super-admin (is_instance / C30).
         return $this->uniqueSortedStrings([
             ...$this->directGlobalRoleNamesIgnoringTeamFilter($user),
-            ...$this->roleNamesForIds($this->groupRoles->instanceRoleIdsFor($user), true),
+            ...$this->stringsOnly($this->roleNamesForIds($this->groupRoles->instanceRoleIdsFor($user), isGlobalOnly: true)),
         ]);
     }
 
@@ -723,10 +726,13 @@ final class EffectivePermissionResolver
     }
 
     /**
+     * Keeps the validated role IDs alongside their names for effective role
+     * reporting. Exclusivity checks also need to see roles in every team.
+     *
      * @param  list<int|string>  $roleIds
-     * @return list<string>
+     * @return array<int|string, mixed>
      */
-    private function roleNamesForIds(array $roleIds, bool $isGlobalOnly = false): array
+    private function roleNamesForIds(array $roleIds, bool $isGlobalOnly = false, bool $shouldSearchAllTeams = false): array
     {
         if ($roleIds === []) {
             return [];
@@ -741,24 +747,24 @@ final class EffectivePermissionResolver
         $roleModel = new $roleClass;
         $query = $roleClass::query()->whereIn($roleModel->getKeyName(), $roleIds);
 
-        if ($isGlobalOnly && $this->registrar->teams) {
-            $query->whereNull($this->registrar->teamsKey);
+        if (! $shouldSearchAllTeams) {
+            $this->restrictRoleBoundary($query, $isGlobalOnly);
         }
 
         if ($this->isLockingReads) {
             $query->lockForUpdate();
         }
 
-        return $this->stringsOnly($query->pluck('name')->all());
+        return $query->pluck('name', $roleModel->getKeyName())->all();
     }
 
     /**
-     * @param  list<int|string>  $roleIds
+     * @param  array<int|string, mixed>  $roleNamesIndexedById
      * @return list<string>
      */
-    private function permissionNamesForRoleIds(array $roleIds): array
+    private function permissionNamesForRoleIds(array $roleNamesIndexedById): array
     {
-        if ($roleIds === []) {
+        if ($roleNamesIndexedById === []) {
             return [];
         }
 
@@ -768,29 +774,23 @@ final class EffectivePermissionResolver
             return [];
         }
 
-        $roleClass = $this->registrar->getRoleClass();
-
-        if (! is_a($roleClass, Model::class, true)) {
-            return [];
-        }
-
         // The super-admin role's own permissions never count. Compared
         // in PHP, exactly like direct roles: a SQL `!=` would follow the
         // column collation and also drop look-alikes such as `Super-Admin`
         // on case-insensitive MySQL / MariaDB.
-        $roleModel = new $roleClass;
-        $roleIdsExceptSuperAdmin = $roleClass::query()
-            ->whereIn($roleModel->getKeyName(), $roleIds)
-            ->get([$roleModel->getKeyName(), 'name'])
-            ->reject(fn (Model $role): bool => $role->getAttribute('name') === $this->roleCatalog->superAdminRoleName())
-            ->modelKeys();
+        $superAdminRoleName = $this->roleCatalog->superAdminRoleName();
+        $roleIdsExceptSuperAdmin = array_keys(array_filter(
+            $roleNamesIndexedById,
+            static fn (mixed $roleName): bool => $roleName !== $superAdminRoleName,
+        ));
 
         $names = [];
 
         foreach (
             $permissionClass::query()
-                ->whereHas('roles', static function ($query) use ($roleModel, $roleIdsExceptSuperAdmin): void {
-                    $query->whereIn($roleModel->getQualifiedKeyName(), $roleIdsExceptSuperAdmin);
+                ->whereHas('roles', function ($query) use ($roleIdsExceptSuperAdmin): void {
+                    $query->whereIn($query->getModel()->getQualifiedKeyName(), $roleIdsExceptSuperAdmin);
+                    $this->restrictRoleBoundary($query);
                 })
                 ->pluck('name') as $permissionName
         ) {
@@ -800,6 +800,33 @@ final class EffectivePermissionResolver
         }
 
         return $names;
+    }
+
+    /**
+     * Enforce the role definition's boundary even for a product group source.
+     * Permission reads repeat the constraint in case a role moved after its
+     * name was loaded.
+     *
+     * @param  Builder<Model>  $query
+     */
+    private function restrictRoleBoundary(Builder $query, bool $isGlobalOnly = false): void
+    {
+        if (! $this->registrar->teams) {
+            return;
+        }
+
+        $teamColumn = $query->getModel()->qualifyColumn($this->registrar->teamsKey);
+        $teamId = $isGlobalOnly ? null : $this->teamContext->currentId();
+
+        if ($teamId === null) {
+            $query->whereNull($teamColumn);
+
+            return;
+        }
+
+        $query->where(static function (Builder $boundary) use ($teamColumn, $teamId): void {
+            $boundary->whereNull($teamColumn)->orWhere($teamColumn, $teamId);
+        });
     }
 
     /**
