@@ -144,6 +144,7 @@ class UserGroup extends Model
         $group = $member->newRelatedInstance(static::class);
 
         return (new UserGroupAssignmentRelation($group->newQuery(), $member, 'user_group_user', 'user_id', 'user_group_id', $member->getKeyName(), $group->getKeyName(), 'groups'))
+            ->withGuardedPivot()
             ->withMembershipDetails();
     }
 
@@ -157,6 +158,7 @@ class UserGroup extends Model
     {
         $related = $this->newRelatedInstance($relatedClass);
 
-        return new UserGroupAssignmentRelation($related->newQuery(), $this, $table, 'user_group_id', $relatedPivotKey, $this->getKeyName(), $related->getKeyName(), $relationship);
+        return (new UserGroupAssignmentRelation($related->newQuery(), $this, $table, 'user_group_id', $relatedPivotKey, $this->getKeyName(), $related->getKeyName(), $relationship))
+            ->withGuardedPivot();
     }
 }

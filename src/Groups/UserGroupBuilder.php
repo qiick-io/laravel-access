@@ -59,6 +59,58 @@ final class UserGroupBuilder extends Builder
         return parent::upsert($values, $uniqueBy, $update);
     }
 
+    /** @param array<string, mixed> $extra */
+    public function increment($column, $amount = 1, array $extra = []): int
+    {
+        $this->assertColumnWritesAreHeld([$column, ...array_keys($extra)]);
+
+        return parent::increment($column, $amount, $extra);
+    }
+
+    /** @param array<string, mixed> $extra */
+    public function decrement($column, $amount = 1, array $extra = []): int
+    {
+        $this->assertColumnWritesAreHeld([$column, ...array_keys($extra)]);
+
+        return parent::decrement($column, $amount, $extra);
+    }
+
+    /**
+     * The query builder also provides these batch operations on Laravel 12.0.
+     * Add the Eloquent timestamp explicitly so both supported versions agree.
+     *
+     * @param  array<string, float|int|numeric-string>  $columns
+     * @param  array<string, mixed>  $extra
+     */
+    public function incrementEach(array $columns, array $extra = []): int
+    {
+        $this->assertColumnWritesAreHeld([...array_keys($columns), ...array_keys($extra)]);
+
+        return $this->toBase()->incrementEach($columns, $this->timestampedCounterAttributes($extra));
+    }
+
+    /**
+     * @param  array<string, float|int|numeric-string>  $columns
+     * @param  array<string, mixed>  $extra
+     */
+    public function decrementEach(array $columns, array $extra = []): int
+    {
+        $this->assertColumnWritesAreHeld([...array_keys($columns), ...array_keys($extra)]);
+
+        return $this->toBase()->decrementEach($columns, $this->timestampedCounterAttributes($extra));
+    }
+
+    /**
+     * Query builder assignments use column names as keys.
+     *
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function timestampedCounterAttributes(array $extra): array
+    {
+        return array_filter($this->addUpdatedAtColumn($extra), is_string(...), ARRAY_FILTER_USE_KEY);
+    }
+
     /** @param array<array-key, mixed> $columns */
     private function assertColumnWritesAreHeld(array $columns): void
     {
