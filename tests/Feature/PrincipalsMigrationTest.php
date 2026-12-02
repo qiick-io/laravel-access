@@ -68,7 +68,7 @@ it('creates the principals table with the design columns', function (): void {
 
     expect(Schema::hasColumns('principals', [
         'id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'name', 'created_by',
-        'expires_at', 'deactivated_at', 'deactivation_reason', 'metadata', 'created_at', 'updated_at',
+        'expires_at', 'deactivated_at', 'deactivation_reason', 'source', 'external_id', 'metadata', 'created_at', 'updated_at',
         'organisation_key', 'instance_type',
     ]))->toBeTrue()
         ->and(collect(Schema::getIndexes('principals'))->pluck('name'))->toContain('principals_membership_unique');
@@ -76,6 +76,27 @@ it('creates the principals table with the design columns', function (): void {
     principalsMigration()->down();
 
     expect(Schema::hasTable('principals'))->toBeFalse();
+})->group('engines');
+
+it('keys provisioned principals by source and case-exact external id in each boundary', function (): void {
+    principalsMigration()->up();
+    $organisationId = (string) Str::uuid();
+    $provenance = ['type' => 'agent', 'source' => 'scim', 'external_id' => 'engineer'];
+    $organisationPrincipal = [...$provenance, 'organisation_id' => $organisationId];
+
+    insertPrincipal($provenance);
+    insertPrincipal($organisationPrincipal);
+    insertPrincipal([...$organisationPrincipal, 'organisation_id' => (string) Str::uuid()]);
+    insertPrincipal([...$organisationPrincipal, 'source' => 'oidc']);
+    insertPrincipal([...$organisationPrincipal, 'external_id' => 'Engineer']);
+    insertPrincipal([...$organisationPrincipal, 'external_id' => 'engineer ']);
+    insertPrincipal(['type' => 'agent', 'organisation_id' => $organisationId]);
+    insertPrincipal(['type' => 'agent', 'organisation_id' => $organisationId]);
+
+    expect(fn () => insertPrincipal($provenance))->toThrow(QueryException::class)
+        ->and(fn () => insertPrincipal($organisationPrincipal))->toThrow(QueryException::class)
+        ->and(DB::table('principals')->where('external_id', 'engineer ')->count())->toBe(1)
+        ->and(DB::table('principals')->count())->toBe(8);
 })->group('engines');
 
 it('stores the generated organisation and instance keys', function (): void {

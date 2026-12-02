@@ -17,6 +17,7 @@ use Illuminate\Foundation\Auth\User as LaravelUser;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
@@ -267,13 +268,18 @@ it('gives groups stable public identity and exposes scheduled member and role me
     $extendedGroup = new class extends UserGroup
     {
         protected $guarded = ['managed_field' => 'source'];
-    };
-    expect($strictGroup->getGuarded())->toBe(['*'])
-        ->and($extendedGroup->getGuarded())->toBe(['source', 'id', 'public_id', 'organisation_id', 'is_instance']);
-    $extendedGroup->mergeGuarded(['source', 'description']);
-    expect($extendedGroup->getGuarded())->toBe(['source', 'description', 'id', 'public_id', 'organisation_id', 'is_instance']);
 
-    foreach (['id', 'public_id', 'organisation_id', 'is_instance'] as $sensitive) {
+        protected $fillable = ['name', 'organisation_id', 'source_connection_public_id'];
+    };
+    $managed = ['id', 'public_id', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'deleted_at',
+        'organisation_key', 'source_connection_key', 'deletion_key'];
+    expect($strictGroup->getGuarded())->toBe(['*'])
+        ->and($extendedGroup->getGuarded())->toBe(['source', ...array_diff($managed, ['source'])])
+        ->and($extendedGroup->getFillable())->toBe(['name']);
+    $extendedGroup->mergeGuarded(['source', 'description']);
+    expect($extendedGroup->getGuarded())->toBe(['source', 'description', ...array_diff($managed, ['source'])]);
+
+    foreach ($managed as $sensitive) {
         expect($group->isFillable($sensitive))->toBeFalse()
             ->and($extendedGroup->isFillable($sensitive))->toBeFalse();
     }
@@ -295,6 +301,16 @@ it('gives groups stable public identity and exposes scheduled member and role me
         ->and($group->roles()->sole()->getKey())->toBe($role)->and($group->roles()->sole()->pivot->updated_at)->not->toBeNull();
     config()->set('permission.models.role', stdClass::class);
     expect(fn () => $group->roles())->toThrow(LogicException::class, 'The configured Access role model is invalid.');
+});
+
+it('lists groups only in the selected organisation or installation boundary', function (): void {
+    $organisationGroup = perimeterUserGroup();
+    $installationGroup = perimeterUserGroup(null);
+    perimeterUserGroup(PERIMETER_SIBLING);
+    perimeterUserGroup()->delete();
+
+    expect(UserGroup::query()->forOrganisation(PERIMETER_ORGANISATION)->sole()->is($organisationGroup))->toBeTrue()
+        ->and(UserGroup::query()->forOrganisation(null)->sole()->is($installationGroup))->toBeTrue();
 });
 
 it('checks group authority again for enrollment, role sync and restoration', function (): void {
@@ -804,7 +820,8 @@ it('requires a current web permission and matching team for every group policy e
     $sibling = perimeterUserGroup(PERIMETER_SIBLING);
     $permission = DB::table('permissions')->insertGetId(['name' => 'can-show-users', 'guard_name' => 'web']);
     $assignment = ['permission_id' => $permission, 'model_id' => 1, 'model_type' => $member->getMorphClass(), 'organisation_id' => PERIMETER_ORGANISATION];
-    DB::table('model_has_permissions')->insert($assignment);
+    DB::table('users')->insert(['id' => 2, 'name' => 'Fixture alternate actor']);
+    DB::table('model_has_permissions')->insert([$assignment, [...$assignment, 'model_id' => 2]]);
     $web = app(ActorResolverContract::class);
     $teams = app(TeamContextContract::class);
     $permissions = app(EffectivePermissionResolver::class);
@@ -837,6 +854,7 @@ it('requires a current web permission and matching team for every group policy e
         ->and($policy->forceDelete($member, $group))->toBeTrue()
         ->and($policy->abilities)->toBe(['viewAny', 'view', 'create', 'update', 'delete', 'restore', 'forceDelete'])
         ->and($policy->view(null, $group))->toBeFalse()
+        ->and($policy->viewAny(SpatieUser::query()->findOrFail(2)))->toBeFalse()
         ->and($policy->view($member, $sibling))->toBeFalse();
     $policy->hasProductPermission = false;
     expect($policy->view($member, $group))->toBeFalse();
@@ -868,6 +886,35 @@ it('requires a current web permission and matching team for every group policy e
         }
     };
     expect($defaultProductRules->view($member, $group))->toBeTrue();
+    $unboundWeb = Mockery::mock(ActorResolverContract::class, ['current' => new ActorContextData(ActorKindEnum::WebSession, null)]);
+    $unboundPolicy = new ($defaultProductRules::class)($permissions, $teams, $unboundWeb, $admin);
+    expect($unboundPolicy->view($member, $group))->toBeTrue();
+});
+
+it('rechecks C30 for the registered group policy after an instance administrator loses the role', function (): void {
+    $member = SpatieUser::query()->findOrFail(1);
+    configurePerimeterRoleContext(null, $member);
+    $group = perimeterUserGroup(null, isInstance: true);
+    $role = perimeterFixtureRole('super-admin', null);
+    $permission = DB::table('permissions')->insertGetId(['name' => 'can-show-users', 'guard_name' => 'web']);
+    $subject = ['model_id' => 1, 'model_type' => $member->getMorphClass()];
+    DB::table('model_has_roles')->insert([...$subject, 'role_id' => $role, 'organisation_id' => PERIMETER_ORGANISATION]);
+    DB::table('model_has_permissions')->insert([...$subject, 'permission_id' => $permission, 'organisation_id' => null]);
+    $policy = new class(app(EffectivePermissionResolver::class), app(TeamContextContract::class), app(ActorResolverContract::class), app(SuperAdminGuard::class)) extends UserGroupPolicy
+    {
+        protected function permissionFor(string $ability): string
+        {
+            return 'can-show-users';
+        }
+    };
+    app()->instance($policy::class, $policy);
+    Gate::policy(UserGroup::class, $policy::class);
+    $gate = Gate::forUser($member);
+
+    expect($gate->allows('view', $group))->toBeTrue();
+    DB::table('model_has_roles')->where('role_id', $role)->delete();
+    expect($gate->allows('view', $group))->toBeFalse()
+        ->and($gate->allows('view', perimeterUserGroup(null)))->toBeTrue();
 });
 
 it('boots only with every required product adapter and protected configured models', function (): void {

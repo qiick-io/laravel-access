@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Groups;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -14,6 +15,9 @@ use Qiick\Access\Laravel\MigrationSettings;
  *
  * @property bool $is_instance
  * @property string|null $organisation_id
+ * @property string|null $source
+ * @property string|null $source_connection_public_id
+ * @property string|null $external_id
  *
  * @api
  */
@@ -22,13 +26,18 @@ class UserGroup extends Model
     use HasUuids;
     use SoftDeletes;
 
+    private const array MANAGED_ATTRIBUTES = [
+        'id', 'public_id', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'deleted_at',
+        'organisation_key', 'source_connection_key', 'deletion_key',
+    ];
+
     protected $table = 'user_groups';
 
     protected $guarded = [];
 
     /**
-     * Product models can guard more fields. Identity and boundary come from
-     * the authorized writer even when a product extends the model.
+     * Identity, boundary, provisioning and lifecycle fields belong to the
+     * authorized writer even when a product extends the model.
      *
      * @return list<string>
      */
@@ -36,7 +45,29 @@ class UserGroup extends Model
     {
         $guarded = parent::getGuarded();
 
-        return $guarded === ['*'] ? $guarded : [...array_values($guarded), 'id', 'public_id', 'organisation_id', 'is_instance'];
+        return $guarded === ['*'] ? $guarded : array_values(array_unique([...$guarded, ...self::MANAGED_ATTRIBUTES]));
+    }
+
+    /**
+     * Laravel gives explicit fillable fields priority over guarded fields.
+     * Keep product allowlists from making the managed fields assignable.
+     *
+     * @return list<string>
+     */
+    public function getFillable(): array
+    {
+        return array_values(array_diff(parent::getFillable(), self::MANAGED_ATTRIBUTES));
+    }
+
+    /**
+     * The selected organisation is an exact boundary. Null selects the
+     * installation boundary, including the separately protected instance groups.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeForOrganisation(Builder $query, ?string $organisationId): void
+    {
+        $query->where($this->qualifyColumn('organisation_id'), $organisationId);
     }
 
     /** @return list<string> */

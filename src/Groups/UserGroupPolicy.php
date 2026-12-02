@@ -67,21 +67,20 @@ abstract class UserGroupPolicy
 
     private function allows(?Authenticatable $actor, string $ability, ?UserGroup $group = null): bool
     {
-        if ($actor === null || $this->actors->current()->isApiActor()) {
+        $context = $this->actors->current();
+
+        if ($actor === null || $context->isApiActor()
+            || ($context->user !== null && ! $this->permissions->isSamePrincipal($context->user, $actor))) {
             return false;
         }
 
-        if ($group !== null) {
-            if ($group->organisation_id !== $this->teams->currentId()) {
-                return false;
-            }
-
-            if ($group->is_instance && ! $this->superAdmins->canManageSuperAdmins($actor)) {
-                return false;
-            }
+        if ($group !== null && $group->organisation_id !== $this->teams->currentId()) {
+            return false;
         }
 
+        // Refresh the resolver before C30 checks its cached super-admin verdict.
         return $this->permissions->hasPermission($actor, $this->permissionFor($ability), true)
+            && ($group === null || ! $group->is_instance || $this->superAdmins->canManageSuperAdmins($actor))
             && $this->allowsProductRules($actor, $ability, $group);
     }
 }

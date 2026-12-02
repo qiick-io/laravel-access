@@ -399,11 +399,19 @@ package never creates or alters them. Products own the columns they add to
   stored generated column, `''` while a group is active and its `public_id`
   once `deleted_at` is set. Both unique keys end with it
   (`organisation_key, name, deletion_key` and
-  `organisation_key, source, external_id, deletion_key`), so a deleted
+  `organisation_key, source, source_connection_key, external_id, deletion_key`), so a deleted
   group's name and identity-provider `external_id` can be used again.
-  `Testing\AssertsGroupTablesSchema` accepts the keys with or without it: a
-  product that owns these tables may keep deleted names reserved.
-- **Case-exact identifiers:** `user_groups.external_id` uses a NO PAD binary
+  `Testing\AssertsGroupTablesSchema` accepts the keys with or without it. A
+  product that owns these tables may keep deleted names reserved within each
+  organisation. The group-name key must allow reuse in sibling organisations.
+- **Source connection.** `user_groups.source_connection_public_id` identifies
+  the product's source connection. The generated `source_connection_key`
+  maps a null connection to `''` so the source's default slot stays unique.
+- **Principal provenance.** Nullable `source` and `external_id` reserve a
+  provisioning identity, unique within each organisation and source. The
+  principal directory exports them for subject and owned records and clears
+  them during erasure of those records.
+- **Case-exact identifiers.** `user_groups.external_id` and `principals.external_id` use a NO PAD binary
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`),
   so `'abc'` and `'abc '` differ on every engine, as on PostgreSQL and
   SQLite. The other string columns hold enum values or UUID text.
@@ -411,6 +419,11 @@ package never creates or alters them. Products own the columns they add to
   fingerprint, and `metadata` is product-owned JSON the package never reads,
   so there is no row format to version (F8). See
   [the decision](decisions/2026-12-01-no-schema-version.md).
+
+Extend `Groups\UserGroup` for product relationships and register a subclass
+of `Groups\UserGroupPolicy` for the product model. See the
+[shared group and principal contract](resource-grants.md#shared-group-and-principal-contract)
+for policy mapping, the organisation scope, and name validation.
 
 ## Error codes
 

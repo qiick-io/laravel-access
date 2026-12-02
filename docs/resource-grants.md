@@ -540,6 +540,22 @@ Restore rechecks delegation and validity. An explicitly revoked grant
 never comes back on restore. Check group read/list roles under the
 same protected query path.
 
+Bind the product model to its policy with `Gate::policy()` and implement
+`permissionFor()` using the product vocabulary. Apply extra record rules
+through `allowsProductRules()`. Use `UserGroup::forOrganisation()` with the
+resolved team for lists, lookups and uniqueness validation. Filter instance
+groups in the installation listing with the same C30 check as the policy,
+and apply any product row restrictions before pagination. Create and rename
+validation checks active names in this boundary, ignoring the current group
+on rename. The scoped unique key also enforces this rule when writes race.
+Return a field-level name conflict only for the scoped key.
+
+Group provisioning keys use organisation, source, connection and the
+case-exact external identifier. Two connections of the same provider may
+reuse an external ID. A null connection stays in the source's default slot.
+Use a registered source name with an external ID. Keep provisioning fields
+under the trusted sync writer's control.
+
 Keep `principals.user_id` nullable for non-human principals and erased
 links, with `restrictOnDelete` in every product. Soft deletion uses
 the existing inactive/tombstone path. The resumable erasure orchestrator
@@ -548,6 +564,9 @@ principal data, then hard-deletes the user in the same access step.
 The database protects linked principals from raw deletes. Re-enable
 access on restore only through the delegated, authorized lifecycle path.
 Boot-check the required principal/group schema and registry.
+Principal provisioning identity uses the same case-exact identifier and is
+unique per organisation and source. An erasure clears provenance on subject
+and owned principal tombstones.
 
 ## Audit, personal export and erasure
 
@@ -880,6 +899,9 @@ are unavailable for user-facing recovery.
 The Externa group rehearsal gates the Access schema freeze. The grant
 cutover gates the new Externa path. Both use disposable databases and
 require a separately approved implementation.
+
+Use the [group rehearsal script](externa-groups-rehearsal.md) for the
+pre-freeze evidence and the application rollback check.
 
 ### Spatie teams rehearsal
 

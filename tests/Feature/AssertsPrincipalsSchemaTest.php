@@ -65,7 +65,7 @@ it('passes on the package migration and leaves no rows behind', function (bool $
 
 const PRINCIPAL_COLUMNS = [
     'id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'name', 'created_by', 'expires_at',
-    'deactivated_at', 'deactivation_reason', 'metadata', 'created_at', 'updated_at', 'organisation_key', 'instance_type',
+    'deactivated_at', 'deactivation_reason', 'source', 'external_id', 'metadata', 'created_at', 'updated_at', 'organisation_key', 'instance_type',
 ];
 
 it('fails when the table is missing', function (): void {
@@ -81,6 +81,15 @@ it('fails when a design column is missing', function (string $missingColumn): vo
 
     expect(fn () => principalsProbe()->assertShape())->toThrow(RuntimeException::class, "expected column [principals.{$missingColumn}]");
 })->with(PRINCIPAL_COLUMNS);
+
+it('fails when the principal provenance unique index is missing', function (): void {
+    migratePrincipalsTable(false);
+    Schema::table('principals', function (Blueprint $table): void {
+        $table->dropUnique('principals_organisation_source_external_unique');
+    });
+
+    expect(fn () => principalsProbe()->assertShape())->toThrow(RuntimeException::class, 'expected a unique index on [principals.organisation_key,source,external_id]');
+})->group('engines');
 
 it('fails on the NULL hole of a unique index on (organisation_id, user_id) (P1)', function (): void {
     Schema::create('principals', function (Blueprint $table): void {

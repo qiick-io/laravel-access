@@ -35,25 +35,30 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 ### The 1.0 schema
 
 The `create_` migrations of the group and principal tables changed before
-the freeze:
+the freeze.
 
 - every date column of `user_groups`, `user_group_user`, `user_group_role`
-  and `principals` is `dateTime` (MySQL `TIMESTAMP` ends in 2038);
+  and `principals` is `dateTime` (MySQL `TIMESTAMP` ends in 2038).
 - `user_groups` has a stored `deletion_key` (`''` while a group is active,
   its `public_id` once soft-deleted), and both unique keys end with it, so a
   soft-deleted group no longer reserves its name or `external_id`.
+- `user_groups.source_connection_public_id` scopes an external group ID to
+  a connection. Local and single-connection rows can keep a null connection.
+- Principal provenance uses nullable `source` and `external_id`. The user
+  and owner links both require restrictive foreign keys.
 
 Beta adopters run `php artisan migrate:fresh --seed` (local data is
 disposable before 1.0), or keep their data with one application migration
 that brings a `v0.1.0-beta.3` database (or a later beta) to the 1.0 schema.
-Run it in the deploy that upgrades the package, before serving traffic:
-`AccessEraser` writes `user_group_user.granted_by`, and `access:check` fails
-until the column exists. It is safe to run twice and on a fresh install
+Run it in the deploy that upgrades the package, before serving traffic.
+`AccessEraser` writes `user_group_user.granted_by` and the principal
+provenance columns. `access:check` checks for their presence. The migration
+is safe to run twice and on a fresh install
 (every step checks first). On MySQL and MariaDB, run it with the
 connection's time zone at UTC (`'timezone' => '+00:00'`), so the `TIMESTAMP`
 values convert unchanged. SQLite cannot add a stored generated column: use
-`migrate:fresh` there. Verified from the `v0.1.0-beta.3` migrations with data
-on MySQL 8.4, MariaDB 10.11 and PostgreSQL 18.
+`migrate:fresh` for disposable beta data there. A populated Externa 1.x
+database follows the product-owned [group rehearsal](docs/externa-groups-rehearsal.md).
 
 ```php
 use Illuminate\Database\MySqlConnection;
@@ -67,14 +72,25 @@ $caseExactCollation = $connection instanceof MySqlConnection
     ? ($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin')
     : null;
 $publicIdText = $connection->getDriverName() === 'pgsql' ? 'public_id::text' : 'CAST(public_id AS CHAR(36))';
+$sourceConnectionIdText = $connection->getDriverName() === 'pgsql'
+    ? 'source_connection_public_id::text'
+    : 'CAST(source_connection_public_id AS CHAR(36))';
 
-Schema::table('user_groups', function (Blueprint $table) use ($caseExactCollation, $publicIdText): void {
+Schema::table('user_groups', function (Blueprint $table) use ($caseExactCollation, $publicIdText, $sourceConnectionIdText): void {
     if (! Schema::hasColumn('user_groups', 'source')) {
         $table->string('source', 16)->nullable();
     }
 
     if (! Schema::hasColumn('user_groups', 'external_id')) {
         $table->string('external_id')->nullable()->collation($caseExactCollation);
+    }
+
+    if (! Schema::hasColumn('user_groups', 'source_connection_public_id')) {
+        $table->uuid('source_connection_public_id')->nullable();
+    }
+
+    if (! Schema::hasColumn('user_groups', 'source_connection_key')) {
+        $table->string('source_connection_key', 36)->storedAs("COALESCE({$sourceConnectionIdText}, '')");
     }
 
     if (! Schema::hasColumn('user_groups', 'deletion_key')) {
@@ -107,7 +123,21 @@ Schema::table('user_groups', function (Blueprint $table): void {
     }
 
     $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
-    $table->unique(['organisation_key', 'source', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
+    $table->unique(['organisation_key', 'source', 'source_connection_key', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
+});
+
+Schema::table('principals', function (Blueprint $table) use ($caseExactCollation): void {
+    if (! Schema::hasColumn('principals', 'source')) {
+        $table->string('source', 16)->nullable();
+    }
+
+    if (! Schema::hasColumn('principals', 'external_id')) {
+        $table->string('external_id')->nullable()->collation($caseExactCollation);
+    }
+
+    if (! Schema::hasIndex('principals', 'principals_organisation_source_external_unique')) {
+        $table->unique(['organisation_key', 'source', 'external_id'], 'principals_organisation_source_external_unique');
+    }
 });
 
 // TIMESTAMP to DATETIME; PostgreSQL already stores both as timestamp(0).
@@ -132,9 +162,10 @@ if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
 `access_locks` (the super-admin mutex) is a new migration file:
 `php artisan migrate` creates it on a beta database as on a fresh one.
 
-A product that owns these tables (migration switches off) may keep its own
-shape: `Testing\AssertsGroupTablesSchema` accepts the unique keys with or
-without `deletion_key`.
+A product that owns these tables with the migration switches off uses the
+same organisation and connection scopes. `Testing\AssertsGroupTablesSchema`
+accepts scoped keys with or without `deletion_key`. Replace the owner foreign
+key in a pre-1.0 database if it still uses `ON DELETE SET NULL`.
 
 ### Export
 

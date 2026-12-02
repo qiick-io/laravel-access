@@ -33,6 +33,8 @@ use Qiick\Access\Laravel\MigrationSettings;
  * @property Carbon|null $expires_at
  * @property Carbon|null $deactivated_at
  * @property DeactivationReasonEnum|null $deactivation_reason
+ * @property string|null $source
+ * @property string|null $external_id
  * @property array<string, mixed>|null $metadata
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at

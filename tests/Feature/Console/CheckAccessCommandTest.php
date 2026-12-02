@@ -90,6 +90,40 @@ it('names the principals table after the others (F2)', function (): void {
         ->assertFailed();
 });
 
+it('requires principal provenance columns on a product-owned table because erasure writes them (F2)', function (string $column): void {
+    config()->set('access.migrations.principals', false);
+    Schema::table('principals', function (Blueprint $table) use ($column): void {
+        $table->dropUnique('principals_organisation_source_external_unique');
+        $table->dropColumn($column);
+    });
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Columns [principals.source, principals.external_id] are required')
+        ->assertFailed();
+})->with(['source', 'external_id']);
+
+it('requires group connection provenance on package-owned groups or with resource grants enabled (F2)', function (): void {
+    // Replace the table with the legacy product shape. Dropping its generated
+    // key from the reference table would exercise SQLite DDL instead.
+    Schema::drop('user_group_role');
+    Schema::drop('user_group_user');
+    Schema::drop('user_groups');
+    Schema::create('user_groups', function (Blueprint $table): void {
+        $table->id();
+    });
+
+    expect(Artisan::call('access:check'))->toBe(1)
+        ->and(Artisan::output())->toContain('Column [user_groups.source_connection_public_id] is missing');
+
+    config()->set('access.migrations.groups', false);
+    expect(Artisan::call('access:check'))->toBe(1)
+        ->and(Artisan::output())->not->toContain('Column [user_groups.source_connection_public_id] is missing');
+
+    config()->set('access.resource_grants.enabled', true);
+    expect(Artisan::call('access:check'))->toBe(1)
+        ->and(Artisan::output())->toContain('Column [user_groups.source_connection_public_id] is missing');
+});
+
 it('skips the principals table when its migrations are off (F2)', function (): void {
     Schema::drop('principals');
     config()->set('access.migrations.principals', false);
