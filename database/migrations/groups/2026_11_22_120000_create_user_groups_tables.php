@@ -15,8 +15,8 @@ use Qiick\Access\Laravel\MigrationSettings;
  * configurable. Spatie's tables stay Spatie's; this migration never creates
  * or alters them. role_id references permission.table_names.roles
  * (default "roles"). user_id references access.users_table or the auth
- * users provider model table (default "users"). Products generate
- * user_groups.public_id as UUID v7 in their model / factory.
+ * users provider model table (default "users"). The base UserGroup model
+ * generates user_groups.public_id as UUID v7.
  *
  * organisation_id (nullable uuid) scopes a group to one organisation;
  * is_instance marks the instance-level super-admin group (organisation_id
@@ -30,8 +30,10 @@ use Qiick\Access\Laravel\MigrationSettings;
  * Groups and memberships an identity provider manages (SCIM 2.0 "externalId",
  * RFC 7643 §3.1, and later an OIDC groups claim sync) carry a `source`; null
  * means local, today's behaviour. user_groups.external_id is the provider's
- * identifier, unique per source within an organisation (same organisation_key
- * as AC-a), and case-exact as RFC 7643 defines it, so MySQL / MariaDB store it
+ * identifier, unique per source connection within an organisation. A null
+ * connection uses a shared default slot, so old single-connection groups
+ * still enforce uniqueness. The identifier is case-exact as RFC 7643 defines
+ * it, so MySQL / MariaDB store it
  * with a NO PAD binary collation: utf8mb4_bin pads, so 'abc' and 'abc '
  * would collide there but not on SQLite or PostgreSQL. user_group_user.granted_by names the user who
  * granted the membership; it is nulled on user deletion and by erasure, so
@@ -75,14 +77,16 @@ return new class extends Migration
             $table->uuid('organisation_id')->nullable()->index();
             $table->boolean('is_instance')->default(false);
             $table->string('source', 16)->nullable();
+            $table->uuid('source_connection_public_id')->nullable();
             $table->string('external_id')->nullable()->collation($caseExactCollation);
             $table->datetimes();
             $table->softDeletesDatetime();
             $table->string('organisation_key', 36)->storedAs("COALESCE({$uuidAsText('organisation_id')}, '')");
+            $table->string('source_connection_key', 36)->storedAs("COALESCE({$uuidAsText('source_connection_public_id')}, '')");
             $table->string('deletion_key', 36)->storedAs("CASE WHEN deleted_at IS NULL THEN '' ELSE {$uuidAsText('public_id')} END");
 
             $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
-            $table->unique(['organisation_key', 'source', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
+            $table->unique(['organisation_key', 'source', 'source_connection_key', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
         });
 
         // is_instance only with a NULL organisation (AC17 / C75).

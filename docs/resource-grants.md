@@ -540,6 +540,26 @@ Restore rechecks delegation and validity. An explicitly revoked grant
 never comes back on restore. Check group read/list roles under the
 same protected query path.
 
+With resource grants enabled, `WriteResourceGroupAction` owns lifecycle
+changes and writes through `members()` and `roles()`. Direct lifecycle
+updates and pivot mutators require the action's locked group transaction.
+
+Bind the product model to its policy with `Gate::policy()` and implement
+`permissionFor()` using the product vocabulary. Apply extra record rules
+through `allowsProductRules()`. Use `UserGroup::forOrganisation()` with the
+resolved team for lists, lookups and uniqueness validation. Filter instance
+groups in the installation listing with the same C30 check as the policy,
+and apply any product row restrictions before pagination. Create and rename
+validation checks active names in this boundary, ignoring the current group
+on rename. The scoped unique key also enforces this rule when writes race.
+Return a field-level name conflict only for the scoped key.
+
+Group provisioning keys use organisation, source, connection and the
+case-exact external identifier. Two connections of the same provider may
+reuse an external ID. A null connection stays in the source's default slot.
+Use a registered source name with an external ID. Keep provisioning fields
+under the trusted sync writer's control.
+
 Keep `principals.user_id` nullable for non-human principals and erased
 links, with `restrictOnDelete` in every product. Soft deletion uses
 the existing inactive/tombstone path. The resumable erasure orchestrator
@@ -548,6 +568,10 @@ principal data, then hard-deletes the user in the same access step.
 The database protects linked principals from raw deletes. Re-enable
 access on restore only through the delegated, authorized lifecycle path.
 Boot-check the required principal/group schema and registry.
+Principal provisioning identity uses the same case-exact identifier and is
+unique per organisation, source and connection. A null connection uses the
+default slot. Erasure clears provenance on subject and owned principal
+tombstones.
 
 ## Audit, personal export and erasure
 
@@ -807,7 +831,7 @@ historical timestamps. Expand in product-owned forward-only migrations.
 
 1. Add and restartably backfill stable group UUIDv7s for live and
    trashed groups. Patch every writer before enforcing non-null.
-   Add organisation, instance, metadata, source and external ID
+   Add organisation, instance, metadata, source, connection and external ID
    columns, compound/generated keys, binary NO PAD provider-ID
    comparison and the product-owned instance/organisation constraint.
    Restore the constraint after any SQLite rebuild. Add membership
@@ -816,8 +840,8 @@ historical timestamps. Expand in product-owned forward-only migrations.
    organisations and scope-level name reuse only after the rollback
    reader window and verification of scoped keys.
 2. Seed one stable default organisation. Backfill group and role team
-   keys, defaults and uniqueness via additive migration with the
-   compatibility build. Pass the teams rehearsal before importing role
+   keys, then rebuild the Spatie pivot primary keys and role uniqueness
+   under a writer fence. Pass the teams rehearsal before importing role
    grants. Tenantize resource references before the first cutover.
    Keep instance super-admin identity protected and separate
    from ordinary tenant roles. Add principals and locks. Give active,
@@ -880,6 +904,9 @@ are unavailable for user-facing recovery.
 The Externa group rehearsal gates the Access schema freeze. The grant
 cutover gates the new Externa path. Both use disposable databases and
 require a separately approved implementation.
+
+Use the [group rehearsal script](externa-groups-rehearsal.md) for the
+pre-freeze evidence and the application rollback check.
 
 ### Spatie teams rehearsal
 

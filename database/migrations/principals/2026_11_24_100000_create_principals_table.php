@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Laravel\AccessSchema;
@@ -32,6 +33,9 @@ use Qiick\Access\Laravel\MigrationSettings;
  * - instance_type is the type of a row with neither organisation nor user,
  *   unique when organisations are required: instance principals are
  *   singletons.
+ * Provisioned principals may carry a source name, connection UUID and
+ * case-exact external identifier, unique within the organisation and
+ * connection. A null connection uses the source's default slot.
  *
  * Every date column is DATETIME, not TIMESTAMP: MySQL's TIMESTAMP ends on
  * 2038-01-19 (pre-freeze decision 2026-11-30).
@@ -48,15 +52,20 @@ return new class extends Migration
         $isOrganisationRequired = MigrationSettings::isOrganisationRequired();
         // Validates the instance types before anything is created.
         MigrationSettings::instanceTypes();
-        $driver = Schema::getConnection()->getDriverName();
+        $connection = Schema::getConnection();
         // The key is text on every engine: MariaDB's native uuid type refuses ''.
-        $organisationIdText = match ($driver) {
-            'pgsql' => 'organisation_id::text',
-            'mysql', 'mariadb' => 'CAST(organisation_id AS CHAR(36))',
-            default => 'organisation_id',
+        $uuidAsText = static fn (string $column): string => match ($connection->getDriverName()) {
+            'pgsql' => "{$column}::text",
+            'mysql', 'mariadb' => "CAST({$column} AS CHAR(36))",
+            default => $column,
+        };
+        // NO PAD keeps both letter case and trailing spaces significant.
+        $caseExactCollation = match (true) {
+            $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            default => null,
         };
 
-        Schema::create('principals', function (Blueprint $table) use ($usersTable, $isOrganisationRequired, $organisationIdText): void {
+        Schema::create('principals', function (Blueprint $table) use ($usersTable, $isOrganisationRequired, $uuidAsText, $caseExactCollation): void {
             $table->uuid('id')->primary();
             $table->string('type', 32);
             $table->foreignId('user_id')->nullable()->index()->constrained($usersTable)->restrictOnDelete();
@@ -67,14 +76,19 @@ return new class extends Migration
             $table->dateTime('expires_at')->nullable()->index();
             $table->dateTime('deactivated_at')->nullable()->index();
             $table->string('deactivation_reason', 32)->nullable();
+            $table->string('source', 16)->nullable();
+            $table->uuid('source_connection_public_id')->nullable();
+            $table->string('external_id')->nullable()->collation($caseExactCollation);
             $table->json('metadata')->nullable();
             $table->datetimes();
-            $table->string('organisation_key', 36)->storedAs("COALESCE({$organisationIdText}, '')");
+            $table->string('organisation_key', 36)->storedAs("COALESCE({$uuidAsText('organisation_id')}, '')");
+            $table->string('source_connection_key', 36)->storedAs("COALESCE({$uuidAsText('source_connection_public_id')}, '')");
             $table->string('instance_type', 32)->nullable()
                 ->storedAs('CASE WHEN organisation_id IS NULL AND user_id IS NULL THEN type END');
 
             $table->index(['organisation_id', 'type']);
             $table->unique(['organisation_key', 'user_id'], 'principals_membership_unique');
+            $table->unique(['organisation_key', 'source', 'source_connection_key', 'external_id'], 'principals_organisation_source_external_unique');
 
             if ($isOrganisationRequired) {
                 $table->unique('instance_type', 'principals_instance_singleton');

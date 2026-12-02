@@ -94,7 +94,7 @@ final class CheckAccessCommand extends Command
         $hasPackageGroupSource = $this->readsPackageGroupTables();
         $tables = [...$tables, ...$this->packageTables($config, $hasPackageGroupSource)];
 
-        return [...$problems, ...$this->schemaProblems($database, $tables, $hasPackageGroupSource)];
+        return [...$problems, ...$this->schemaProblems($config, $database, $tables, $hasPackageGroupSource)];
     }
 
     /**
@@ -135,7 +135,7 @@ final class CheckAccessCommand extends Command
      * @param  list<string>  $tables
      * @return list<string>
      */
-    private function schemaProblems(DatabaseManager $database, array $tables, bool $hasPackageGroupSource): array
+    private function schemaProblems(ConfigRepository $config, DatabaseManager $database, array $tables, bool $hasPackageGroupSource): array
     {
         $problems = [];
 
@@ -154,6 +154,16 @@ final class CheckAccessCommand extends Command
                     } elseif ($hasPackageGroupSource && $table === 'user_group_user' && ! $schema->hasColumn($table, 'starts_at')) {
                         $problems[] = 'Column [user_group_user.starts_at] is missing on the default connection; see the package upgrade instructions.';
                     }
+                }
+
+                // Legacy product-owned groups can serve before resource grants are enabled.
+                if (($config->get('access.migrations.groups') === true || $config->get('access.resource_grants.enabled') === true)
+                    && $schema->hasTable('user_groups') && ! $schema->hasColumn('user_groups', 'source_connection_public_id')) {
+                    $problems[] = 'Column [user_groups.source_connection_public_id] is missing on the default connection; see the package upgrade instructions.';
+                }
+
+                if ($schema->hasTable('principals') && ! $schema->hasColumns('principals', ['source', 'source_connection_public_id', 'external_id'])) {
+                    $problems[] = 'Columns [principals.source, principals.source_connection_public_id, principals.external_id] are required on the default connection; erasure would fail. See the package upgrade instructions.';
                 }
 
                 // AccessEraser writes granted_by whenever the table exists, so

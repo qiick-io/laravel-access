@@ -221,19 +221,23 @@ it('scopes group names to their organisation, one name per instance level (AC-a)
         ->and($connection->table('user_groups')->where('name', 'Editors')->count())->toBe(3);
 })->group('engines');
 
-it('keys identity-provider groups by source and external id within an organisation, leaving local groups free', function (): void {
+it('keys identity-provider groups by organisation, source connection and case-exact external id', function (): void {
     (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
     $connection = app('db')->connection();
-    $insertGroup = static fn (?string $source, ?string $externalId, ?string $organisationId): bool => $connection->table('user_groups')->insert([
+    $insertGroup = static fn (?string $source, ?string $externalId, ?string $organisationId, ?string $sourceConnection = null): bool => $connection->table('user_groups')->insert([
         'public_id' => (string) Str::uuid7(), 'name' => (string) Str::uuid(), 'organisation_id' => $organisationId,
-        'is_instance' => false, 'source' => $source, 'external_id' => $externalId, 'created_at' => now(), 'updated_at' => now(),
+        'is_instance' => false, 'source' => $source, 'source_connection_public_id' => $sourceConnection,
+        'external_id' => $externalId, 'created_at' => now(), 'updated_at' => now(),
     ]);
     $organisationA = (string) Str::uuid();
+    $sourceConnectionA = (string) Str::uuid();
 
     // Local groups (source and external_id null) are today's groups: any number of them.
     $insertGroup(null, null, $organisationA);
     $insertGroup(null, null, $organisationA);
     $insertGroup('scim', 'engineering', $organisationA);
+    $insertGroup('scim', 'engineering', $organisationA, $sourceConnectionA);
+    $insertGroup('scim', 'engineering', $organisationA, (string) Str::uuid());
     $insertGroup('oidc', 'engineering', $organisationA);
     $insertGroup('scim', 'engineering', (string) Str::uuid());
     $insertGroup('scim', 'engineering', null);
@@ -243,8 +247,9 @@ it('keys identity-provider groups by source and external id within an organisati
     $insertGroup('scim', 'engineering ', $organisationA);
 
     expect(fn () => $insertGroup('scim', 'engineering', $organisationA))->toThrow(QueryException::class)
+        ->and(fn () => $insertGroup('scim', 'engineering', $organisationA, $sourceConnectionA))->toThrow(QueryException::class)
         ->and(fn () => $insertGroup('scim', 'engineering', null))->toThrow(QueryException::class)
-        ->and($connection->table('user_groups')->count())->toBe(8)
+        ->and($connection->table('user_groups')->count())->toBe(10)
         ->and($connection->table('user_groups')->where('external_id', 'engineering ')->count())->toBe(1);
 })->group('engines');
 
