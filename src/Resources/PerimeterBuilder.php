@@ -99,7 +99,7 @@ final class PerimeterBuilder extends Builder
 
     public function toBase(): QueryBuilder
     {
-        return $this->applyScopes()->query;
+        return PerimeterReadBuilder::fromAuthorizedQuery($this->applyScopes()->query);
     }
 
     /** @param  array<array-key, mixed>  $columns */

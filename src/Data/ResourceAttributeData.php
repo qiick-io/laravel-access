@@ -15,6 +15,7 @@ final readonly class ResourceAttributeData
     /**
      * @param  list<string>  $operators  Operators supported by this constraint kind.
      * @param  list<string>  $order  Least to most restrictive for ordinal bounds.
+     * @param  string|null  $pageIndexName  Product index on the boundary, value and record key for equality or ordinal pages.
      */
     public function __construct(
         public string $column,
@@ -24,5 +25,6 @@ final readonly class ResourceAttributeData
         public array $order = [],
         public ?ResourceRelationData $relation = null,
         public ?ResourceConstraintCompilerContract $compiler = null,
+        public ?string $pageIndexName = null,
     ) {}
 }
