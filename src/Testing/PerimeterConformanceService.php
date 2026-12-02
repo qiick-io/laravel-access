@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Qiick\Access\Testing;
 
 use Closure;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Qiick\Access\Groups\UserGroup;
+use Qiick\Access\Groups\UserGroupAssignmentRelation;
 use RuntimeException;
 
 /** Reusable production-surface parity and hidden-row observation check for product Pest suites.
@@ -13,6 +16,19 @@ use RuntimeException;
  */
 final class PerimeterConformanceService
 {
+    /**
+     * Pass the actual relation used on each product user model. This check
+     * inspects the relation without making a write or depending on fixture IDs.
+     *
+     * @param  BelongsToMany<*, *>  $groups
+     */
+    public function assertGuardedUserGroupRelation(BelongsToMany $groups): void
+    {
+        if (! $groups instanceof UserGroupAssignmentRelation || ! $groups->getRelated() instanceof UserGroup) {
+            throw new RuntimeException('Use HasGuardedGroupAssignmentsTrait for the user-side group relation.');
+        }
+    }
+
     /**
      * The inventory comes from the product's production registrations.
      * Expected observations must come from the fixtures, not from another

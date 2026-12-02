@@ -114,7 +114,7 @@ class UserGroup extends Model
     public function members(): BelongsToMany
     {
         return $this->groupAssignment(MigrationSettings::userModel(), 'user_group_user', 'user_id', 'members')
-            ->withPivot('starts_at', 'expires_at', 'source', 'granted_by')->withTimestamps();
+            ->withMembershipDetails();
     }
 
     /** @return BelongsToMany<Model, $this> */
