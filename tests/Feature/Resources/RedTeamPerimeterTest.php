@@ -977,6 +977,68 @@ it('RT21 keeps a sparse indexed page beside an ordinal grant', function (): void
     rt2Page('RT21', 45, 0.3);
 })->group('red-team-scale', 'resource-scale');
 
+/** Place 45 tenant matches at the end of the million-record fixture. */
+function rt4Sparse(string $column, string $value): void
+{
+    rtGrowFixture();
+    $last = (int) DB::table('perimeter_fixtures')->max('id');
+    DB::table('perimeter_fixtures')->where('id', '>', $last - 60)->update([$column => $value]);
+}
+
+it('RT24 keeps distant prefix grants selective with a registered ancestor index', function (): void {
+    rt4Sparse('path', 'zzz/rare/x');
+    rtRegisterPrefixPageIndex();
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'aaa']]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'zzz/rare']]);
+    rt2Page('RT24', 45, 0.3);
+})->group('red-team-4-scale', 'resource-scale');
+
+it('RT25 keeps a sparse equality lookup beside two disjoint ancestor lookups', function (): void {
+    rt4Sparse('area', 'rare');
+    rtRegisterPrefixPageIndex();
+    rtGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['rare']]]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'aaa']]);
+    rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'zzz']]);
+    rt2Page('RT25', 45, 0.3);
+})->group('red-team-4-scale', 'resource-scale');
+
+it('RT27 drives a conjunctive grant from sparse equality beside a dense prefix', function (bool $hasPrefixIndex): void {
+    rt4Sparse('area', 'rare');
+
+    if ($hasPrefixIndex) {
+        rtRegisterPrefixPageIndex();
+    }
+
+    rtGrant([
+        'fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs'],
+        'fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['rare']],
+    ]);
+    rt2Page($hasPrefixIndex ? 'RT27r' : 'RT27', 45, 0.3);
+})->with([false, true])->group('red-team-4-scale', 'resource-scale');
+
+it('prefers indexed equality within one branch and keeps a sibling prefix branch', function (): void {
+    rtRegisterPrefixPageIndex(additionalAttributes: ['fixture.unindexed' => new ResourceAttributeData('visibility', 'text', ['equals'])]);
+    rtGrant(['access.any-of' => [
+        [
+            'fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']],
+            'fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs'],
+        ],
+        [
+            'fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/handbook'],
+            'fixture.unindexed' => ['version' => 1, 'operator' => 'equals', 'value' => 'internal'],
+        ],
+    ]]);
+
+    $pageSql = null;
+    $pageBindings = [];
+    rtCapturePageSql($pageSql, $pageBindings);
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($evaluator->orderedKeys(rtRequest(), null, 2))->toBe([1, 2])
+        ->and($evaluator->orderedKeys(rtRequest(), 1, 2))->toBe([2])
+        ->and($pageSql)->toContain('not exists (select 1 from resource_grant_terms as access_equality where access_equality.grant_id = access_anchor.grant_id and access_equality.branch = access_anchor.branch and access_equality.operator = ?')
+        ->and($pageSql)->toContain('access_equality.constraint_name = ? and access_equality.constraint_version = ? and access_equality.operand_type = ?');
+});
+
 it('pages the finite ordinals and exact segments in key order without duplicate or cross-tenant rows', function (): void {
     DB::table('perimeter_fixtures')->where('id', 1)->update(['visibility' => 'public']);
     DB::table('perimeter_fixtures')->where('id', 3)->update(['visibility' => 'restricted']);
