@@ -36,6 +36,7 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `ApiActorScopeCheckContract` (interface)
 - `AuthorizationResponderContract` (interface)
 - `GroupRoleSourceContract` (interface)
+- `GroupRoleWriteSourceContract` (interface)
 - `ListsAllGroupRolesContract` (interface)
 - `PerimeterActorResolverContract` (interface)
 - `PermissionVocabularyContract` (interface)

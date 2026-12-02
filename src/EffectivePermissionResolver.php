@@ -13,12 +13,12 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
-use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -357,7 +357,7 @@ final class EffectivePermissionResolver
      */
     public function hasScheduledSuperAdminRole(Authenticatable $user): bool
     {
-        return $this->groupRoles instanceof EloquentGroupRoleSource
+        return $this->groupRoles instanceof GroupRoleWriteSourceContract
             && in_array(
                 $this->roleCatalog->superAdminRoleName(),
                 $this->roleNamesForIds($this->groupRoles->scheduledInstanceRoleIdsFor($user), true),
@@ -393,7 +393,7 @@ final class EffectivePermissionResolver
             $relation->lockForUpdate()->get();
         }
 
-        if ($this->groupRoles instanceof EloquentGroupRoleSource) {
+        if ($this->groupRoles instanceof GroupRoleWriteSourceContract) {
             $this->groupRoles->lockMembershipsOf($user);
         }
     }
@@ -404,8 +404,8 @@ final class EffectivePermissionResolver
      * with their groups) as a locking read. A locking read is a current read:
      * inside a REPEATABLE READ transaction that already fixed its snapshot,
      * it still returns the latest committed rows, which SuperAdminGuard's
-     * recount needs. A product GroupRoleSourceContract reads its own store
-     * plainly; SuperAdminMutex covers the writes that go through the package.
+     * recount needs. A group source without GroupRoleWriteSourceContract
+     * reads its store plainly; SuperAdminMutex covers package writes.
      *
      * @internal
      *
@@ -417,7 +417,7 @@ final class EffectivePermissionResolver
     public function withLockingReads(Closure $read): mixed
     {
         $this->isLockingReads = true;
-        $groupRoles = $this->groupRoles instanceof EloquentGroupRoleSource ? $this->groupRoles : null;
+        $groupRoles = $this->groupRoles instanceof GroupRoleWriteSourceContract ? $this->groupRoles : null;
 
         try {
             return $groupRoles === null ? $read() : $groupRoles->withLockingReads($read);
@@ -441,7 +441,7 @@ final class EffectivePermissionResolver
 
         // Load scheduled roles first so a membership starting between the
         // two queries is present in at least one result.
-        $scheduledRoleIds = $shouldIncludeScheduledRoles && $this->groupRoles instanceof EloquentGroupRoleSource
+        $scheduledRoleIds = $shouldIncludeScheduledRoles && $this->groupRoles instanceof GroupRoleWriteSourceContract
             ? $this->groupRoles->scheduledRoleIdsFor($user)
             : [];
         $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRolesContract

@@ -15,6 +15,7 @@ use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\Laravel\NoTeamContext;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 use Qiick\Access\Tests\Support\SpatieUser;
+use Spatie\Permission\Models\Role;
 
 beforeEach(function (): void {
     // user_group_user.user_id points at this model's table only.
@@ -226,6 +227,21 @@ it('grants group roles from the start instant until the expiry instant', functio
 it('returns an empty list when the user has no group memberships', function (): void {
     expect(app(GroupRoleSourceContract::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 1])))->toBe([]);
 })->group('engines');
+
+it('fails closed when the role definition boundary cannot be resolved', function (mixed $roleClass, mixed $roleOrganisationColumn): void {
+    config()->set('permission.teams', true);
+    config()->set('permission.models.role', $roleClass);
+    config()->set('permission.column_names.team_foreign_key', $roleOrganisationColumn);
+    DB::table('user_groups')->insert(['id' => 1, 'public_id' => '11111111-1111-7111-8111-111111111111', 'name' => 'ops']);
+    DB::table('user_group_user')->insert(['user_id' => 10, 'user_group_id' => 1]);
+    DB::table('user_group_role')->insert(['user_group_id' => 1, 'role_id' => 1]);
+
+    expect(app(GroupRoleSourceContract::class)->roleIdsFor((new SpatieUser)->forceFill(['id' => 10])))->toBe([]);
+})->with([
+    'missing role class' => [null, 'organisation_id'],
+    'invalid role class' => [stdClass::class, 'organisation_id'],
+    'invalid role organisation column' => [Role::class, 0],
+])->group('engines');
 
 it('scopes organisation groups to the current team and always includes instance groups', function (): void {
     $connection = app('db')->connection();

@@ -49,6 +49,7 @@ DECLARATION_ONLY_FILES=(
   src/Contracts/ApiActorScopeCheckContract.php
   src/Contracts/AuthorizationResponderContract.php
   src/Contracts/GroupRoleSourceContract.php
+  src/Contracts/GroupRoleWriteSourceContract.php
   src/Contracts/LegacyGateBeforeContract.php
   src/Contracts/ListsAllGroupRolesContract.php
   src/Contracts/PermissionVocabularyContract.php

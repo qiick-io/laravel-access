@@ -7,7 +7,8 @@ namespace Qiick\Access\Contracts;
 use Illuminate\Contracts\Auth\Authenticatable;
 
 /**
- * Group roles. Soft-deleted groups contribute nothing (filtered in SQL).
+ * Group roles. Soft-deleted groups contribute nothing. With teams enabled,
+ * roles must be global or defined in the contributing group's organisation.
  *
  * @api
  */

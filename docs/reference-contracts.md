@@ -12,7 +12,8 @@ that enable Spatie teams. This page is the name and duty list for adopters.
 | `ActorResolverContract` | Returns the bound context; never reads request input |
 | `PermissionVocabularyContract` | `isPermission` / `all` over the product PermissionEnum |
 | `RoleCatalogContract` | `superAdminRoleName()` (today `'super-admin'`) |
-| `GroupRoleSourceContract` | `roleIdsFor` (instance + legacy unscoped + current-org groups) and `instanceRoleIdsFor` (is_instance only, for super-admin). Soft-deleted / expired memberships excluded. Permission rows for returned role ids load **in the current Spatie team** |
+| `GroupRoleSourceContract` | `roleIdsFor` (instance + legacy unscoped + current-org groups) and `instanceRoleIdsFor` (is_instance only, for super-admin). Excludes inactive memberships and deleted groups. With teams enabled, each group can contribute global roles and roles defined in its own organisation. The resolver loads permissions from the returned role IDs |
+| `GroupRoleWriteSourceContract` | Optional extension for custom sources and decorators. Provides all current group roles, scheduled group and instance roles, membership locks, and current reads for super-admin write checks |
 | `TeamContextContract` | `currentId` / `switchTo` (Spatie team id + cache clears). Products that enable teams set `permission.column_names.team_foreign_key` to `organisation_id` |
 | `TwoFactorPolicyContract` | Required / usable factor / any method enabled |
 | `TwoFactorResponderContract` | `enrol` / `unavailable` HTTP responses |
