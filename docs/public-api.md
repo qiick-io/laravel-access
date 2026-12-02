@@ -441,8 +441,23 @@ of `Groups\UserGroupPolicy` for the product model. See the
 for policy mapping, the organisation scope, and name validation.
 When resource grants are enabled, write group lifecycle, memberships and
 role assignments through `Groups\WriteResourceGroupAction`. The group
-builder guards lifecycle updates, and the membership and role relationships
-guard their pivot mutators. Read the relationships normally.
+builder guards lifecycle and boundary columns in updates, upserts and
+counter operations. Membership and role relationships
+guard their pivot mutators and direct pivot model saves and deletes.
+In the user model's `groups()` method return `UserGroup::groupsFor($this)`
+or call `groupsFor()` on the product's group subclass. Pass each actual reverse
+relation to `PerimeterConformanceService::assertGuardedUserGroupRelation()`
+in its conformance suite. The user-side relation supports reads and directs
+assignment writes to the group action.
+
+### Unsupported write paths
+
+Raw SQL and query-builder writes such as `DB::table()`, `toBase()` and
+`newPivotQuery()` run outside the Eloquent group guard. Use
+`WriteResourceGroupAction` for lifecycle and assignment changes. Include
+`user_groups`, `user_group_user` and `user_group_role` in the protected-table
+list passed to `ResourcePerimeterScanner` in product CI. The scanner flags
+table literals, raw query escapes and dynamic table calls for review.
 
 ## Error codes
 

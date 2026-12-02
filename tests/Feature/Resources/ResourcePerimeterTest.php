@@ -1100,6 +1100,141 @@ it('preserves Laravel timestamp touches on product group relations when resource
     expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:02');
 });
 
+it('guards reverse group assignments and detects the production relation in conformance', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = PerimeterRoleFixtureUser::query()->findOrFail(1);
+    $group = perimeterUserGroup();
+    $sibling = perimeterUserGroup(PERIMETER_SIBLING);
+    $member->groups()->attach($group->id, ['source' => 'fixture']);
+    config()->set('access.resource_grants.enabled', true);
+
+    $conformance = new PerimeterConformanceService;
+    $conformance->assertGuardedUserGroupRelation($member->groups());
+    $unguardedGroups = $member->belongsToMany(UserGroup::class, 'user_group_user', 'user_id', 'user_group_id');
+    expect(fn () => $conformance->assertGuardedUserGroupRelation($unguardedGroups))->toThrow(RuntimeException::class, 'Use UserGroup::groupsFor()')
+        ->and(fn () => $conformance->assertGuardedUserGroupRelation($group->roles()))->toThrow(RuntimeException::class, 'Use UserGroup::groupsFor()');
+
+    DB::transaction(function () use ($member, $group, $sibling): void {
+        app(ResourceRoleWriteContextService::class)->run($member, function () use ($member, $group, $sibling): void {
+            $groups = $member->groups();
+            expect(fn () => $groups->attach($sibling->id))->toThrow(LogicException::class, 'Use WriteResourceGroupAction')
+                ->and(fn () => $groups->sync([$sibling->id]))->toThrow(LogicException::class, 'Use WriteResourceGroupAction')
+                ->and(fn () => $groups->detach($group->id))->toThrow(LogicException::class, 'Use WriteResourceGroupAction')
+                ->and(fn () => $groups->updateExistingPivot($group->id, ['source' => 'other']))->toThrow(LogicException::class, 'Use WriteResourceGroupAction');
+        });
+    });
+
+    $storedGroup = $member->groups()->sole();
+    $productGroup = new class extends UserGroup {};
+    expect($storedGroup->is($group))->toBeTrue()
+        ->and($productGroup::groupsFor($member)->sole())->toBeInstanceOf($productGroup::class)
+        ->and($storedGroup->pivot->source)->toBe('fixture')
+        ->and($storedGroup->pivot->created_at)->not->toBeNull()
+        ->and($storedGroup->pivot->updated_at)->not->toBeNull();
+});
+
+it('guards group upserts that would change lifecycle or boundary columns', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $sibling = perimeterUserGroup(PERIMETER_SIBLING);
+    $sibling->delete();
+    config()->set('access.resource_grants.enabled', true);
+
+    $record = ['id' => $sibling->id, 'public_id' => $sibling->public_id, 'name' => 'Renamed group', 'deleted_at' => null];
+    $builder = UserGroup::query();
+    expect(fn () => $builder->upsert([$record], ['id'], ['deleted_at']))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->upsert([$record], ['id'], ['deleted_at' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->upsert([$record], ['id']))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->upsert($record, ['id']))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->upsert([$record], ['id'], ['organisation_id' => PERIMETER_ORGANISATION]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->upsert([$record], ['id'], ['is_instance' => true]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and($builder->upsert([], ['id'], ['deleted_at']))->toBe(0);
+
+    $builder->upsert([$record], ['id'], ['name']);
+    $stored = $sibling->fresh();
+    expect($stored->name)->toBe('Renamed group')
+        ->and($stored->trashed())->toBeTrue()
+        ->and($stored->organisation_id)->toBe(PERIMETER_SIBLING)
+        ->and($stored->is_instance)->toBeFalse();
+});
+
+it('guards group boundary updates through builders and model saves', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    config()->set('access.resource_grants.enabled', true);
+
+    expect(fn () => UserGroup::query()->whereKey($group->id)->update(['organisation_id' => PERIMETER_SIBLING]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::query()->whereKey($group->id)->update(['is_instance' => true]))->toThrow(LogicException::class, 'Use the guarded Access role action');
+
+    $group->organisation_id = PERIMETER_SIBLING;
+    expect(fn () => $group->save())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and($group->fresh()->organisation_id)->toBe(PERIMETER_ORGANISATION)
+        ->and($group->fresh()->is_instance)->toBeFalse();
+});
+
+it('guards group counter writes and their extra attributes', function (): void {
+    Schema::table('user_groups', static function (Blueprint $table): void {
+        $table->integer('counter')->default(0);
+    });
+    $group = perimeterUserGroup();
+    $group->delete();
+    config()->set('access.resource_grants.enabled', true);
+    $builder = UserGroup::withTrashed()->whereKey($group->id);
+
+    expect(fn () => $builder->increment('counter', 1, ['deleted_at' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->decrement('counter', 1, ['organisation_id' => PERIMETER_SIBLING]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->incrementEach(['counter' => 1], ['is_instance' => true]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->decrementEach(['counter' => 1], ['deleted_at' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->increment('is_instance'))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->decrement('is_instance'))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->incrementEach(['is_instance' => 1]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $builder->decrementEach(['is_instance' => 1]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $group->increment('counter', 1, ['deleted_at' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action');
+
+    expect($builder->increment('counter'))->toBe(1)->and($group->fresh()->counter)->toBe(1)
+        ->and($builder->decrement('counter'))->toBe(1)->and($group->fresh()->counter)->toBe(0)
+        ->and($builder->incrementEach(['counter' => 3]))->toBe(1)->and($group->fresh()->counter)->toBe(3);
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:00Z'));
+    expect($builder->decrementEach(['counter' => 1], ['description' => 'Updated count']))->toBe(1);
+
+    $group->refresh();
+    expect($group->trashed())->toBeTrue()
+        ->and($group->organisation_id)->toBe(PERIMETER_ORGANISATION)
+        ->and($group->is_instance)->toBeFalse()
+        ->and($group->counter)->toBe(2)
+        ->and($group->description)->toBe('Updated count')
+        ->and($group->updated_at->toDateTimeString())->toBe('2026-12-01 10:00:00');
+});
+
+it('guards direct pivot model persistence on both sides of group assignments', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    $member = SpatieUser::query()->findOrFail(1);
+    $role = perimeterFixtureRole('editor');
+    $membership = ['user_group_id' => $group->id, 'user_id' => $member->id];
+    expect($group->members()->newPivot($membership)->save())->toBeTrue();
+    config()->set('access.resource_grants.enabled', true);
+
+    $pivot = $group->members()->sole()->pivot;
+    $pivot->source = 'fixture';
+    $reverse = PerimeterRoleFixtureUser::query()->findOrFail(1)->groups();
+    expect(fn () => $group->members()->newPivot($membership)->save())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $pivot->saveQuietly())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $pivot->delete())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $group->roles()->newPivot(['user_group_id' => $group->id, 'role_id' => $role])->save())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $reverse->newPivot($membership)->save())->toThrow(LogicException::class, 'Use WriteResourceGroupAction')
+        ->and($group->members()->sole()->pivot->source)->toBeNull()
+        ->and($group->roles()->exists())->toBeFalse();
+
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once();
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $action->syncRoles($group, [$role], isProvisioning: true);
+    $action->removeMember($group, $member);
+    expect($group->roles()->sole()->getKey())->toBe($role)->and($group->members()->exists())->toBeFalse();
+});
+
 it('reserves deny in storage but refuses it at the write boundary and fails closed on a stored deny', function (): void {
     expect(fn () => createPerimeterGrant(effect: GrantEffectEnum::Deny))->toThrow(InvalidArgumentException::class);
     $grant = createPerimeterGrant();
