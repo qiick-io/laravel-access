@@ -344,6 +344,9 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
                     'expires_at' => $principal->expires_at?->toIso8601ZuluString(),
                     'deactivated_at' => $principal->deactivated_at?->toIso8601ZuluString(),
                     'deactivation_reason' => $principal->deactivation_reason?->value,
+                    'source' => $principal->source,
+                    'source_connection_public_id' => $principal->source_connection_public_id,
+                    'external_id' => $principal->external_id,
                     'metadata' => $principal->metadata === null ? null : json_encode($principal->metadata, JSON_THROW_ON_ERROR),
                     'created_at' => $principal->created_at?->toIso8601ZuluString(),
                 ];
@@ -398,6 +401,9 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         $principal->forceFill([
             'owner_principal_id' => null,
             'name' => $isSubject ? 'Erased user' : 'Erased owner',
+            'source' => null,
+            'source_connection_public_id' => null,
+            'external_id' => null,
             'metadata' => null,
             'deactivated_at' => $principal->deactivated_at ?? now(),
             'deactivation_reason' => $isSubject ? $reason : ($principal->deactivation_reason ?? $reason),

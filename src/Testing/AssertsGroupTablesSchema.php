@@ -59,6 +59,7 @@ final class AssertsGroupTablesSchema
             'organisation_id',
             'is_instance',
             'source',
+            'source_connection_public_id',
             'external_id',
             'created_at',
             'updated_at',
@@ -73,6 +74,7 @@ final class AssertsGroupTablesSchema
         $this->requireNotNullable('user_groups', 'is_instance');
         $this->requireNullable('user_groups', 'deleted_at');
         $this->requireNullable('user_groups', 'source');
+        $this->requireNullable('user_groups', 'source_connection_public_id');
         $this->requireNullable('user_groups', 'external_id');
         $this->requireUniqueCovering('user_groups', 'public_id');
         $this->requireGroupNameUniqueness();
@@ -83,21 +85,22 @@ final class AssertsGroupTablesSchema
 
     /**
      * AC-a: a group name is unique within its organisation and among the
-     * groups without one. The package indexes (organisation_key, name), where
-     * organisation_key is the organisation id or ''; a product without
-     * organisations (externa 1.x, its own tables) may keep a global unique
-     * name. Either way a rolled-back insert proves that two organisation-less
-     * groups cannot share a name: a unique (organisation_id, name) would pass
-     * the index check and still accept them, because NULLs are distinct.
+     * groups without one. The organisation key is the organisation id or ''.
+     * An additional global name index would disclose that a sibling tenant
+     * has claimed a name. The rolled-back insert proves the null boundary.
      */
     private function requireGroupNameUniqueness(): void
     {
         $uniqueColumnLists = $this->groupUniqueColumnLists();
 
-        if (! in_array(['organisation_key', 'name'], $uniqueColumnLists, true) && ! in_array(['name'], $uniqueColumnLists, true)) {
+        if (! in_array(['organisation_key', 'name'], $uniqueColumnLists, true)) {
             throw new RuntimeException(
-                'AC-a: expected a unique index on [user_groups.organisation_key,name] (or on [user_groups.name] in a product without organisations).',
+                'AC-a: expected a unique index on [user_groups.organisation_key,name].',
             );
+        }
+
+        if (in_array(['name'], $uniqueColumnLists, true)) {
+            throw new RuntimeException('AC-a: remove the global unique index on [user_groups.name].');
         }
 
         $this->probeRefusal(
@@ -109,18 +112,16 @@ final class AssertsGroupTablesSchema
 
     /**
      * An identity provider's group id (SCIM externalId, RFC 7643 §3.1) is
-     * unique per source within an organisation, so a sync can upsert by it.
-     * The package indexes (organisation_key, source, external_id); a product
-     * without organisations may index (source, external_id). A rolled-back
-     * insert proves the refusal inside one organisation.
+     * unique within its source connection and organisation. The probe uses
+     * the null connection slot to catch a generated key that leaves it null.
      */
     private function requireExternalIdUniqueness(): void
     {
         $uniqueColumnLists = $this->groupUniqueColumnLists();
 
-        if (! in_array(['organisation_key', 'source', 'external_id'], $uniqueColumnLists, true) && ! in_array(['source', 'external_id'], $uniqueColumnLists, true)) {
+        if (! in_array(['organisation_key', 'source', 'source_connection_key', 'external_id'], $uniqueColumnLists, true)) {
             throw new RuntimeException(
-                'AC17: expected a unique index on [user_groups.organisation_key,source,external_id] (or on [user_groups.source,external_id] in a product without organisations).',
+                'AC17: expected a unique index on [user_groups.organisation_key,source,source_connection_key,external_id].',
             );
         }
 

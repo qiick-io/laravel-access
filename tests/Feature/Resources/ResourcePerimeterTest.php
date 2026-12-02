@@ -17,6 +17,7 @@ use Illuminate\Foundation\Auth\User as LaravelUser;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
@@ -267,13 +268,18 @@ it('gives groups stable public identity and exposes scheduled member and role me
     $extendedGroup = new class extends UserGroup
     {
         protected $guarded = ['managed_field' => 'source'];
-    };
-    expect($strictGroup->getGuarded())->toBe(['*'])
-        ->and($extendedGroup->getGuarded())->toBe(['source', 'id', 'public_id', 'organisation_id', 'is_instance']);
-    $extendedGroup->mergeGuarded(['source', 'description']);
-    expect($extendedGroup->getGuarded())->toBe(['source', 'description', 'id', 'public_id', 'organisation_id', 'is_instance']);
 
-    foreach (['id', 'public_id', 'organisation_id', 'is_instance'] as $sensitive) {
+        protected $fillable = ['organisation_id', 'name', 'source_connection_public_id'];
+    };
+    $managed = ['id', 'public_id', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'deleted_at',
+        'organisation_key', 'source_connection_key', 'deletion_key'];
+    expect($strictGroup->getGuarded())->toBe(['*'])
+        ->and($extendedGroup->getGuarded())->toBe(['source', ...array_diff($managed, ['source'])])
+        ->and($extendedGroup->getFillable())->toBe(['name']);
+    $extendedGroup->mergeGuarded(['source', 'description']);
+    expect($extendedGroup->getGuarded())->toBe(['source', 'description', ...array_diff($managed, ['source'])]);
+
+    foreach ($managed as $sensitive) {
         expect($group->isFillable($sensitive))->toBeFalse()
             ->and($extendedGroup->isFillable($sensitive))->toBeFalse();
     }
@@ -297,8 +303,20 @@ it('gives groups stable public identity and exposes scheduled member and role me
     expect(fn () => $group->roles())->toThrow(LogicException::class, 'The configured Access role model is invalid.');
 });
 
+it('lists groups only in the selected organisation or installation boundary', function (): void {
+    $organisationGroup = perimeterUserGroup();
+    $installationGroup = perimeterUserGroup(null);
+    $instanceGroup = perimeterUserGroup(null, isInstance: true);
+    perimeterUserGroup(PERIMETER_SIBLING);
+    perimeterUserGroup()->delete();
+
+    expect(UserGroup::query()->forOrganisation(PERIMETER_ORGANISATION)->sole()->is($organisationGroup))->toBeTrue()
+        ->and(UserGroup::query()->forOrganisation(null)->orderBy('id')->pluck('id')->all())->toBe([$installationGroup->id, $instanceGroup->id]);
+});
+
 it('checks group authority again for enrollment, role sync and restoration', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
     $group = perimeterUserGroup();
     $member = SpatieUser::query()->findOrFail(1);
     $role = perimeterFixtureRole('editor');
@@ -810,7 +828,8 @@ it('requires a current web permission and matching team for every group policy e
     $sibling = perimeterUserGroup(PERIMETER_SIBLING);
     $permission = DB::table('permissions')->insertGetId(['name' => 'can-show-users', 'guard_name' => 'web']);
     $assignment = ['permission_id' => $permission, 'model_id' => 1, 'model_type' => $member->getMorphClass(), 'organisation_id' => PERIMETER_ORGANISATION];
-    DB::table('model_has_permissions')->insert($assignment);
+    DB::table('users')->insert(['id' => 2, 'name' => 'Fixture alternate actor']);
+    DB::table('model_has_permissions')->insert([$assignment, [...$assignment, 'model_id' => 2]]);
     $web = app(ActorResolverContract::class);
     $teams = app(TeamContextContract::class);
     $permissions = app(EffectivePermissionResolver::class);
@@ -843,6 +862,7 @@ it('requires a current web permission and matching team for every group policy e
         ->and($policy->forceDelete($member, $group))->toBeTrue()
         ->and($policy->abilities)->toBe(['viewAny', 'view', 'create', 'update', 'delete', 'restore', 'forceDelete'])
         ->and($policy->view(null, $group))->toBeFalse()
+        ->and($policy->viewAny(SpatieUser::query()->findOrFail(2)))->toBeFalse()
         ->and($policy->view($member, $sibling))->toBeFalse();
     $policy->hasProductPermission = false;
     expect($policy->view($member, $group))->toBeFalse();
@@ -874,6 +894,35 @@ it('requires a current web permission and matching team for every group policy e
         }
     };
     expect($defaultProductRules->view($member, $group))->toBeTrue();
+    $unboundWeb = Mockery::mock(ActorResolverContract::class, ['current' => new ActorContextData(ActorKindEnum::WebSession, null)]);
+    $unboundPolicy = new ($defaultProductRules::class)($permissions, $teams, $unboundWeb, $admin);
+    expect($unboundPolicy->view($member, $group))->toBeTrue();
+});
+
+it('rechecks C30 for the registered group policy after an instance administrator loses the role', function (): void {
+    $member = SpatieUser::query()->findOrFail(1);
+    configurePerimeterRoleContext(null, $member);
+    $group = perimeterUserGroup(null, isInstance: true);
+    $role = perimeterFixtureRole('super-admin', null);
+    $permission = DB::table('permissions')->insertGetId(['name' => 'can-show-users', 'guard_name' => 'web']);
+    $subject = ['model_id' => 1, 'model_type' => $member->getMorphClass()];
+    DB::table('model_has_roles')->insert([...$subject, 'role_id' => $role, 'organisation_id' => PERIMETER_ORGANISATION]);
+    DB::table('model_has_permissions')->insert([...$subject, 'permission_id' => $permission, 'organisation_id' => null]);
+    $policy = new class(app(EffectivePermissionResolver::class), app(TeamContextContract::class), app(ActorResolverContract::class), app(SuperAdminGuard::class)) extends UserGroupPolicy
+    {
+        protected function permissionFor(string $ability): string
+        {
+            return 'can-show-users';
+        }
+    };
+    app()->instance($policy::class, $policy);
+    Gate::policy(UserGroup::class, $policy::class);
+    $gate = Gate::forUser($member);
+
+    expect($gate->allows('view', $group))->toBeTrue();
+    DB::table('model_has_roles')->where('role_id', $role)->delete();
+    expect($gate->allows('view', $group))->toBeFalse()
+        ->and($gate->allows('view', perimeterUserGroup(null)))->toBeTrue();
 });
 
 it('boots only with every required product adapter and protected configured models', function (): void {
@@ -955,6 +1004,100 @@ it('registers role identity and refuses out-of-context lifecycle changes when en
     Log::shouldHaveReceived('warning')->with('A resource role changed outside its guarded transaction.')->twice();
     $unrelated = new class extends Model {};
     event('eloquent.deleting: '.$unrelated::class, [$unrelated]);
+});
+
+it('allows a group lifecycle change only for the locked group held by the action', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    $sibling = perimeterUserGroup(PERIMETER_SIBLING);
+    $group->delete();
+    $sibling->delete();
+    config()->set('access.resource_grants.enabled', true);
+
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once()->with(Mockery::type(UserGroup::class), 'group-restore', null, [], null, null);
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $explicitBuilder = $group->newEloquentBuilder($group->getConnection()->query())->whereKey($group->id);
+
+    $group->deleted_at = null;
+    expect(fn () => $group->save())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $group->saveQuietly())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $explicitBuilder->update(['deleted_at' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->restore())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->update(['user_groups.DELETED_AT' => null]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => UserGroup::withTrashed()->whereKey($sibling->id)->forceDelete())->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(fn () => $action->restore($sibling, isProvisioning: true))->toThrow(LogicException::class, 'outside the authorized boundary');
+
+    $group->refresh();
+    $group->name = 'Renamed group';
+    expect($group->save())->toBeTrue()
+        ->and($group->trashed())->toBeTrue()
+        ->and($sibling->fresh()->trashed())->toBeTrue();
+
+    $action->restore($group, isProvisioning: true);
+    expect($group->fresh()->trashed())->toBeFalse()
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'group', $group->id))->toBe(1);
+    $action->forceDelete($group);
+    expect(UserGroup::withTrashed()->find($group->id))->toBeNull()
+        ->and($sibling->fresh()->trashed())->toBeTrue();
+});
+
+it('guards raw group pivot writes even when a caller opens a transaction', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    $group = perimeterUserGroup();
+    $member = SpatieUser::query()->findOrFail(1);
+    $role = perimeterFixtureRole('editor');
+
+    DB::transaction(function () use ($group, $member, $role): void {
+        foreach (['members' => $member->getKey(), 'roles' => $role] as $relationName => $relatedKey) {
+            $relation = $group->{$relationName}();
+            expect(fn () => $relation->attach($relatedKey))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->sync([$relatedKey]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->sync([]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->detach($relatedKey))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and(fn () => $relation->updateExistingPivot($relatedKey, ['updated_at' => now()]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+                ->and($relation->exists())->toBeFalse();
+        }
+    });
+
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->times(4);
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $action->addMember($group, $member, isProvisioning: true);
+    $action->addMember($group, $member, expiresAt: new DateTimeImmutable('2099-01-01T00:00:00Z'), isProvisioning: true);
+    $action->syncRoles($group, [$role], isProvisioning: true);
+
+    expect($group->members()->sole()->pivot->expires_at)->toBe('2099-01-01 00:00:00')
+        ->and($group->roles()->sole()->getKey())->toBe($role);
+    $action->syncRoles($group, [], isProvisioning: true);
+    expect($group->roles()->exists())->toBeFalse();
+});
+
+it('preserves Laravel timestamp touches on product group relations when resource grants are disabled', function (): void {
+    Schema::table('roles', static function (Blueprint $table): void {
+        $table->timestamps();
+    });
+    $group = perimeterUserGroup()->setTouchedRelations(['roles']);
+    $roles = $group->roles();
+    $firstRole = perimeterFixtureRole('editor');
+    $secondRole = perimeterFixtureRole('viewer');
+    $updatedAt = static fn (int $role): mixed => DB::table('roles')->where('id', $role)->value('updated_at');
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:00Z'));
+    $roles->attach($firstRole);
+    $roles->attach($secondRole, touch: false);
+    expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:00')->and($updatedAt($secondRole))->toBeNull();
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:01Z'));
+    $roles->updateExistingPivot($secondRole, ['updated_at' => now()]);
+    expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:01')->and($updatedAt($secondRole))->toBe('2026-12-01 10:00:01');
+
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:02Z'));
+    $roles->detach($secondRole);
+    expect($updatedAt($firstRole))->toBe('2026-12-01 10:00:02');
 });
 
 it('reserves deny in storage but refuses it at the write boundary and fails closed on a stored deny', function (): void {

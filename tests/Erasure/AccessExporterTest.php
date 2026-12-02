@@ -27,6 +27,9 @@ function seedExportSubject(): array
     $directory = app(PrincipalDirectory::class);
     $member = $directory->forMember($user, $organisationId);
     $owned = $directory->createService('agent', $organisationId, 'Subject agent', $member, metadata: ['purpose' => 'reports']);
+    DB::table('principals')->where('id', $owned->id)->update([
+        'source' => 'scim', 'source_connection_public_id' => '01000000-0000-7000-8000-000000000003', 'external_id' => 'provider-agent',
+    ]);
     // Owned and created by the person: reported once, as owned.
     $directory->createService('agent', $organisationId, 'Owned and created', $member, createdBy: $user);
     $created = $directory->createService('service', $organisationId, 'Created service', createdBy: $user);
@@ -91,6 +94,9 @@ it('exports every store the eraser writes, as observed JSON rows keyed by public
             'expires_at' => null,
             'deactivated_at' => null,
             'deactivation_reason' => null,
+            'source' => 'scim',
+            'source_connection_public_id' => '01000000-0000-7000-8000-000000000003',
+            'external_id' => 'provider-agent',
             'metadata' => '{"purpose":"reports"}',
             'created_at' => '2026-11-30T10:00:00Z',
         ])
