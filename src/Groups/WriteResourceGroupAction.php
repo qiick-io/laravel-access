@@ -165,6 +165,14 @@ final readonly class WriteResourceGroupAction
                 if ($before !== $after) {
                     if ($newMember === null) {
                         ResourceEpochService::advance($connection, $storedGroup->organisation_id, 'group', $storedGroup->id);
+                    } elseif ($storedGroup->is_instance) {
+                        $memberIdentity = $newMember->getAuthIdentifier();
+
+                        if (! is_int($memberIdentity) && ! is_string($memberIdentity)) {
+                            throw new LogicException('An instance membership needs a persisted user identifier.');
+                        }
+
+                        ResourceEpochService::advance($connection, null, 'instance-member', $memberIdentity);
                     } else {
                         ResourceEpochService::advanceForUser($connection, $storedGroup->organisation_id, $newMember);
                     }

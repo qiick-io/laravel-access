@@ -72,11 +72,12 @@ them. Products run the same kit against their own production inventory.
 
 `tests/Feature/Resources/RedTeamPerimeterTest.php` checks that the protected
 builder refuses joined and raw hydration, that the scanner flags aliased
-and interpolated SQL, and that read permissions cannot authorize bulk
-writes. Its transaction cases cover unrelated tenant and subject writes,
-idempotent membership, reuse of the freshness connection, and a required
-retry after committed revocation. The scale cases exercise distinct grants
-and sparse equality, nested-prefix and mixed keyset pages.
+and interpolated SQL, and that read permissions cannot authorize bulk writes
+through Eloquent or its base query. Its transaction cases cover unrelated
+tenant and subject writes, instance-group dependencies, idempotent membership,
+freshness connection recovery, and a required retry after committed revocation.
+The scale cases exercise distinct grants and sparse equality, prefix and ordinal
+lookups in mixed keyset pages.
 
 The package delegation tests cover ordinary grant creation and replacement,
 group enrollment and restore, role changes and principal activation with

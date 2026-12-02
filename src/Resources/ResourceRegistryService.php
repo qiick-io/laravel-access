@@ -122,7 +122,7 @@ final class ResourceRegistryService
 
         foreach ($resource->attributes as $name => $attribute) {
             self::assertName($name);
-            self::assertIdentifiers([$attribute->column]);
+            self::assertIdentifiers([$attribute->column, $attribute->pageIndexName]);
 
             if (array_key_exists($name, $resource->scopes)
                 || in_array($name, ['access.true', 'access.role-binding', 'access.any-of'], true)
@@ -145,6 +145,11 @@ final class ResourceRegistryService
 
             if ($attribute->relation !== null) {
                 $this->assertRelation($attribute->relation, $resource);
+            }
+
+            if ($attribute->pageIndexName !== null && ($attribute->relation !== null || $attribute->compiler !== null
+                || array_intersect(['equals', 'at_most', 'at_least'], $attribute->operators) === [])) {
+                throw new InvalidArgumentException('A page index requires a direct built-in equality or ordinal attribute.');
             }
         }
 

@@ -152,12 +152,7 @@ final class ResourcePredicateService
         $actual = $grammar->wrap($column);
         $connection = $query->getConnection();
         $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
-        $collation = match ($driver) {
-            'mysql' => 'utf8mb4_0900_bin',
-            'mariadb' => 'utf8mb4_nopad_bin',
-            'pgsql' => '"C"',
-            default => 'BINARY',
-        };
+        $collation = self::exactCollation($driver);
         $actualExact = $attribute->operandType === 'text' ? "{$actual} COLLATE {$collation}" : $actual;
         $length = $driver === 'sqlite' ? 'length' : 'char_length';
         $prefix = "substr({$actual}, 1, {$length}({$value})) COLLATE {$collation} = {$value} AND substr({$actual}, {$length}({$value}) + 1, 1) = '/'";
@@ -189,6 +184,21 @@ final class ResourcePredicateService
             'contains' => $contains,
             default => '1 = 0',
         }));
+    }
+
+    public static function exactText(Builder $query, string $column, string $driver): string
+    {
+        return $query->getGrammar()->wrap($column).' COLLATE '.self::exactCollation($driver);
+    }
+
+    public static function exactCollation(string $driver): string
+    {
+        return match ($driver) {
+            'mysql' => 'utf8mb4_0900_bin',
+            'mariadb' => 'utf8mb4_nopad_bin',
+            'pgsql' => '"C"',
+            default => 'BINARY',
+        };
     }
 
     private function ordinal(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void

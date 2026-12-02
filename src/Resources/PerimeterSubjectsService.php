@@ -7,6 +7,7 @@ namespace Qiick\Access\Resources;
 use DateTimeZone;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Data\PerimeterActorData;
@@ -81,24 +82,43 @@ final readonly class PerimeterSubjectsService
      *
      * @param  list<string>  $principals
      * @param  list<int|string|null>  $users
-     * @return list<string>
+     * @return array<string, list<string>>
      */
     public function epochSubjects(Connection $database, PerimeterActorData $actor, array $principals, array $users, string $instant): array
     {
         $groups = $database->table('user_group_user as access_membership')
             ->join('user_groups as member_groups', 'member_groups.id', '=', 'access_membership.user_group_id')
-            ->whereIn('access_membership.user_id', $users)->where('member_groups.organisation_id', $actor->organisationId)
+            ->whereIn('access_membership.user_id', $users)
+            ->where(function (Builder $boundary) use ($actor): void {
+                $boundary->where('member_groups.organisation_id', $actor->organisationId)
+                    ->orWhere(static function (Builder $instance): void {
+                        $instance->whereNull('member_groups.organisation_id')->where('member_groups.is_instance', true);
+                    });
+            })
             ->where(fn (Builder $starts): Builder => $starts->whereNull('access_membership.starts_at')->orWhere('access_membership.starts_at', '<=', $instant))
             ->where(fn (Builder $expires): Builder => $expires->whereNull('access_membership.expires_at')->orWhere('access_membership.expires_at', '>', $instant))
             ->select('member_groups.id');
         $roles = $this->roleMemberships($database, $actor, $users, $groups, $instant);
+        // A membership can be added after this snapshot has acquired its group list.
+        $subjects = ['instance' => $this->epochKeys('instance-member', $users)];
 
-        return [
+        /** @var Collection<int|string, string|null> $groupBoundaries */
+        $groupBoundaries = (clone $groups)->select(['member_groups.organisation_id', 'member_groups.id'])
+            ->useWritePdo()->pluck('member_groups.organisation_id', 'member_groups.id');
+
+        foreach ($groupBoundaries as $group => $boundary) {
+            $subjects[$boundary ?? 'instance'][] = ResourceEpochService::subject('group', $group);
+        }
+
+        $boundary = $actor->organisationId ?? 'instance';
+        $subjects[$boundary] = [
+            ...($subjects[$boundary] ?? []),
             ...$this->epochKeys('principal', $principals),
-            ...$this->epochKeys('group', $groups->useWritePdo()->pluck('member_groups.id')),
             ...$this->epochKeys('role', $roles->useWritePdo()->pluck('access_roles.id')),
             ...$this->epochKeys('audience', array_intersect([...$actor->audiences, ...$actor->ownerAudiences], $this->registry->audiences)),
         ];
+
+        return $subjects;
     }
 
     /** @param  list<int|string|null>  $users */

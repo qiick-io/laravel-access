@@ -187,22 +187,32 @@ to pseudonymous audit references.
 list, search and export, plus record and field queries. Use
 `orderedKeys()` for a keyset page. For sparse equality policies, register
 `ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
-index on the tenant, attribute and record columns. Use a typed column whose
-equality collation matches its operand.
+index on the tenant, attribute and record columns. `ResourceAttributeData::pageIndexName`
+names that index directly on each built-in equality or ordinal attribute.
+Ordinal bounds expand over the registered finite `order` to look up covered
+values. Use typed columns whose equality collation matches their operands.
 
 For sparse paths, register `pagePrefixAttribute`, `pagePrefixRelation` and
 `pagePrefixIndexName`. The relation contains each record's complete path
 and every ancestor obtained by removing whole path segments. Its
 `scopeColumn` contains the exact prefix. Index the boundary, prefix and
 record columns together and maintain the relation in the same transaction
-as the resource path. Equality and prefix anchors drive separate indexed
-lookups. Branches without either registered anchor use the ordered resource
-index. The final perimeter checks the actual resource and deduplicates
-authorized keys before applying the page limit.
+as the resource path. For types with page indexes, a direct prefix attribute
+can also use a binary-collated index on the resource table's boundary, path
+and record columns. That index supports the range between the least active
+prefix and the greatest prefix
+upper bound, without a separate ancestor registration. Prefer the ancestor
+relation when active prefixes span a broad range of unrelated paths. Each
+anchor has its own lookup. Branches with no usable anchor use the ordered
+resource index, so a custom predicate or an unindexed column has a data-dependent
+cost. The final perimeter checks the actual resource and deduplicates authorized
+keys before applying the page limit.
 
 Authorization SQL uses the current transaction connection. A reusable,
 nonlocking primary connection compares committed epochs for the reader's
-boundary and dependency subjects with the transaction snapshot. A
+boundary and dependency subjects with the transaction snapshot. The probe
+reconnects if its connection drops. Instance-group membership and role changes
+are checked for affected readers across tenant boundaries. A
 relevant change raises SQLSTATE `40001`. Retry the whole transaction to
 see the new policy. An unrelated subject or tenant leaves that snapshot
 valid. Reads leave the global write mutex unchanged. Use
@@ -211,6 +221,7 @@ valid. Reads leave the global write mutex unchanged. Use
 restoration fails closed. Product queue payloads carry public record IDs.
 Use separately authorized SQL relations to compose joins, unions and
 subquery projections. A protected model builder refuses raw `getQuery()`.
+Its `toBase()` query supports reads and refuses mutations.
 Registered write adapters check the existing relation and pass a single
 typed SQL candidate to `allowsProspective()` in the same write transaction.
 Use role-write guards on subject models and `SyncResourceRolesAction` for

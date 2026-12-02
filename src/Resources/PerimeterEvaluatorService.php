@@ -13,6 +13,7 @@ use Qiick\Access\Contracts\PerimeterActorResolverContract;
 use Qiick\Access\Data\PerimeterActorData;
 use Qiick\Access\Data\PerimeterConstraintData;
 use Qiick\Access\Data\PerimeterRequestData;
+use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
 use Qiick\Access\SuperAdminMutex;
@@ -24,6 +25,8 @@ use RuntimeException;
  */
 final readonly class PerimeterEvaluatorService
 {
+    private const string PAGE_GRANTS = 'access_page_grants';
+
     public function __construct(
         private DatabaseManager $database,
         private ResourceRegistryService $registry,
@@ -86,9 +89,12 @@ final readonly class PerimeterEvaluatorService
         }
 
         $grantCandidates = null;
-        $records = $this->build($request, observeActorGrants: static function (Builder $grants) use (&$grantCandidates): void {
+        $hasPageIndex = $resource->pageIndexAttribute !== null || $resource->pagePrefixAttribute !== null
+            || array_any($resource->attributes, static fn (ResourceAttributeData $attribute): bool => $attribute->pageIndexName !== null);
+        $observe = $hasPageIndex ? static function (Builder $grants) use (&$grantCandidates): void {
             $grantCandidates = $grants;
-        });
+        } : null;
+        $records = $this->build($request, observeActorGrants: $observe);
         $candidate = ResourcePredicateService::RECORDS;
         $key = "{$candidate}.{$resource->recordColumn}";
         $driver = $this->database->connection()->getDriverName();
@@ -97,8 +103,15 @@ final readonly class PerimeterEvaluatorService
             $records->where($key, '>', $after);
         }
 
-        if ($grantCandidates !== null && ($resource->pageIndexAttribute !== null || $resource->pagePrefixAttribute !== null)) {
-            $page = $this->indexedPage($records, $grantCandidates, $resource, $key, $pageSize, $driver);
+        if ($grantCandidates !== null) {
+            $page = $this->indexedPage($records, $resource, $request->organisationId, $after, $key, $pageSize, $driver);
+            // Share the live grant ids across all candidate lookups in this statement.
+            $grammar = $page->getGrammar();
+            $grantTable = $grammar->wrapTable(self::PAGE_GRANTS);
+            $pageTable = $grammar->wrapTable('access_page');
+            $statement = new RegisteredSqlExpression("(with {$grantTable} as ({$grantCandidates->toSql()}) {$page->toSql()}) as {$pageTable}");
+            $page = $records->newQuery()->from($statement)
+                ->addBinding([...$grantCandidates->getBindings(), ...$page->getBindings()], 'from')->orderBy('record_key');
         } else {
             $page = $this->limitPage($records, $key, $pageSize, $driver);
         }
@@ -112,56 +125,232 @@ final readonly class PerimeterEvaluatorService
      * index path. Otherwise a term-driven join selects only indexed values.
      * The choice and both authorization predicates share one SQL snapshot.
      */
-    private function indexedPage(Builder $records, Builder $grants, ResourceTypeData $resource, string $key, int $size, string $driver): Builder
+    private function indexedPage(Builder $records, ResourceTypeData $resource, ?string $boundary, int|string|null $after, string $key, int $size, string $driver): Builder
     {
         $database = $records->getConnection();
-        $active = $grants->select(ResourcePredicateService::GRANTS.'.id')->where(ResourcePredicateService::GRANTS.'.effect', 'allow');
+        $grantIds = $database->table(self::PAGE_GRANTS)->select('id')->where('effect', 'allow');
         $unanchored = $database->table('resource_grant_terms as access_branch')->selectRaw('1')
-            ->whereIn('access_branch.grant_id', $active);
+            ->whereIn('access_branch.grant_id', $grantIds);
         $branches = $records->newQuery();
 
-        foreach ([
-            'equals' => [$resource->pageIndexAttribute, null, $resource->pageIndexName],
-            'prefix' => [$resource->pagePrefixAttribute, $resource->pagePrefixRelation, $resource->pagePrefixIndexName],
-        ] as $operator => [$name, $relation, $indexName]) {
-            if ($name === null) {
+        foreach ($resource->attributes as $name => $attribute) {
+            if ($attribute->relation !== null || $attribute->compiler !== null) {
                 continue;
             }
 
-            $attribute = $resource->attributes[$name];
-            $anchors = $database->table('resource_grant_terms as access_anchor')->where('access_anchor.constraint_name', $name)
-                ->where('access_anchor.constraint_version', $attribute->version)->where('access_anchor.operator', $operator)
-                ->where('access_anchor.operand_type', $attribute->operandType);
-            $unanchored->whereNotExists((clone $anchors)->whereColumn('access_anchor.grant_id', 'access_branch.grant_id')
-                ->whereColumn('access_anchor.branch', 'access_branch.branch'));
-            $operand = "access_anchor.value_{$attribute->operandType}";
-            $values = $anchors->whereIn('access_anchor.grant_id', $active)->select("{$operand} as operand")->distinct();
+            $operators = array_intersect(['at_most', 'at_least', 'prefix'], $attribute->operators);
 
-            if ($resource->pagePrefixAttribute === null) {
-                // Equality-only registrations use the ordered scan when a
-                // branch has no registered index. It can stop at the limit
-                // without sorting every match of a dense equality operand.
-                $values->whereNotExists($unanchored);
+            if ($name === $resource->pageIndexAttribute || $attribute->pageIndexName !== null) {
+                $operators = [...$operators, ...array_intersect(['equals'], $attribute->operators)];
             }
 
-            $indexed = $this->indexLookup(clone $records, $resource, $values, $attribute->column, $relation, $indexName, $driver);
-            $branch = $records->newQuery()->fromSub($this->limitPage($indexed, $key, $size, $driver, isTermDriven: true), 'access_indexed_page');
+            foreach ($operators as $operator) {
+                $anchors = $database->table('resource_grant_terms as access_anchor')->where('access_anchor.constraint_name', $name)
+                    ->where('access_anchor.constraint_version', $attribute->version)->where('access_anchor.operator', $operator)
+                    ->where('access_anchor.operand_type', $attribute->operandType);
+                $unanchored->whereNotExists((clone $anchors)->whereColumn('access_anchor.grant_id', 'access_branch.grant_id')
+                    ->whereColumn('access_anchor.branch', 'access_branch.branch'));
+                $operand = "access_anchor.value_{$attribute->operandType}";
+                $values = $anchors->whereIn('access_anchor.grant_id', $grantIds)->select("{$operand} as operand")->distinct();
+                $relation = $name === $resource->pagePrefixAttribute && $operator === 'prefix' ? $resource->pagePrefixRelation : null;
+                $indexName = $relation !== null ? $resource->pagePrefixIndexName
+                    : ($attribute->pageIndexName ?? ($name === $resource->pageIndexAttribute ? $resource->pageIndexName : null));
 
-            if ($branches->from === null) {
-                $branches = $branch;
-            } else {
-                $branches->union($branch);
+                if ($operator === 'prefix' && $relation === null) {
+                    $prefix = $this->prefixRange(clone $records, $resource, $boundary, $after, $values, $attribute->column, $driver);
+                    $pages = [$driver === 'pgsql' ? $prefix->limit($size) : $this->limitPage($prefix, $key, $size, $driver, isTermDriven: $driver === 'mariadb')];
+                } elseif ($driver === 'pgsql' && $relation === null) {
+                    if ($operator !== 'equals') {
+                        $values = $this->ordinalValues($values, $attribute, $operator);
+                    }
+
+                    $pages = [$this->lateralPage($records, $resource, $values, $attribute->column, $boundary, $after, $size)];
+                } elseif ($relation !== null) {
+                    $indexed = $this->indexLookup(clone $records, $resource, $values, $attribute->column, $relation, $indexName, $driver);
+                    $pages = [$this->limitPage($indexed, $key, $size, $driver, isTermDriven: true)];
+                } elseif ($operator === 'equals') {
+                    $pages = $this->equalityPages($records, $resource, $values, $attribute->column, $indexName, $key, $size, $driver);
+                } else {
+                    $indexed = $this->indexLookup(clone $records, $resource, $this->ordinalValues($values, $attribute, $operator), $attribute->column, null, $indexName, $driver);
+                    $pages = [$this->limitPage($indexed, $key, $size, $driver, isTermDriven: true)];
+                }
+
+                foreach ($pages as $page) {
+                    $branch = $records->newQuery()->fromSub($page, 'access_indexed_page');
+
+                    if ($branches->from === null) {
+                        $branches = $branch;
+                    } else {
+                        $branches->union($branch);
+                    }
+                }
             }
         }
 
         // Check the uncorrelated fallback once before touching the ordinary
         // candidate index, including on SQLite where predicate order matters.
         $ordinaryGate = $records->newQuery()->whereExists($unanchored);
-        $records->wheres = [...$ordinaryGate->wheres, ...$records->wheres];
-        $records->setBindings([...$ordinaryGate->getRawBindings()['where'], ...$records->getRawBindings()['where']], 'where');
+        $this->prependFilters($records, $ordinaryGate);
         $branches->union($records->newQuery()->fromSub($this->limitPage($records, $key, $size, $driver), 'access_ordinary_page'));
 
-        return $records->newQuery()->fromSub($branches, 'access_page')->orderBy('record_key')->limit($size);
+        return $records->newQuery()->fromSub($branches, 'access_page_candidates')->orderBy('record_key')->limit($size);
+    }
+
+    /** A single equality value can stream keys from the composite index without sorting dense matches.
+     *
+     * @return list<Builder>
+     */
+    private function equalityPages(Builder $records, ResourceTypeData $resource, Builder $values, string $column, ?string $indexName, string $key, int $size, string $driver): array
+    {
+        $multiple = $records->newQuery()->fromSub($values, 'access_multiple_values')->selectRaw('1')->offset(1)->limit(1);
+        $attribute = ResourcePredicateService::RECORDS.'.'.$column;
+        $single = (clone $records)->orderBy($attribute);
+
+        if ($driver === 'mariadb' && $indexName !== null) {
+            // With a scalar operand and ORDER BY, MariaDB can prefer a dense primary-key scan.
+            $single->forceIndex($indexName);
+        }
+
+        $filter = $records->newQuery()->where($attribute, '=', (clone $values)->limit(1))
+            ->whereNotExists($multiple);
+        $this->prependFilters($single, $filter);
+        $activeValues = $records->newQuery()->fromSub($values, 'access_operands')->select('operand')->whereExists($multiple);
+        $indexed = $this->indexLookup(clone $records, $resource, $activeValues, $column, null, $indexName, $driver);
+
+        return [$this->limitPage($single, $key, $size, $driver), $this->limitPage($indexed, $key, $size, $driver, isTermDriven: true)];
+    }
+
+    /** Stream each value in index order and authorize each key before counting it toward the limit. */
+    private function lateralPage(Builder $records, ResourceTypeData $resource, Builder $values, string $column, ?string $boundary, int|string|null $after, int $size): Builder
+    {
+        $candidate = ResourcePredicateService::RECORDS;
+        $attribute = "{$candidate}.{$column}";
+        $key = "{$candidate}.{$resource->recordColumn}";
+        // Keep the ordered lookup separate from authorization, even when the planner underestimates matches.
+        $lookup = $records->newQuery()->from("{$resource->table} as {$candidate}")
+            ->whereColumn($attribute, '>=', 'access_page_values.operand')->whereColumn($attribute, '<=', 'access_page_values.operand')
+            ->select(["{$key} as record_key", "{$attribute} as operand"])->orderBy($attribute)->orderBy($key)->offset(0);
+
+        if ($resource->organisationColumn !== null) {
+            $lookup->where("{$candidate}.{$resource->organisationColumn}", $boundary);
+        }
+
+        if ($after !== null) {
+            $lookup->where($key, '>', $after);
+        }
+
+        $perValue = $this->proveLookup($records, $lookup, $key)->orderBy('access_lookup.operand')->orderBy('access_lookup.record_key')->limit($size);
+
+        return $records->newQuery()->fromSub($values, 'access_page_values')
+            ->joinLateral($perValue, 'access_value_page')
+            ->select('access_value_page.record_key')->distinct()->orderBy('record_key')->limit($size);
+    }
+
+    /** The correlated limit prevents PostgreSQL from sorting all authorized rows before applying the page limit. */
+    private function proveLookup(Builder $records, Builder $lookup, string $key): Builder
+    {
+        $proof = (clone $records)->whereColumn($key, 'access_lookup.record_key')->select(new RegisteredSqlExpression('1'))->limit(1);
+
+        return $records->newQuery()->fromSub($lookup, 'access_lookup')->joinLateral($proof, 'access_proof')->select('access_lookup.record_key');
+    }
+
+    /** Convert a finite ordinal bound into the candidate values it covers. */
+    private function ordinalValues(Builder $values, ResourceAttributeData $attribute, string $operator): Builder
+    {
+        $levels = $operator === 'at_most' ? $attribute->order : array_reverse($attribute->order);
+        $ranked = $values->newQuery()->selectRaw('? as operand', [$levels[0]]);
+
+        foreach (array_slice($levels, 1) as $level) {
+            $ranked->unionAll($values->newQuery()->selectRaw('?', [$level]));
+        }
+
+        return $values->crossJoinSub($ranked, 'access_levels')->select('access_levels.operand')->where(function (Builder $bounds) use ($levels): void {
+            foreach ($levels as $rank => $level) {
+                $bounds->orWhere(fn (Builder $bound): Builder => $bound->where('access_levels.operand', $level)
+                    ->whereIn('access_anchor.value_text', array_slice($levels, $rank)));
+            }
+        });
+    }
+
+    /** The byte range covers the exact path and all slash descendants. Final SQL proves the actual prefix. */
+    private function prefixRange(Builder $records, ResourceTypeData $resource, ?string $boundary, int|string|null $after, Builder $values, string $column, string $driver): Builder
+    {
+        $actual = ResourcePredicateService::RECORDS.'.'.$column;
+        $operand = ResourcePredicateService::exactText($records, 'access_anchor.value_text', $driver);
+        $isMysqlFamily = in_array($driver, ['mysql', 'mariadb'], true);
+        $successor = $isMysqlFamily ? "concat({$operand}, '0')" : "{$operand} || '0'";
+        $bounds = $values->distinct(false);
+        $lower = (clone $bounds)->select(new RegisteredSqlExpression("min({$operand})"));
+        $upper = $bounds->select(new RegisteredSqlExpression("max({$successor})"));
+        $filters = $records->newQuery();
+
+        if ($isMysqlFamily) {
+            // Collate the scalar bounds so the resource column remains indexable.
+            $qualified = $records->getGrammar()->wrap($actual);
+            $collation = ResourcePredicateService::exactCollation($driver);
+            $filters->whereRaw(new RegisteredSqlExpression("{$qualified} >= (({$lower->toSql()}) COLLATE {$collation})"), $lower->getBindings())
+                ->whereRaw(new RegisteredSqlExpression("{$qualified} < (({$upper->toSql()}) COLLATE {$collation})"), $upper->getBindings());
+
+        } else {
+            $qualified = new RegisteredSqlExpression(ResourcePredicateService::exactText($records, $actual, $driver));
+            $filters->where($qualified, '>=', $lower)->where($qualified, '<', $upper);
+        }
+
+        if (in_array($driver, ['mariadb', 'pgsql'], true)) {
+            // Materialize the covering range before ORDER BY encourages a primary-key scan.
+            $candidate = ResourcePredicateService::RECORDS;
+            $key = "{$candidate}.{$resource->recordColumn}";
+            $table = "{$resource->table} as {$candidate}";
+            $range = $filters->from($table)->select("{$key} as record_key")->distinct();
+
+            if ($resource->organisationColumn !== null) {
+                $range->where("{$candidate}.{$resource->organisationColumn}", $boundary);
+            }
+
+            if ($after !== null) {
+                $range->where($key, '>', $after);
+            }
+
+            if ($driver === 'pgsql') {
+                return $this->proveLookup($records, $range->orderBy('record_key'), $key)->orderBy('access_lookup.record_key');
+            }
+
+            $this->excludeDisjointPrefixRange($range, $resource, $boundary, $actual, $lower, $upper);
+
+            return $records->fromSub($range, 'access_path_range')->join($table, $key, '=', 'access_path_range.record_key');
+        }
+
+        $this->prependFilters($records, $filters);
+
+        return $records;
+    }
+
+    /** Index endpoints let MariaDB skip its covering index scan for a disjoint prefix range. */
+    private function excludeDisjointPrefixRange(Builder $range, ResourceTypeData $resource, ?string $boundary, string $actual, Builder $lower, Builder $upper): void
+    {
+        $candidate = ResourcePredicateService::RECORDS;
+        $endpoints = $range->newQuery()->from("{$resource->table} as {$candidate}")->whereNotNull($actual);
+
+        if ($resource->organisationColumn !== null) {
+            $endpoints->where("{$candidate}.{$resource->organisationColumn}", $boundary);
+        }
+
+        $columnSql = $range->getGrammar()->wrap($actual);
+        $collation = ResourcePredicateService::exactCollation('mariadb');
+        $first = (clone $endpoints)->select($actual)->orderBy($actual)->limit(1);
+        $last = $endpoints->select($actual)->orderByDesc($actual)->limit(1);
+        $native = (clone $first)->select(new RegisteredSqlExpression("collation({$columnSql})"));
+        $gate = $range->newQuery()->whereRaw(new RegisteredSqlExpression(
+            "(({$native->toSql()}) <> ? or ((({$last->toSql()}) collate {$collation}) >= ({$lower->toSql()}) and (({$first->toSql()}) collate {$collation}) < ({$upper->toSql()})))",
+        ), [...$native->getBindings(), $collation, ...$last->getBindings(), ...$lower->getBindings(), ...$first->getBindings(), ...$upper->getBindings()]);
+        $this->prependFilters($range, $gate);
+    }
+
+    /** Put cheap candidate filters ahead of the complete perimeter on engines that use predicate order. */
+    private function prependFilters(Builder $records, Builder $filters): void
+    {
+        $records->wheres = [...$filters->wheres, ...$records->wheres];
+        $records->setBindings([...$filters->getRawBindings()['where'], ...$records->getRawBindings()['where']], 'where');
     }
 
     private function indexLookup(Builder $records, ResourceTypeData $resource, Builder $values, string $column, ?ResourceRelationData $relation, ?string $indexName, string $driver): Builder
@@ -178,9 +367,11 @@ final readonly class PerimeterEvaluatorService
         }
 
         $records->fromSub($values, 'access_page_values')->crossJoin($lookup);
+        // An empty operand relation cannot yield a row, even on a planner that starts with the candidate table.
+        $this->prependFilters($records, $records->newQuery()->whereExists($values));
 
         if ($relation === null) {
-            return $records->whereColumn("{$candidate}.{$column}", 'access_page_values.operand');
+            return $records->whereColumn("{$candidate}.{$column}", 'access_page_values.operand')->distinct();
         }
 
         $records->join($candidateTable, "{$candidate}.{$resource->recordColumn}", '=', "access_page_prefixes.{$relation->recordColumn}")
@@ -297,7 +488,7 @@ final readonly class PerimeterEvaluatorService
             }
 
             $users = array_column($chain, 'user');
-            $this->epochs->assertCurrent($database, $actor->organisationId,
+            $this->epochs->assertCurrent($database,
                 fn (): array => $this->subjects->epochSubjects($database, $actor, $principals, $users, $instant));
         }
 
@@ -379,7 +570,8 @@ final readonly class PerimeterEvaluatorService
         $grants = $this->eligible($records, $request, $resource, $instant, ResourcePredicateService::GRANTS);
         $this->subjects->apply($grants, $actor, $principalId, $userId, $instant, ResourcePredicateService::GRANTS);
         $this->subjects->provenance($grants, $principalId, $request->organisationId, ResourcePredicateService::GRANTS);
-        $observeGrants?->__invoke(clone $grants);
+
+        $observeGrants?->__invoke((clone $grants)->select(['access_grant.id', 'access_grant.effect'])->distinct());
         $records->whereNotExists((clone $grants)->where('access_grant.effect', 'deny'));
 
         // Select applicable subject witnesses before evaluating candidate
