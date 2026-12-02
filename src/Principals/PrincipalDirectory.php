@@ -22,10 +22,13 @@ interface PrincipalDirectory
      * returns one deactivated for any other reason as it is (inactive).
      * Organisation ids are stored in lower case.
      *
+     * The concrete implementation owns PHP's call-time default. Changing
+     * the interface declaration alone does not affect any invocation.
+     *
      * @throws \InvalidArgumentException when organisations are required and none is given
      * @throws \LogicException when the principal was erased (a GDPR tombstone)
      */
-    public function forMember(Authenticatable $user, ?string $organisationId, bool $isProvisioning = false): Principal;
+    public function forMember(Authenticatable $user, ?string $organisationId, bool $isProvisioning = false): Principal; // @pest-mutate-ignore:FalseToTrue
 
     /**
      * A service or agent principal, optionally owned by another principal.

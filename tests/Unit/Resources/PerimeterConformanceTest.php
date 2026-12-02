@@ -102,3 +102,16 @@ it('flags each guarded query and membership escape hatch', function (string $ope
     'newQueryWithoutScopes', 'newQueryForRestoration', 'assignRole', 'syncRoles', 'removeRole',
     'withoutPerimeter', 'getQuery', 'toBase', 'attach', 'detach', 'syncWithoutDetaching',
 ]);
+
+it('distinguishes qualified literals and dynamic tables around comments and whitespace', function (): void {
+    $source = <<<'PHP'
+<?php
+DB::table /* registered literal */ ( 'public.`secret` as protected' );
+DB :: table ( /* computed at runtime */ $table );
+DB::table ( 'unregistered' );
+PHP;
+    expect((new ResourcePerimeterScanner)->inspect($source, ['secret']))->toBe([
+        ['line' => 2, 'reason' => 'protected-table'],
+        ['line' => 3, 'reason' => 'dynamic-table'],
+    ]);
+});

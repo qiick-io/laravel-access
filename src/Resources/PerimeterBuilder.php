@@ -21,13 +21,14 @@ final class PerimeterBuilder extends Builder
 {
     private ?PerimeterRequestData $perimeterRequest = null;
 
-    private bool $hasAppliedPerimeter = false;
+    private bool $hasAppliedPerimeter;
 
     /** @param ModelType $model */
     public function __construct(QueryBuilder $query, Model $model)
     {
         parent::__construct($query);
         $this->setModel($model);
+        $this->hasAppliedPerimeter = false;
     }
 
     public function forPerimeter(PerimeterRequestData $request): static
@@ -122,14 +123,22 @@ final class PerimeterBuilder extends Builder
         throw new PerimeterMissingException('A bulk upsert cannot authorize proposed resource attributes.');
     }
 
-    /** @param array<string, mixed> $extra */
-    public function increment($column, $amount = 1, array $extra = []): never
+    /**
+     * Keep Laravel's signature. The rejected operation never consumes its amount.
+     *
+     * @param  array<string, mixed>  $extra
+     */
+    public function increment($column, $amount = 1, array $extra = []): never // @pest-mutate-ignore:DecrementInteger,IncrementInteger
     {
         throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
     }
 
-    /** @param array<string, mixed> $extra */
-    public function decrement($column, $amount = 1, array $extra = []): never
+    /**
+     * Keep Laravel's signature. The rejected operation never consumes its amount.
+     *
+     * @param  array<string, mixed>  $extra
+     */
+    public function decrement($column, $amount = 1, array $extra = []): never // @pest-mutate-ignore:DecrementInteger,IncrementInteger
     {
         throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
     }
@@ -165,7 +174,8 @@ final class PerimeterBuilder extends Builder
     /** @param array<array-key, mixed> $parameters */
     public function __call($method, $parameters)
     {
-        if (in_array($method, ['insert', 'insertGetId', 'insertOrIgnore', 'insertUsing', 'truncate', 'updateOrInsert'], true)) {
+        if (in_array(strtolower($method), ['insert', 'insertgetid', 'insertorignore', 'insertorignorereturning', 'insertusing',
+            'insertorignoreusing', 'truncate', 'updatefrom', 'updateorinsert'], true)) {
             throw new PerimeterMissingException('Use the resource write action to check proposed attributes.');
         }
 

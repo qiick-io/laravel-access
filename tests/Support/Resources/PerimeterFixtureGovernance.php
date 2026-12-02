@@ -19,6 +19,9 @@ final class PerimeterFixtureGovernance implements ResourceGrantGovernanceContrac
     /** @var list<string> */
     public array $authorizations = [];
 
+    /** @var list<ResourceGrantData> */
+    public array $delegationChecks = [];
+
     /** @var list<array{operation: string, before: ?array<array-key, mixed>, after: ?array<array-key, mixed>}> */
     public array $snapshots = [];
 
@@ -29,7 +32,10 @@ final class PerimeterFixtureGovernance implements ResourceGrantGovernanceContrac
         return $this->grantor;
     }
 
-    public function assertDelegable(ResourceGrantData $grant): void {}
+    public function assertDelegable(ResourceGrantData $grant): void
+    {
+        $this->delegationChecks[] = $grant;
+    }
 
     public function record(Connection $database, string $operation, ?array $before, ?array $after): void
     {

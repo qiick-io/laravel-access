@@ -115,7 +115,7 @@ final readonly class ResourceDelegationService
         }
     }
 
-    /** @param list<int> $roleIds */
+    /** @param array<int, int> $roleIds */
     public function assertRoles(Connection $database, ?string $boundary, array $roleIds, int|string|null $grantor): void
     {
         $this->assertReachable($this->potential($database, $boundary)->where('subject_kind', 'role')->whereIn('role_id', $roleIds), $database, $grantor);
@@ -127,7 +127,7 @@ final readonly class ResourceDelegationService
         $currentRoles = $group->roles()->allRelatedIds()->all();
 
         if ($operation === 'group-role-sync') {
-            $this->assertRoles($database, $group->organisation_id, array_values(array_diff($roleIds, $currentRoles)), $grantor);
+            $this->assertRoles($database, $group->organisation_id, array_diff($roleIds, $currentRoles), $grantor);
 
             return;
         }

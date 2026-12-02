@@ -46,7 +46,7 @@ final readonly class SyncResourceRolesAction
             $before = $relations->orderBy($column)->pluck($column)->all();
 
             if (! $isProvisioning) {
-                $added = array_values(array_diff($roleIds, $relations->allRelatedIds()->all()));
+                $added = array_diff($roleIds, $relations->allRelatedIds()->all());
                 $this->containment->assertRoles($subject->getConnection(), $organisationId, $added, $grantor);
             }
 

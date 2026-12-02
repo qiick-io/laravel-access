@@ -52,6 +52,29 @@ it('canonicalizes an explicitly unrestricted alternative after validating every 
     expect($encode->encode(typedGrantResource(), $nested))->toBe($encode->encode(typedGrantResource(), []));
 });
 
+it('keeps remaining requirements after an explicit any and encodes an unrestricted term exactly', function (): void {
+    $encode = new ResourceGrantTermsService;
+    $restricted = ['revision' => ['version' => 1, 'operator' => 'equals', 'value' => 10]];
+    $unrestricted = $encode->encode(typedGrantResource(), []);
+    expect($encode->encode(typedGrantResource(), ['name' => ['version' => 2, 'mode' => 'any'], ...$restricted]))
+        ->toBe($encode->encode(typedGrantResource(), $restricted))
+        ->and($unrestricted['terms'])->toBe([[
+            'branch' => 0, 'requirement' => 0, 'position' => 0, 'constraint_name' => 'access.true',
+            'constraint_version' => 1, 'operator' => 'constant_true', 'operand_type' => 'none',
+            'value_text' => null, 'value_uuid' => null, 'value_integer' => null, 'value_decimal' => null,
+            'value_boolean' => null, 'value_datetime' => null,
+        ]]);
+});
+
+it('encodes the internal role-binding operand without a resource attribute override', function (): void {
+    $identity = 'ac2450cc-ba42-4fc7-b1df-e7cf5c67fd91';
+    $encoded = (new ResourceGrantTermsService)->encode(null, [
+        'access.role-binding' => ['version' => 1, 'mode' => 'allowlist', 'values' => [$identity]],
+    ]);
+
+    expect($encoded['terms'][0])->toMatchArray(['constraint_name' => 'access.role-binding', 'value_uuid' => $identity]);
+});
+
 it('builds typed terms with their canonical operator and exact stored value', function (string $attribute, array $payload, string $storageType, mixed $value): void {
     $encoded = (new ResourceGrantTermsService)->encode(typedGrantResource(), [$attribute => $payload]);
     $term = $encoded['terms'][0];
@@ -94,6 +117,10 @@ it('rejects malformed or oversized alternative branches', function (array $envel
     'scalar branch' => [['access.any-of' => [1]], 'Each resource constraint branch must be an object.'],
     'list branch' => [['access.any-of' => [[1]]], 'Each resource constraint branch must be an object.'],
     'too many terms' => [['access.any-of' => array_fill(0, 9, ['name' => ['version' => 2, 'mode' => 'allowlist', 'values' => array_fill(0, 64, 'name')]])], 'Too many resource constraint terms.'],
+    'one term past the limit' => [['access.any-of' => [
+        ...array_fill(0, 8, ['name' => ['version' => 2, 'mode' => 'allowlist', 'values' => array_fill(0, 64, 'name')]]),
+        ['name' => ['version' => 2, 'operator' => 'equals', 'value' => 'last']],
+    ]], 'Too many resource constraint terms.'],
 ]);
 
 it('accepts the exact branch, allowlist, operand and projected-term limits', function (): void {
@@ -122,6 +149,7 @@ it('rejects shapes or operand types outside the registered schema', function (st
     'allowlist with explicit operator' => ['name', ['version' => 2, 'mode' => 'allowlist', 'operator' => 'equals', 'values' => ['form']], 'Malformed resource constraint envelope.'],
     'ordinal unknown level' => ['visibility', ['version' => 1, 'operator' => 'at_most', 'level' => 'unknown'], 'Malformed resource constraint envelope.'],
     'ordinal scalar form' => ['visibility', ['version' => 1, 'operator' => 'at_most', 'value' => 'public'], 'Malformed resource constraint envelope.'],
+    'ordinal extra property' => ['visibility', ['version' => 1, 'operator' => 'at_most', 'level' => 'public', 'value' => 'public'], 'Malformed resource constraint envelope.'],
     'empty with operand' => ['name', ['version' => 2, 'operator' => 'empty', 'value' => 'form'], 'Malformed resource constraint envelope.'],
     'wrong payload key' => ['name', ['version' => 2, 'operator' => 'equals', 'operand' => 'form'], 'Malformed resource constraint envelope.'],
     'too many payload keys' => ['name', ['version' => 2, 'operator' => 'equals', 'value' => 'form', 'extra' => 1], 'Malformed resource constraint envelope.'],

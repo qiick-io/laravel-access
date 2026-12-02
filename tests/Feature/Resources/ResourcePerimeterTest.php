@@ -7,6 +7,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Query\Builder as SqlBuilder;
 use Illuminate\Database\Query\Grammars\SQLiteGrammar;
@@ -57,6 +58,8 @@ use Qiick\Access\Principals\Principal;
 use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Resources\ActivateResourcePolicyAction;
 use Qiick\Access\Resources\GuardsResourcePerimeterTrait;
+use Qiick\Access\Resources\GuardsResourceRoleWritesTrait;
+use Qiick\Access\Resources\PerimeterBuilder;
 use Qiick\Access\Resources\PerimeterEvaluatorService;
 use Qiick\Access\Resources\PerimeterMissingException;
 use Qiick\Access\Resources\ResourceDelegationService;
@@ -433,6 +436,12 @@ it('keeps raw Spatie role pivots outside guarded transaction ownership', functio
         expect(DB::table('model_has_roles')->pluck('role_id')->all())->toBe([$original]);
     }
 
+    // With events disabled Spatie detaches before invoking assignRole.
+    config()->set('permission.events_enabled', false);
+    expect(fn () => $user->syncRoles([]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(DB::table('model_has_roles')->pluck('role_id')->all())->toBe([$original]);
+    config()->set('permission.events_enabled', true);
+
     expect(fn () => $guard->run($user, static fn () => null))->toThrow(LogicException::class, 'Role mutation needs its guarded transaction.');
     DB::transaction(static function () use ($guard, $user, $otherObject, $role): void {
         $guard->run($user, static function () use ($guard, $user, $otherObject, $role): void {
@@ -463,9 +472,10 @@ it('keeps raw Spatie role pivots outside guarded transaction ownership', functio
     expect($user->getRoleNames()->all())->toBe(['editor'])
         ->and(DB::table('perimeter_audit_fixtures')->pluck('operation')->all())->toBe(['role-sync']);
     $audit = app(ResourceGrantGovernanceContract::class)->snapshots[0];
-    expect($audit['before'])->toMatchArray(['subject_key' => 1,
+    expect($audit['before'])->toMatchArray(['subject_key' => 1, 'organisation_id' => PERIMETER_ORGANISATION,
         'role_public_ids' => [DB::table('roles')->where('id', $original)->value('public_id')], 'is_provisioning' => true])
-        ->and($audit['after']['role_public_ids'])->toBe([DB::table('roles')->where('id', $role)->value('public_id')]);
+        ->and($audit['after'])->toMatchArray(['subject_key' => 1, 'organisation_id' => PERIMETER_ORGANISATION,
+            'role_public_ids' => [DB::table('roles')->where('id', $role)->value('public_id')], 'is_provisioning' => true]);
 });
 
 it('drops role writer authority when the guarded transaction ends before the callback', function (): void {
@@ -486,6 +496,28 @@ it('drops role writer authority when the guarded transaction ends before the cal
     }
 });
 
+it('requires a polymorphic Spatie role relation even on a model using the write guard', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $misconfigured = new class extends LaravelUser
+    {
+        use GuardsResourceRoleWritesTrait;
+
+        protected $table = 'users';
+
+        public function roles(): BelongsToMany
+        {
+            return $this->belongsToMany(Role::class, 'model_has_roles', 'model_id', 'role_id');
+        }
+    };
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldNotReceive('assertRoleChange');
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $user = $misconfigured->newQuery()->whereKey(1)->sole();
+
+    expect(fn () => app(SyncResourceRolesAction::class)->execute($user, [], PERIMETER_ORGANISATION, isProvisioning: true))
+        ->toThrow(LogicException::class, 'A guarded resource role requires the Spatie role relation.');
+});
+
 it('enforces live package delegation even when the product governance hook approves every change', function (): void {
     $governance = app(ResourceGrantGovernanceContract::class);
     $writer = app(WriteResourceGrantAction::class);
@@ -497,8 +529,11 @@ it('enforces live package delegation even when the product governance hook appro
     expect(fn () => $writer->create(proposedPerimeterGrant($target)))->toThrow(LogicException::class, 'exceeds the grantor’s live delegable resource authority');
     $authority = createPerimeterGrant($limits);
     expect($governance->authorizations)->toContain('provision-create');
+    $boundedGrant = proposedPerimeterGrant([...$target, 'constraints' => $limits]);
     expect(fn () => $writer->create(proposedPerimeterGrant($target)))->toThrow(LogicException::class, 'exceeds the grantor’s live delegable resource authority')
-        ->and($writer->create(proposedPerimeterGrant([...$target, 'constraints' => $limits])))->not->toBeNull();
+        ->and($writer->create($boundedGrant))->not->toBeNull()
+        ->and($governance->delegationChecks)->toBe([$boundedGrant])
+        ->and($governance->authorizations)->toBe(['create', 'create', 'provision-create', 'create', 'create']);
     createPerimeterGrant($limits, action: 'export');
     expect(fn () => $writer->create(proposedPerimeterGrant([...$target, 'constraints' => $limits, 'actionKey' => 'reader', 'bundleVersion' => 1])))
         ->toThrow(LogicException::class, 'exceeds the grantor’s live delegable resource authority');
@@ -559,6 +594,7 @@ it('cannot delegate with stale, malformed or differently authenticated authority
 
 it('requires a current natural person and a contained complete predicate inside a guarded write', function (): void {
     $delegation = app(ResourceDelegationService::class);
+    createPerimeterGrant();
     expect(fn () => $delegation->assertGrant(DB::connection(), proposedPerimeterGrant(), 1))
         ->toThrow(LogicException::class, 'guarded write transaction');
     DB::transaction(static function () use ($delegation): void {
@@ -568,6 +604,14 @@ it('requires a current natural person and a contained complete predicate inside 
             ->toThrow(LogicException::class, 'requires approved resource provisioning')
             ->and(fn () => $delegation->assertGrant(DB::connection(), proposedPerimeterGrant(['bundleVersion' => 999]), 1))
             ->toThrow(LogicException::class, 'requires approved resource provisioning');
+        DB::table('users')->insert(['id' => 2, 'name' => 'Fixture owner']);
+        DB::table('principals')->insert([
+            'id' => PERIMETER_PRODUCT, 'type' => 'user', 'user_id' => 2,
+            'organisation_id' => PERIMETER_ORGANISATION, 'name' => 'Fixture owner',
+        ]);
+        DB::table('principals')->where('id', PERIMETER_PERSON)->update(['owner_principal_id' => PERIMETER_PRODUCT]);
+        expect(fn () => $delegation->assertGrant(DB::connection(), proposedPerimeterGrant(), 1))
+            ->toThrow(LogicException::class, 'requires the current authenticated human principal');
         DB::table('resource_grant_registry')->update(['revision' => 2]);
         expect(fn () => $delegation->assertGrant(DB::connection(), proposedPerimeterGrant(), 1))
             ->toThrow(LogicException::class, 'requires approved resource provisioning');
@@ -597,8 +641,22 @@ it('refuses scheduled, corrupt, reserved and revoked rows as delegable authority
     $writer->revoke($currentGrant, PERIMETER_ORGANISATION, 'revoked');
     $authority->update(['constraints' => json_encode($limits, JSON_THROW_ON_ERROR), 'term_count' => 5]);
     expect(fn () => $writer->create($grant))->toThrow(LogicException::class, $cannotProve);
-    $authority->update(['term_count' => 1]);
+    DB::table('resource_grant_terms')->where('grant_id', $authority->value('id'))->delete();
+    $authority->update(['term_count' => 0]);
+    expect(fn () => $writer->create($grant))->toThrow(LogicException::class, $cannotProve);
+    $currentGrant = createPerimeterGrant($limits);
+    DB::table('resource_grants')->where('public_id', $currentGrant)
+        ->update(['constraints' => ' '.json_encode($limits, JSON_THROW_ON_ERROR)]);
     expect($writer->create($grant))->not->toBeNull();
+});
+
+it('delegates an exact live bundle reference without substituting version one', function (): void {
+    $writer = app(WriteResourceGrantAction::class);
+    $bundle = proposedPerimeterGrant(['actionKey' => 'exporter', 'bundleVersion' => 2]);
+    $writer->create($bundle, isProvisioning: true);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    expect($writer->create($bundle))->not->toBeNull()
+        ->and(DB::table('resource_grants')->where('action_version', 2)->count())->toBe(2);
 });
 
 it('checks new direct and group role assignments against the live package perimeter', function (): void {
@@ -615,11 +673,12 @@ it('checks new direct and group role assignments against the live package perime
         $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role, 'constraints' => $constraints]), isProvisioning: true);
     }
 
-    $guardedUser = PerimeterRoleFixtureUser::query()->findOrFail(1);
+    DB::table('users')->insert(['id' => 2, 'name' => 'Role recipient']);
+    $guardedUser = PerimeterRoleFixtureUser::query()->findOrFail(2);
     config()->set('auth.providers.users.model', PerimeterRoleFixtureUser::class);
     $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
-    $delegation->shouldReceive('assertGroupChange')->once();
-    $delegation->shouldReceive('assertRoleChange')->once();
+    $delegation->shouldReceive('assertGroupChange')->twice();
+    $delegation->shouldReceive('assertRoleChange')->twice();
     $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
     app(ResourceGrantGovernanceContract::class)->grantor = 1;
     $groups = app(WriteResourceGroupAction::class);
@@ -629,6 +688,56 @@ it('checks new direct and group role assignments against the live package perime
     $groups->syncRoles($group, [$narrowRole]);
     $roles->execute($guardedUser, [$narrowRole], PERIMETER_ORGANISATION);
     expect($group->roles()->sole()->name)->toBe('reader')->and($guardedUser->getRoleNames()->all())->toBe(['reader']);
+    $group->roles()->attach($broadRole);
+    DB::table('model_has_roles')->insert(['role_id' => $broadRole, 'model_id' => 2,
+        'model_type' => $guardedUser->getMorphClass(), 'organisation_id' => PERIMETER_ORGANISATION]);
+    $groups->syncRoles($group, [$broadRole, $narrowRole]);
+    $roles->execute($guardedUser, [$broadRole, $narrowRole], PERIMETER_ORGANISATION);
+    expect($group->roles()->orderBy('name')->pluck('name')->all())->toBe(['editor', 'reader'])
+        ->and($guardedUser->getRoleNames()->sort()->values()->all())->toBe(['editor', 'reader']);
+});
+
+it('checks every role and group an enrolled principal can reach in its own boundary', function (): void {
+    $actor = SpatieUser::query()->findOrFail(1);
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION, $actor);
+    DB::table('users')->insert(['id' => 2, 'name' => 'Prospective member']);
+    $member = SpatieUser::query()->findOrFail(2);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('staff');
+    $memberPrincipalId = (string) Str::uuid7();
+    DB::table('principals')->insert([
+        'id' => $memberPrincipalId, 'organisation_id' => PERIMETER_ORGANISATION,
+        'name' => 'Prospective principal', 'type' => 'user', 'user_id' => 2,
+    ]);
+    $writer = app(WriteResourceGrantAction::class);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->id]), isProvisioning: true);
+    $pivot = DB::table('model_has_roles');
+    $pivot->insert(['role_id' => $role, 'model_id' => 2, 'model_type' => $member->getMorphClass(), 'organisation_id' => PERIMETER_SIBLING]);
+    createPerimeterGrant(['fixture.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'support']]);
+    $delegation = app(ResourceDelegationService::class);
+    DB::transaction(static function () use ($delegation, $member, $group, $pivot, $role, $memberPrincipalId): void {
+        $check = static fn () => $delegation->assertMembership(DB::connection(), $member, PERIMETER_ORGANISATION, null, 1);
+        $check();
+        $pivot->update(['organisation_id' => PERIMETER_ORGANISATION]);
+        expect($check)->toThrow(LogicException::class, 'exceeds the grantor');
+        $pivot->delete();
+        $group->members()->attach($member);
+        expect($check)->toThrow(LogicException::class, 'exceeds the grantor');
+        $group->members()->detach($member);
+        $roleGroup = perimeterUserGroup();
+        $roleGroup->roles()->attach($role);
+        $roleGroup->members()->attach($member);
+        expect($check)->toThrow(LogicException::class, 'exceeds the grantor')
+            ->and(fn () => $delegation->assertMembership(DB::connection(), new SpatieUser, PERIMETER_ORGANISATION, null, 1))
+            ->toThrow(LogicException::class, 'A persisted user is required');
+
+        $roleGroup->members()->detach($member);
+        createPerimeterGrant(subject: $memberPrincipalId);
+        $memberPrincipal = Principal::query()->findOrFail($memberPrincipalId);
+        expect(fn () => $delegation->assertMembership(DB::connection(), $member, PERIMETER_ORGANISATION, $memberPrincipal, 1))
+            ->toThrow(LogicException::class, 'exceeds the grantor');
+    });
 });
 
 it('checks prospective audience and existing principal grants before enrollment or reactivation', function (): void {
@@ -1009,6 +1118,7 @@ it('keeps owner-equivalent and enumerated profiles mutually exclusive through th
 
 it('atomically replaces a newer source revision while preserving prior identity and events', function (): void {
     Event::fake([ResourceGrantCreatedEvent::class, ResourceGrantRevokedEvent::class]);
+    $this->freezeSecond();
     $sourceFields = ['source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 65535];
     $original = proposedPerimeterGrant([...$sourceFields, 'sourceRevision' => 1]);
     $replacement = proposedPerimeterGrant([...$sourceFields, 'sourceRevision' => 2,
@@ -1021,6 +1131,9 @@ it('atomically replaces a newer source revision while preserving prior identity 
         ->and(fn () => $writer->create($replacement, isProvisioning: true))->toThrow(InvalidArgumentException::class, 'A source update must replace the current revision.')
         ->and(fn () => $writer->replace($firstId, $original, 'revision-change', isProvisioning: true))->toThrow(RuntimeException::class, 'The replacement grant revision was retired.')
         ->and(DB::table('resource_grants')->where('public_id', $firstId)->value('revoked_at'))->toBeNull();
+    $governance = app(ResourceGrantGovernanceContract::class);
+    $governance->grantor = 1;
+    $this->travel(1)->second();
     $secondId = $writer->replace($firstId, $replacement, 'revision-change', isProvisioning: true);
     expect($secondId)->not->toBe($firstId)->and(Str::isUuid($secondId))->toBeTrue();
     expect($writer->revoke($firstId, PERIMETER_ORGANISATION, 'removed'))->toBeFalse()
@@ -1030,16 +1143,56 @@ it('atomically replaces a newer source revision while preserving prior identity 
     $first = DB::table('resource_grants')->where('public_id', $firstId)->sole();
     $second = DB::table('resource_grants')->where('public_id', $secondId)->sole();
     expect($first->revocation_reason)->toBe('revision-change')->and($first->updated_at)->toBe($first->revoked_at)
+        ->and($first->created_at)->not->toBe($first->updated_at)->and($first->revoked_by)->toBe(1)
+        ->and($second->created_by)->toBe(1)->and($second->schema_version)->toBe(1)
         ->and($second->starts_at)->toBe('2026-07-12 04:15:00')->and($second->expires_at)->toBe('2039-07-12 04:15:00')
         ->and($second->source_slot)->toBe(65535)->and((int) $second->source_revision)->toBe(2)
         ->and(json_decode($second->metadata, true, flags: JSON_THROW_ON_ERROR))->toBe(['managed' => true])
         ->and($second->constraints)->toBe('{}')->and($first->metadata)->toBeNull()
         ->and($second->predicate_digest)->toBe(hash('sha256', '{}'))
         ->and((int) DB::table('resource_grant_source_slots')->value('highest_applied_revision'))->toBe(2);
+    $revokeAudit = collect($governance->snapshots)->last(static fn (array $snapshot): bool => $snapshot['operation'] === 'revoke');
+    expect($governance->snapshots[0])->toMatchArray(['operation' => 'create', 'before' => null])
+        ->and($governance->snapshots[0]['after'])->toMatchArray([
+            'public_id' => $firstId, 'source_revision' => 1, 'schema_version' => 1, 'is_provisioning' => true,
+        ])->and($revokeAudit['before'])->toMatchArray([
+            'public_id' => $firstId, 'revoked_at' => null, 'revoked_by' => null,
+        ])->and($revokeAudit['after'])->toMatchArray([
+            'public_id' => $firstId, 'revoked_at' => $first->revoked_at, 'revoked_by' => 1, 'revocation_reason' => 'revision-change',
+        ]);
     Event::assertDispatchedTimes(ResourceGrantCreatedEvent::class, 2);
     Event::assertDispatched(ResourceGrantCreatedEvent::class, static fn (ResourceGrantCreatedEvent $event): bool => $event->publicId === $secondId && $event->organisationId === PERIMETER_ORGANISATION && $event->resourceType === 'fixture.item' && $event->action === 'read');
     Event::assertDispatchedOnce(ResourceGrantRevokedEvent::class);
     Event::assertDispatched(ResourceGrantRevokedEvent::class, static fn (ResourceGrantRevokedEvent $event): bool => $event->publicId === $firstId && $event->reason === 'revision-change' && $event->organisationId === PERIMETER_ORGANISATION && $event->resourceType === 'fixture.item' && $event->action === 'read');
+});
+
+it('validates source slots, reason names and grants scoped to a team', function (): void {
+    $writer = app(WriteResourceGrantAction::class);
+    $sourceGrant = proposedPerimeterGrant([
+        'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 0, 'sourceRevision' => 1,
+    ]);
+    $identity = $writer->create($sourceGrant, isProvisioning: true);
+    expect($identity)->not->toBeNull()
+        ->and(fn () => $writer->revoke($identity, PERIMETER_ORGANISATION, 'Free form reason'))->toThrow(InvalidArgumentException::class, 'Invalid registered resource name.')
+        ->and(fn () => $writer->replace($identity, proposedPerimeterGrant(), 'replaced'))->toThrow(LogicException::class, 'authenticated human grantor')
+        ->and(DB::table('resource_grants')->where('public_id', $identity)->value('revoked_at'))->toBeNull();
+
+    $role = perimeterFixtureRole('sibling', PERIMETER_SIBLING);
+    $roleGrant = proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role]);
+    expect(fn () => $writer->create($roleGrant, isProvisioning: true))->toThrow(InvalidArgumentException::class, 'Invalid grant role.');
+    DB::table('roles')->where('id', $role)->update(['organisation_id' => null]);
+    expect($writer->create($roleGrant, isProvisioning: true))->not->toBeNull();
+    $instanceGrant = proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role, 'organisationId' => null]);
+    expect(fn () => $writer->create($instanceGrant, isProvisioning: true))
+        ->toThrow(InvalidArgumentException::class, 'Invalid registered grant action, boundary or scope.');
+    config()->set('permission.teams', false);
+    DB::table('roles')->where('id', $role)->update(['organisation_id' => PERIMETER_SIBLING]);
+    expect($writer->create($roleGrant, isProvisioning: true))->not->toBeNull();
+
+    DB::table('perimeter_fixtures')->where('id', 4)->update(['product_id' => PERIMETER_SIBLING]);
+    $siblingGrant = proposedPerimeterGrant(['scope' => new ResourceScopeData('product', PERIMETER_SIBLING)]);
+    expect(fn () => $writer->create($siblingGrant, isProvisioning: true))
+        ->toThrow(InvalidArgumentException::class, 'Grant scope does not exist in this boundary.');
 });
 
 it('requires a perimeter with or without Eloquent scopes and reauthorizes refresh and restoration', function (): void {
@@ -1136,6 +1289,21 @@ it('uses a row lock only for an explicitly locked reload', function (): void {
     }
 });
 
+it('hydrates a directly constructed perimeter builder on the primary and groups caller filters', function (): void {
+    createPerimeterGrant(['fixture.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'support']]);
+    $model = new PerimeterFixtureModel;
+    $builder = new PerimeterBuilder(DB::connection()->query(), $model);
+    $builder->forPerimeter(perimeterRequest())->whereKey(2)->orWhere($model->getQualifiedKeyName(), '>', 0);
+    $scoped = $builder->applyScopes()->getQuery();
+
+    expect($scoped->useWritePdo)->toBeTrue()
+        ->and($scoped->toSql())->toContain(
+            $scoped->getGrammar()->wrap('access_authorized.record_key').' = '.$scoped->getGrammar()->wrap('perimeter_fixtures.id'),
+            $scoped->getGrammar()->wrap('access_authorized.boundary_key').' = '.$scoped->getGrammar()->wrap('perimeter_fixtures.organisation_id'),
+        )
+        ->and(array_map(static fn (Model $row): int => (int) $row->getKey(), $builder->getModels()))->toBe([1]);
+});
+
 it('rejects native bulk mutations on protected builders before the database sees them', function (string $operation, array $arguments): void {
     createPerimeterGrant();
     expect(fn () => PerimeterFixtureModel::query()->forPerimeter(perimeterRequest())->{$operation}(...$arguments))
@@ -1143,7 +1311,10 @@ it('rejects native bulk mutations on protected builders before the database sees
     expect(DB::table('perimeter_fixtures')->count())->toBe(4);
 })->with([
     ['insert', [['id' => 99]]], ['insertGetId', [['id' => 99]]], ['insertOrIgnore', [['id' => 99]]],
-    ['insertUsing', [['id'], static fn ($query) => $query->selectRaw('99')]], ['truncate', []],
+    ['insertOrIgnoreReturning', [['id' => 99]]], ['INSERT', [['id' => 99]]],
+    ['insertUsing', [['id'], static fn ($query) => $query->selectRaw('99')]],
+    ['insertOrIgnoreUsing', [['id'], static fn ($query) => $query->selectRaw('99')]], ['truncate', []],
+    ['updateFrom', [['area' => 'hidden']]],
     ['updateOrInsert', [['id' => 1], ['area' => 'hidden']]], ['upsert', [[['id' => 1]], 'id']],
     ['delete', []], ['forceDelete', []], ['increment', ['id']], ['decrement', ['id']], ['update', [['area' => 'leak']]],
 ]);
@@ -1316,6 +1487,7 @@ it('detects control mutations that bypass listing enforcement or retain a legacy
 });
 
 it('closes an already composed local credential read when the key is revoked', function (): void {
+    $this->freezeSecond();
     Schema::create('perimeter_keys', static function (Blueprint $table): void {
         $table->uuid('public_id')->primary();
         $table->uuid('organisation_id');
@@ -1403,6 +1575,7 @@ it('applies the same cell predicate independently from the parent grant', functi
         ['item_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'field_name' => 'title'],
         ['item_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'field_name' => 'private_note'],
         ['item_id' => 2, 'organisation_id' => PERIMETER_ORGANISATION, 'field_name' => 'title'],
+        ['item_id' => 1, 'organisation_id' => PERIMETER_SIBLING, 'field_name' => 'title'],
     ]);
     $previous = app(ResourceRegistryService::class);
     $fieldModel = new class extends Model
@@ -1422,10 +1595,13 @@ it('applies the same cell predicate independently from the parent grant', functi
     createPerimeterGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
     createPerimeterGrant(['fixture.fields' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['title']]], type: 'fixture.field');
     $evaluator = app(PerimeterEvaluatorService::class);
+    $fields = $fieldModel->newQuery()->forPerimeter(perimeterRequest('fixture.field'))->where('item_id', 1);
+    $grammar = $fields->getQuery()->getGrammar();
     expect($evaluator->fieldsFor(perimeterRequest('fixture.field'), 1))->toBe(['title'])
         ->and($evaluator->fieldsFor(perimeterRequest('fixture.field'), 2))->toBe([])
         ->and($evaluator->orderedKeys(perimeterRequest('fixture.field'), null, 2))->toBe([])
-        ->and($fieldModel->newQuery()->forPerimeter(perimeterRequest('fixture.field'))->where('item_id', 1)->pluck('field_name')->all())->toBe(['title']);
+        ->and($fields->toSql())->toContain($grammar->wrap('access_authorized.field_key').' = '.$grammar->wrap('perimeter_fields.field_name'))
+        ->and($fields->pluck('field_name')->all())->toBe(['title']);
 });
 
 it('requires a registered one-hop parent with the requested action before revealing any fields', function (string $parentType): void {
@@ -1747,6 +1923,12 @@ it('checks live provenance by its full revision tuple and principal before match
     expect(app(PerimeterEvaluatorService::class)->allows(perimeterRequest(), 1))->toBeFalse();
     DB::table('perimeter_sources')->delete();
     expect($query->exists())->toBeFalse();
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    expect(fn () => app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant()))
+        ->toThrow(LogicException::class, 'exceeds the grantor');
+    $this->app->instance(ResourceRegistryService::class, $currentRegistry);
+    DB::table('perimeter_sources')->insert($source);
+    expect(app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant()))->not->toBeNull();
 });
 
 it('matches only eligible action, schema, start and expiry references', function (): void {

@@ -82,7 +82,8 @@ it('registers ordered resources and refuses unknown namespaces', function (): vo
         audiences: ['employee'], ownerRequiredTypes: ['service'], revision: 1);
     expect($registry->types())->toBe([$global, $tenant])
         ->and($registry->find('tenant.file'))->toBe($tenant)
-        ->and($registry->find('tenant'))->toBeNull();
+        ->and($registry->find('tenant'))->toBeNull()
+        ->and((new ResourceRegistryService([]))->ownerRequiredTypes)->toBe(['agent', 'service']);
 });
 
 it('rejects invalid registry kind, identity, action and scope declarations at boot', function (Closure $construct, string $message): void {
@@ -102,6 +103,7 @@ it('rejects invalid registry kind, identity, action and scope declarations at bo
     'empty bundle' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], ['all@1' => []])]), 'Invalid resource action bundle.'],
     'foreign bundle action' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], ['all@1' => ['write']])]), 'Invalid resource action bundle.'],
     'reserved scope' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['boundary' => 'folder_id'])]), 'Boundary scope is reserved.'],
+    'invalid scope name' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['Folder' => 'folder_id'])]), 'Invalid registered resource name.'],
     'invalid scope identifier' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['folder' => 'files.folder_id'])]), 'Invalid resource SQL identifier.'],
     'tenant relation missing its organisation' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', 'organisation_id', ['read'],
         scopes: ['folder' => new ResourceRelationData('folders', 'id', 'folder_id', null)])]), 'Registered resource relations must prove the candidate boundary.'],
@@ -132,6 +134,7 @@ it('rejects ambiguous attribute names, types, versions and operator definitions'
     $resource = new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['folder' => 'folder_id'], attributes: [$name => $attribute]);
     expect(fn () => new ResourceRegistryService([$resource]))->toThrow(InvalidArgumentException::class, $message);
 })->with([
+    ['Label', new ResourceAttributeData('label', 'text', ['equals']), 'Invalid registered resource name.'],
     ['folder', new ResourceAttributeData('folder', 'text', ['equals']), 'Invalid registered resource constraint.'],
     ['access.true', new ResourceAttributeData('folder', 'text', ['equals']), 'Invalid registered resource constraint.'],
     ['access.role-binding', new ResourceAttributeData('folder', 'text', ['equals']), 'Invalid registered resource constraint.'],
@@ -147,7 +150,35 @@ it('rejects ambiguous attribute names, types, versions and operator definitions'
     ['records', new ResourceAttributeData('count', 'integer', ['at_least'], order: ['public']), 'Resource operator does not match its registered operand.'],
     ['records', new ResourceAttributeData('count', 'text', ['at_least']), 'Resource operator does not match its registered operand.'],
     ['records', new ResourceAttributeData('count', 'text', ['at_most'], order: ['public', 'public']), 'Resource operator does not match its registered operand.'],
+    ['global-label', new ResourceAttributeData('label', 'text', ['equals'], relation: new ResourceRelationData('labels', 'file_id', 'tag_id', 'organisation_id')), 'Registered resource relations must prove the candidate boundary.'],
 ]);
+
+it('accepts each scalar type and rejects reserved or malformed custom operator names', function (): void {
+    $attributes = [];
+
+    foreach (['text', 'uuid', 'integer', 'decimal', 'boolean', 'datetime'] as $type) {
+        $attributes[$type] = new ResourceAttributeData($type, $type, ['equals']);
+    }
+
+    $resource = new ResourceTypeData('files', 'files', 'id', null, ['read'], attributes: $attributes);
+    expect((new ResourceRegistryService([$resource]))->find('files'))->toBe($resource);
+    $compiler = new class implements ResourceConstraintCompilerContract
+    {
+        public function constrain(Builder $predicate, string $operator, string $candidateColumn, string $operandColumn): void {}
+    };
+
+    foreach (['contains_constant_', 'constant_true', 'Bad'] as $operator) {
+        $custom = new ResourceTypeData('files', 'files', 'id', null, ['read'], attributes: [
+            'label' => new ResourceAttributeData('label', 'text', [$operator], compiler: $compiler),
+        ]);
+
+        if ($operator === 'contains_constant_') {
+            expect((new ResourceRegistryService([$custom]))->find('files'))->toBe($custom);
+        } else {
+            expect(fn () => new ResourceRegistryService([$custom]))->toThrow(InvalidArgumentException::class, 'Invalid registered resource operator.');
+        }
+    }
+});
 
 it('requires a direct built-in equality attribute for the indexed page path', function (?ResourceAttributeData $attribute): void {
     $attributes = $attribute === null ? [] : ['label' => $attribute];
