@@ -7,31 +7,38 @@ namespace Qiick\Access\Groups;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
+use LogicException;
 
 /**
  * Group membership and role relationships stay readable. Their pivot
  * mutators share the exact group and transaction checked by the write action.
- * The relation owns the check because Laravel may use a bulk pivot query.
+ * Reverse relations have no locked group and refuse pivot writes when protection is enabled.
  *
  * @template TRelated of Model
- * @template TGroup of UserGroup
+ * @template TParent of Model
  *
- * @extends BelongsToMany<TRelated, TGroup>
+ * @extends BelongsToMany<TRelated, TParent>
  *
  * @internal
  */
 final class UserGroupAssignmentRelation extends BelongsToMany
 {
+    /** Keep the same membership metadata on both sides of the pivot. */
+    public function withMembershipDetails(): static
+    {
+        return $this->withPivot('starts_at', 'expires_at', 'source', 'granted_by')->withTimestamps();
+    }
+
     /** @param array<array-key, mixed> $attributes */
     public function attach($ids, array $attributes = [], $touch = true): void
     {
-        $this->getParent()->assertResourceWriteIsHeld();
+        $this->assertWriteIsHeld();
         parent::attach($ids, $attributes, $touch);
     }
 
     public function detach($ids = null, $touch = true): int
     {
-        $this->getParent()->assertResourceWriteIsHeld();
+        $this->assertWriteIsHeld();
 
         return parent::detach($ids, $touch);
     }
@@ -42,7 +49,7 @@ final class UserGroupAssignmentRelation extends BelongsToMany
      */
     public function sync($ids, $detaching = true): array
     {
-        $this->getParent()->assertResourceWriteIsHeld();
+        $this->assertWriteIsHeld();
 
         return parent::sync($ids, $detaching);
     }
@@ -50,8 +57,19 @@ final class UserGroupAssignmentRelation extends BelongsToMany
     /** @param array<array-key, mixed> $attributes */
     public function updateExistingPivot($id, array $attributes, $touch = true): int
     {
-        $this->getParent()->assertResourceWriteIsHeld();
+        $this->assertWriteIsHeld();
 
         return parent::updateExistingPivot($id, $attributes, $touch);
+    }
+
+    private function assertWriteIsHeld(): void
+    {
+        $parent = $this->getParent();
+
+        if ($parent instanceof UserGroup) {
+            $parent->assertResourceWriteIsHeld();
+        } elseif (config('access.resource_grants.enabled') === true) {
+            throw new LogicException('Use WriteResourceGroupAction to change a user’s group assignments.');
+        }
     }
 }

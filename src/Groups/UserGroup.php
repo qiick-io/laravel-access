@@ -114,7 +114,7 @@ class UserGroup extends Model
     public function members(): BelongsToMany
     {
         return $this->groupAssignment(MigrationSettings::userModel(), 'user_group_user', 'user_id', 'members')
-            ->withPivot('starts_at', 'expires_at', 'source', 'granted_by')->withTimestamps();
+            ->withMembershipDetails();
     }
 
     /** @return BelongsToMany<Model, $this> */
@@ -127,6 +127,24 @@ class UserGroup extends Model
         }
 
         return $this->groupAssignment($role, 'user_group_role', 'role_id', 'roles')->withTimestamps();
+    }
+
+    /**
+     * Builds a product user's groups() relation. Calling this on a product
+     * group subclass keeps that model and the user's connection inheritance.
+     * Reverse writes must use the action that locks the affected group.
+     *
+     * @template TMember of Model
+     *
+     * @param  TMember  $member
+     * @return BelongsToMany<static, TMember>
+     */
+    public static function groupsFor(Model $member): BelongsToMany
+    {
+        $group = $member->newRelatedInstance(static::class);
+
+        return (new UserGroupAssignmentRelation($group->newQuery(), $member, 'user_group_user', 'user_id', 'user_group_id', $member->getKeyName(), $group->getKeyName(), 'groups'))
+            ->withMembershipDetails();
     }
 
     /**
