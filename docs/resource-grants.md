@@ -826,7 +826,7 @@ historical timestamps. Expand in product-owned forward-only migrations.
 
 1. Add and restartably backfill stable group UUIDv7s for live and
    trashed groups. Patch every writer before enforcing non-null.
-   Add organisation, instance, metadata, source and external ID
+   Add organisation, instance, metadata, source, connection and external ID
    columns, compound/generated keys, binary NO PAD provider-ID
    comparison and the product-owned instance/organisation constraint.
    Restore the constraint after any SQLite rebuild. Add membership

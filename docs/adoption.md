@@ -41,14 +41,14 @@ honours that flag only when `app()->environment('testing')` is true.
 The package ships migrations for fixed table names `user_groups`,
 `user_group_user` and `user_group_role` (with `public_id`, `metadata`,
 membership `starts_at` and `expires_at`, nullable `organisation_id`, `is_instance`,
-and the identity-provider columns `source` / `external_id` on groups and
+and the identity-provider columns `source`, `source_connection_public_id`
+and `external_id` on groups and
 `source` / `granted_by` on memberships).
 Names are not configurable. Spatie's tables stay Spatie's.
-`access.migrations.groups` defaults to `true`; externa 1.x sets it to `false`
-and adopts the same shape through an additive migration so its released
-tables keep the standard names until v2 (new columns stay nullable / unused
-there). Pre-1.0 products delete their own `create_user_groups_tables`
-migration.
+`access.migrations.groups` defaults to `true`. Externa 1.x sets it to `false`
+and adopts the same shape in its own forward migrations so its released
+tables and pivots keep their identities. Follow the [Externa rehearsal](externa-groups-rehearsal.md).
+Pre-1.0 products delete their own `create_user_groups_tables` migration.
 
 The package also ships the `principals` table, loaded while
 `access.migrations.principals` is `true` (the default):
@@ -57,13 +57,16 @@ The package also ships the `principals` table, loaded while
   delete**: a user with principals cannot be deleted until erasure unlinks
   them), `organisation_id` (no foreign key: the product adds one to its
   organisations table in its own migration, **restrict on delete**, never
-  cascade or set null), `owner_principal_id` (null on delete), `name`,
+  cascade or set null), `owner_principal_id` (**restrict on delete**), `name`,
   `created_by` (null on delete), `expires_at`, `deactivated_at`,
-  `deactivation_reason`, `metadata`;
+  `deactivation_reason`, `metadata`, and nullable `source` and `external_id`.
 - UNIQUE (`organisation_key`, `user_id`), where `organisation_key` is a stored
   generated column (the organisation id, or `''` at instance level): one
   principal per user and organisation, and one per user at instance level,
-  with no NULL hole on any engine;
+  with no NULL hole on any engine.
+- UNIQUE (`organisation_key`, `source`, `external_id`) for a provisioned
+  principal. Use a registered source name with the case-exact external ID.
+  Erasure clears both columns on the subject and owned tombstones.
 - products with organisations set `access.principals.organisation_required`
   to `true` **before migrating**: a CHECK (triggers on SQLite) then requires an
   organisation on every principal except the `access.principals.instance_types`
@@ -202,9 +205,12 @@ fails if the database accepts any of them; only integrity refusals count, so
 any other database error propagates. Run it on every engine the product
 supports, SQLite included.
 
-Products generate `user_groups.public_id` as **UUID v7** in their Eloquent
-model / factory (the package migration only declares the column). The
-membership FK targets `access.users_table` when set, otherwise the table from
+Extend `Qiick\Access\Groups\UserGroup` for product relationships. It generates
+`public_id` as **UUIDv7** and uses it for route identity. Register a subclass
+of `Qiick\Access\Groups\UserGroupPolicy` and map the coarse permissions to the
+product vocabulary. The [group contract](resource-grants.md#shared-group-and-principal-contract)
+describes tenant-scoped lookups and policy restrictions. The membership FK
+targets `access.users_table` when set, otherwise the table from
 `auth.providers.users.model`, otherwise `users`. The instance super-admin
 group uses `is_instance = true` with `organisation_id` NULL; a CHECK forbids
 `is_instance = true` together with a non-null `organisation_id`.
@@ -227,14 +233,16 @@ of them, and leaving them null keeps today's behaviour.
 
 - `user_groups.source` (string(16), null = a local group) names the
   provider, for example `scim` or `oidc`.
+- `user_groups.source_connection_public_id` identifies the provider
+  connection. A null UUID maps to the source's default connection slot.
 - `user_groups.external_id` (string, null) is the provider's identifier of
   the group: SCIM's `externalId` ([RFC 7643 §3.1](https://www.rfc-editor.org/rfc/rfc7643#section-3.1)),
   case-exact, so MySQL and MariaDB store it with a NO PAD binary collation
   (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`): trailing spaces count, as on
-  SQLite and PostgreSQL. It is unique
-  per source within an organisation: the unique index is
-  (`organisation_key`, `source`, `external_id`). Set it only together with a
-  `source`: two rows with a null source never collide.
+  SQLite and PostgreSQL. The active group identity is unique per connection
+  and organisation. Its index is (`organisation_key`, `source`,
+  `source_connection_key`, `external_id`, `deletion_key`). Set the external
+  ID together with a registered `source`.
 - `user_group_user.source` (string(16), null = granted locally) marks a
   membership the provider manages, so a sync removes only its own rows.
 - `user_group_user.granted_by` (nullable, indexed foreign key to the users
@@ -243,10 +251,10 @@ of them, and leaving them null keeps today's behaviour.
   (counted as `anonymised` in the `user_group_user` store) and deleting the
   user row does the same.
 
-Products that own their group tables add the four nullable columns, the
-unique index and the `granted_by` foreign key; `AssertsGroupTablesSchema`
-checks them, and `access:check` fails while `granted_by` is missing because
-erasure writes it.
+Products that own their group tables add these nullable columns, the
+generated connection key, the unique index and the `granted_by` foreign key.
+`AssertsGroupTablesSchema` checks the resulting shape. `access:check`
+requires `granted_by` because erasure writes it.
 
 The resolver caches each decision for the request or job (C29). It is
 cleared between requests and jobs, by `TeamContextContract::switchTo()`, by fresh
@@ -308,20 +316,13 @@ against an attacker, who could change the configuration or run code anyway.
 
 A group name is unique within its organisation, and among the groups without
 an organisation (instance groups and the legacy unscoped ones): two
-organisations can both have an "Editors" group. The migration indexes
-(`organisation_key`, `name`), where `organisation_key` is a stored generated
-column holding the organisation id, or `''` without one, so organisation-less
-duplicates are refused on every engine (a plain NULL would let them through).
-externa 1.x keeps its own tables with a global unique `name`, which
-`AssertsGroupTablesSchema` accepts because it has no organisations; it adds
-`organisation_key` with the unique index when it moves to the package tables
-(additive). When externa adds organisations it also drops the global unique
-on `name`: `AssertsGroupTablesSchema` accepts either index, but keeping both
-would still forbid the same name in two organisations.
-
-A soft-deleted group keeps its name taken, as it did under the global
-unique; recreating a group with the same name needs the old row
-force-deleted (or renamed) first.
+organisations can both have an active "Editors" group. The migration indexes
+(`organisation_key`, `name`, `deletion_key`). `organisation_key` stores the
+organisation id or `''` at the installation boundary. `deletion_key` stores
+`''` for active groups and the public ID for trashed groups, which frees the
+name for reuse after soft deletion. The group schema assertion rejects a
+remaining global name constraint. Externa rehearses its removal on the
+forward schema and keeps it temporarily during the 1.x rollback window.
 
 Assert the group schema with `Qiick\Access\Testing\AssertsGroupTablesSchema`
 (fleet conformance C75). When Spatie teams are on, set
