@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use the guarded group transaction when resource grants are enabled. The
   schema assertion rejects global names that prevent reuse across organisations.
 - Resource group guards cover lifecycle upserts, explicit boundary updates,
-  and user-side membership relations using `HasGuardedGroupAssignmentsTrait`.
+  and user-side membership relations using `UserGroup::groupsFor()`.
 - The super-admin guard works on MariaDB before 11.1 (10.11 LTS): its
   isolation check read `@@transaction_isolation`, which those versions do
   not have, so every super-admin write failed with error 1193. It now reads

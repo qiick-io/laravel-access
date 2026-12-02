@@ -1105,8 +1105,8 @@ it('guards reverse group assignments and detects the production relation in conf
     $conformance = new PerimeterConformanceService;
     $conformance->assertGuardedUserGroupRelation($member->groups());
     $unguardedGroups = $member->belongsToMany(UserGroup::class, 'user_group_user', 'user_id', 'user_group_id');
-    expect(fn () => $conformance->assertGuardedUserGroupRelation($unguardedGroups))->toThrow(RuntimeException::class, 'Use HasGuardedGroupAssignmentsTrait')
-        ->and(fn () => $conformance->assertGuardedUserGroupRelation($group->roles()))->toThrow(RuntimeException::class, 'Use HasGuardedGroupAssignmentsTrait');
+    expect(fn () => $conformance->assertGuardedUserGroupRelation($unguardedGroups))->toThrow(RuntimeException::class, 'Use UserGroup::groupsFor()')
+        ->and(fn () => $conformance->assertGuardedUserGroupRelation($group->roles()))->toThrow(RuntimeException::class, 'Use UserGroup::groupsFor()');
 
     DB::transaction(function () use ($member, $group, $sibling): void {
         app(ResourceRoleWriteContextService::class)->run($member, function () use ($member, $group, $sibling): void {
@@ -1119,7 +1119,9 @@ it('guards reverse group assignments and detects the production relation in conf
     });
 
     $storedGroup = $member->groups()->sole();
+    $productGroup = new class extends UserGroup {};
     expect($storedGroup->is($group))->toBeTrue()
+        ->and($productGroup::groupsFor($member)->sole())->toBeInstanceOf($productGroup::class)
         ->and($storedGroup->pivot->source)->toBe('fixture')
         ->and($storedGroup->pivot->created_at)->not->toBeNull()
         ->and($storedGroup->pivot->updated_at)->not->toBeNull();
@@ -1139,7 +1141,7 @@ it('guards group upserts that would change lifecycle or boundary columns', funct
         ->and(fn () => $builder->upsert($record, ['id']))->toThrow(LogicException::class, 'Use the guarded Access role action')
         ->and(fn () => $builder->upsert([$record], ['id'], ['organisation_id' => PERIMETER_ORGANISATION]))->toThrow(LogicException::class, 'Use the guarded Access role action')
         ->and(fn () => $builder->upsert([$record], ['id'], ['is_instance' => true]))->toThrow(LogicException::class, 'Use the guarded Access role action')
-        ->and($builder->upsert([], ['id']))->toBe(0);
+        ->and($builder->upsert([], ['id'], ['deleted_at']))->toBe(0);
 
     $builder->upsert([$record], ['id'], ['name']);
     $stored = $sibling->fresh();

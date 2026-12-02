@@ -89,7 +89,6 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 
 ### `Qiick\Access\Groups`
 
-- `HasGuardedGroupAssignmentsTrait` (trait)
 - `UserGroup` (class)
 - `UserGroupPolicy` (class)
 - `WriteResourceGroupAction` (class)
@@ -430,9 +429,8 @@ When resource grants are enabled, write group lifecycle, memberships and
 role assignments through `Groups\WriteResourceGroupAction`. The group
 builder guards lifecycle and boundary changes through `update()` and
 `upsert()`. Membership and role relationships guard their pivot mutators.
-For user-side `groups()` relations, use `Groups\HasGuardedGroupAssignmentsTrait`.
-Override `groups()` and return `$this->guardedGroups(ProductGroup::class)`
-when using a product group subclass. Pass each product's actual reverse
+In the user model's `groups()` method return `UserGroup::groupsFor($this)`
+or call `groupsFor()` on the product's group subclass. Pass each actual reverse
 relation to `PerimeterConformanceService::assertGuardedUserGroupRelation()`
 in its conformance suite. The user-side relation supports reads and directs
 assignment writes to the group action.

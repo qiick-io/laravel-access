@@ -25,7 +25,7 @@ final class PerimeterConformanceService
     public function assertGuardedUserGroupRelation(BelongsToMany $groups): void
     {
         if (! $groups instanceof UserGroupAssignmentRelation || ! $groups->getRelated() instanceof UserGroup) {
-            throw new RuntimeException('Use HasGuardedGroupAssignmentsTrait for the user-side group relation.');
+            throw new RuntimeException('Use UserGroup::groupsFor() for the user-side group relation.');
         }
     }
 

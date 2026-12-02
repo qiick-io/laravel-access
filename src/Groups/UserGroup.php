@@ -130,6 +130,24 @@ class UserGroup extends Model
     }
 
     /**
+     * Builds a product user's groups() relation. Calling this on a product
+     * group subclass keeps that model and the user's connection inheritance.
+     * Reverse writes must use the action that locks the affected group.
+     *
+     * @template TMember of Model
+     *
+     * @param  TMember  $member
+     * @return BelongsToMany<static, TMember>
+     */
+    public static function groupsFor(Model $member): BelongsToMany
+    {
+        $group = $member->newRelatedInstance(static::class);
+
+        return (new UserGroupAssignmentRelation($group->newQuery(), $member, 'user_group_user', 'user_id', 'user_group_id', $member->getKeyName(), $group->getKeyName(), 'groups'))
+            ->withMembershipDetails();
+    }
+
+    /**
      * Keep the guarded relation specific to the two package-owned pivots.
      *
      * @param  class-string<Model>  $relatedClass

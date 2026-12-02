@@ -543,7 +543,7 @@ same protected query path.
 With resource grants enabled, `WriteResourceGroupAction` owns lifecycle
 changes and writes through `members()` and `roles()`. Direct lifecycle
 and boundary updates and pivot mutators require the action's locked group
-transaction. User-side `groups()` relations use `HasGuardedGroupAssignmentsTrait`
+transaction. User-side `groups()` relations use `UserGroup::groupsFor()`
 and leave pivot writes to the group action. Include each reverse relation in
 the perimeter conformance suite.
 
