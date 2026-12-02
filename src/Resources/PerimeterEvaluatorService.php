@@ -89,9 +89,12 @@ final readonly class PerimeterEvaluatorService
         }
 
         $grantCandidates = null;
-        $records = $this->build($request, observeActorGrants: static function (Builder $grants) use (&$grantCandidates): void {
+        $hasPageIndex = $resource->pageIndexAttribute !== null || $resource->pagePrefixAttribute !== null
+            || array_any($resource->attributes, static fn (ResourceAttributeData $attribute): bool => $attribute->pageIndexName !== null);
+        $observe = $hasPageIndex ? static function (Builder $grants) use (&$grantCandidates): void {
             $grantCandidates = $grants;
-        });
+        } : null;
+        $records = $this->build($request, observeActorGrants: $observe);
         $candidate = ResourcePredicateService::RECORDS;
         $key = "{$candidate}.{$resource->recordColumn}";
         $driver = $this->database->connection()->getDriverName();
@@ -101,8 +104,8 @@ final readonly class PerimeterEvaluatorService
         }
 
         if ($grantCandidates !== null) {
-            $page = $this->indexedPage($records, $resource, $key, $pageSize, $driver);
-            // All candidate lookups and the deciding SQL use the same live subject witnesses.
+            $page = $this->indexedPage($records, $resource, $request->organisationId, $key, $pageSize, $driver);
+            // Share the live grant ids across all candidate lookups in this statement.
             $grammar = $page->getGrammar();
             $grantTable = $grammar->wrapTable(self::PAGE_GRANTS);
             $pageTable = $grammar->wrapTable('access_page');
@@ -122,7 +125,7 @@ final readonly class PerimeterEvaluatorService
      * index path. Otherwise a term-driven join selects only indexed values.
      * The choice and both authorization predicates share one SQL snapshot.
      */
-    private function indexedPage(Builder $records, ResourceTypeData $resource, string $key, int $size, string $driver): Builder
+    private function indexedPage(Builder $records, ResourceTypeData $resource, ?string $boundary, string $key, int $size, string $driver): Builder
     {
         $database = $records->getConnection();
         $grantIds = $database->table(self::PAGE_GRANTS)->select('id')->where('effect', 'allow');
@@ -154,8 +157,8 @@ final readonly class PerimeterEvaluatorService
                     : ($attribute->pageIndexName ?? ($name === $resource->pageIndexAttribute ? $resource->pageIndexName : null));
 
                 if ($operator === 'prefix' && $relation === null) {
-                    $prefix = $this->prefixRange(clone $records, $values, $attribute->column, $driver);
-                    $pages = [$this->limitPage($prefix, $key, $size, $driver)];
+                    $prefix = $this->prefixRange(clone $records, $resource, $boundary, $values, $attribute->column, $driver);
+                    $pages = [$this->limitPage($prefix, $key, $size, $driver, isTermDriven: $driver === 'mariadb')];
                 } elseif ($driver === 'pgsql' && $relation === null) {
                     if ($operator !== 'equals') {
                         $values = $this->ordinalValues($values, $attribute, $operator);
@@ -184,10 +187,6 @@ final readonly class PerimeterEvaluatorService
             }
         }
 
-        if ($branches->from === null) {
-            return $this->limitPage($records, $key, $size, $driver);
-        }
-
         // Check the uncorrelated fallback once before touching the ordinary
         // candidate index, including on SQLite where predicate order matters.
         $ordinaryGate = $records->newQuery()->whereExists($unanchored);
@@ -206,6 +205,12 @@ final readonly class PerimeterEvaluatorService
         $multiple = $records->newQuery()->fromSub($values, 'access_multiple_values')->selectRaw('1')->offset(1)->limit(1);
         $attribute = ResourcePredicateService::RECORDS.'.'.$column;
         $single = (clone $records)->orderBy($attribute);
+
+        if ($driver === 'mariadb' && $indexName !== null) {
+            // With a scalar operand and ORDER BY, MariaDB can prefer a dense primary-key scan.
+            $single->forceIndex($indexName);
+        }
+
         $filter = $records->newQuery()->where($attribute, '=', (clone $values)->limit(1))
             ->whereNotExists($multiple);
         $this->prependFilters($single, $filter);
@@ -231,7 +236,7 @@ final readonly class PerimeterEvaluatorService
     /** Convert a finite ordinal bound into the candidate values it covers. */
     private function ordinalValues(Builder $values, ResourceAttributeData $attribute, string $operator): Builder
     {
-        $levels = array_values($operator === 'at_most' ? $attribute->order : array_reverse($attribute->order));
+        $levels = $operator === 'at_most' ? $attribute->order : array_reverse($attribute->order);
         $ranked = $values->newQuery()->selectRaw('? as operand', [$levels[0]]);
 
         foreach (array_slice($levels, 1) as $level) {
@@ -247,7 +252,7 @@ final readonly class PerimeterEvaluatorService
     }
 
     /** The byte range covers the exact path and all slash descendants. Final SQL proves the actual prefix. */
-    private function prefixRange(Builder $records, Builder $values, string $column, string $driver): Builder
+    private function prefixRange(Builder $records, ResourceTypeData $resource, ?string $boundary, Builder $values, string $column, string $driver): Builder
     {
         $actual = ResourcePredicateService::RECORDS.'.'.$column;
         $operand = ResourcePredicateService::exactText($records, 'access_prefix_bounds.operand', $driver);
@@ -264,9 +269,24 @@ final readonly class PerimeterEvaluatorService
             $collation = ResourcePredicateService::exactCollation($driver);
             $filters->whereRaw(new RegisteredSqlExpression("{$qualified} >= (({$lower->toSql()}) COLLATE {$collation})"), $lower->getBindings())
                 ->whereRaw(new RegisteredSqlExpression("{$qualified} < (({$upper->toSql()}) COLLATE {$collation})"), $upper->getBindings());
+
         } else {
             $qualified = new RegisteredSqlExpression(ResourcePredicateService::exactText($records, $actual, $driver));
             $filters->where($qualified, '>=', $lower)->where($qualified, '<', $upper);
+        }
+
+        if ($driver === 'mariadb') {
+            // Materialize the covering range before ORDER BY encourages a primary-key scan.
+            $candidate = ResourcePredicateService::RECORDS;
+            $key = "{$candidate}.{$resource->recordColumn}";
+            $range = $filters->from($resource->table.' as '.$candidate)->select("{$key} as record_key")->distinct();
+
+            if ($resource->organisationColumn !== null) {
+                $range->where("{$candidate}.{$resource->organisationColumn}", $boundary);
+            }
+
+            return $records->fromSub($range, 'access_path_range')
+                ->join($resource->table.' as '.$candidate, $key, '=', 'access_path_range.record_key');
         }
 
         $this->prependFilters($records, $filters);
@@ -499,11 +519,7 @@ final readonly class PerimeterEvaluatorService
         $this->subjects->apply($grants, $actor, $principalId, $userId, $instant, ResourcePredicateService::GRANTS);
         $this->subjects->provenance($grants, $principalId, $request->organisationId, ResourcePredicateService::GRANTS);
 
-        if ($observeGrants !== null) {
-            $alias = ResourcePredicateService::GRANTS;
-            $observeGrants($grants->select(["{$alias}.id", "{$alias}.effect", "{$alias}.scope_kind", "{$alias}.scope_public_id", "{$alias}.predicate_digest"])->distinct());
-            $grants = $records->getConnection()->table(self::PAGE_GRANTS.' as '.$alias);
-        }
+        $observeGrants?->__invoke((clone $grants)->select(['access_grant.id', 'access_grant.effect'])->distinct());
         $records->whereNotExists((clone $grants)->where('access_grant.effect', 'deny'));
 
         // Select applicable subject witnesses before evaluating candidate

@@ -14,13 +14,13 @@ final class PerimeterReadBuilder extends Builder
 {
     private const string WRITE_ERROR = 'Use the resource write action to check current and proposed attributes.';
 
-    /** Preserve SQL shape, bindings and callbacks when exposing an authorized Eloquent query. */
-    public static function fromAuthorizedQuery(Builder $query): self
+    /** Preserve Laravel's SQL shape, bindings and callbacks when protecting a base query. */
+    public static function fromQuery(Builder $query): self
     {
         $read = new self($query->getConnection(), $query->getGrammar(), $query->getProcessor());
 
-        foreach (array_intersect_key(get_object_vars($query), get_object_vars($read)) as $property => $value) {
-            $read->{$property} = $value;
+        foreach (array_keys(get_object_vars($read)) as $property) {
+            $read->{$property} = $query->{$property};
         }
 
         return $read;
@@ -43,7 +43,7 @@ final class PerimeterReadBuilder extends Builder
      * @param  list<string>  $returning
      * @param  string|list<string>|null  $uniqueBy
      */
-    public function insertOrIgnoreReturning(array $values, array $returning = ['*'], array|string|null $uniqueBy = null): never
+    public function insertOrIgnoreReturning(array $values, array $returning = [], array|string|null $uniqueBy = null): never
     {
         throw new PerimeterMissingException(self::WRITE_ERROR);
     }

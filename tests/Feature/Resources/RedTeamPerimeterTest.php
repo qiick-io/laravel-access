@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\PerimeterActorResolverContract;
+use Qiick\Access\Contracts\ResourceConstraintCompilerContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Data\PerimeterActorData;
 use Qiick\Access\Data\PerimeterRequestData;
@@ -191,6 +192,17 @@ function rtCaptureFreshnessProbe(?Connection &$primary): void
         return $fresh;
     });
     app()->instance(ResourceEpochService::class, new ResourceEpochService($factory));
+}
+
+/** Record the paginated statement and its positional operands on every engine. */
+function rtCapturePageSql(?string &$pageSql, array &$pageBindings): void
+{
+    DB::listen(static function ($statement) use (&$pageSql, &$pageBindings): void {
+        if (str_contains($statement->sql, 'record_key') && str_contains($statement->sql, 'access_candidate')) {
+            $pageSql = str_replace(['"', '`'], '', $statement->sql);
+            $pageBindings = $statement->bindings;
+        }
+    });
 }
 
 it('RT1 keeps the human owner lane of an agent when the owner is authorized through an audience', function (): void {
@@ -452,7 +464,11 @@ it('returns stable keyset pages through indexed and ordinary grant branches', fu
     expect($perimeter->orderedKeys(rtRequest(), null, 2))->toBe([]);
 });
 
-it('sends portable page projections and index instructions to each MySQL-family driver', function (string $driver): void {
+it('sends portable page projections and index instructions to each MySQL-family driver', function (string $driver, bool $hasPrefixIndex): void {
+    if ($hasPrefixIndex) {
+        rtRegisterPrefixPageIndex();
+    }
+
     // Record the public query sent to the SQL driver without needing a server
     // in the SQLite mutation job. Engine tests execute the same statements.
     $connectionName = DB::getDefaultConnection();
@@ -482,17 +498,28 @@ it('sends portable page projections and index instructions to each MySQL-family 
         expect($usesReadPdo)->toBeFalse()
             ->and($sql)->toContain('`perimeter_fixtures` as `access_candidate` FORCE INDEX (`perimeter_area_tenant`)')
             ->and($sql)->toContain('FORCE INDEX (`perimeter_visibility_tenant`)')
-            ->and(substr_count($sql, 'STRAIGHT_JOIN'))->toBe(3)
-            ->and(substr_count($sql, '`access_candidate`.`id` as record_key'))->toBe($driver === 'mysql' ? 6 : 3)
-            ->and($sql)->toContain('`access_candidate`.`path` >= ((select min(')
-            ->and($sql)->toContain('`access_candidate`.`path` < ((select max(concat(')
+            ->and(substr_count($sql, 'STRAIGHT_JOIN'))->toBe($hasPrefixIndex || $driver === 'mariadb' ? 4 : 3)
+            ->and(substr_count($sql, '`access_candidate`.`id` as record_key'))->toBe($driver === 'mysql' ? 6 : 4)
+            ->and($sql)->toContain('`access_multiple_values` limit 1 offset 1')
             ->and(str_contains($sql, 'SET_VAR(optimizer_switch'))->toBe($driver === 'mysql');
+
+        if ($driver === 'mariadb') {
+            expect($sql)->toContain('force index (perimeter_area_tenant)');
+        }
+
+        if ($hasPrefixIndex) {
+            expect($sql)->toContain('FORCE INDEX (`perimeter_prefix_tenant`)');
+        } else {
+            expect($sql)->toContain('`access_candidate`.`path` >= ((select min(')
+                ->and($sql)->toContain('`access_candidate`.`path` < ((select max(concat(');
+            expect(str_contains($sql, '`access_path_range`'))->toBe($driver === 'mariadb');
+        }
     } finally {
         DB::setDefaultConnection($connectionName);
         DB::purge('rt_plan');
         DB::forgetExtension('rt_plan');
     }
-})->with(['mysql', 'mariadb']);
+})->with([['mysql', false], ['mariadb', false], ['mysql', true], ['mariadb', true]]);
 
 it('keeps the PostgreSQL limit within each equality and ordinal index lookup', function (): void {
     $connectionName = DB::getDefaultConnection();
@@ -519,6 +546,7 @@ it('keeps the PostgreSQL limit within each equality and ordinal index lookup', f
         expect(app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), null, 2))->toBe([1]);
         expect(substr_count($connection->pageSql, 'inner join lateral'))->toBe(3)
             ->and($connection->pageSql)->toContain('"access_candidate"."area" >= "access_page_values"."operand" and "access_candidate"."area" <= "access_page_values"."operand"')
+            ->and($connection->pageSql)->toContain('select distinct "access_value_page"."record_key" from')
             ->and($connection->pageSql)->toContain('order by "access_candidate"."area" asc, "access_candidate"."id" asc limit 2) as "access_value_page"')
             ->and($connection->pageSql)->toContain('order by "access_candidate"."visibility" asc, "access_candidate"."id" asc limit 2) as "access_value_page"');
     } finally {
@@ -720,10 +748,11 @@ it('reapplies the mandatory perimeter when filters change after scopes were appl
 it('preserves Laravel nested filters, eager loads and removed scopes on a guarded builder', function (): void {
     rtGrant();
     $query = PerimeterFixtureModel::query()->forPerimeter(rtRequest())
+        ->with('existingRelation')
         ->withGlobalScope('only-first', static fn (Builder $builder): Builder => $builder->whereKey(1))
         ->where(static fn (Builder $filter): Builder => $filter->withoutGlobalScope('only-first')->whereKey(2)->with('fixtureRelation'));
     expect($query->pluck('id')->all())->toBe([2])
-        ->and(array_keys($query->getEagerLoads()))->toBe(['fixtureRelation']);
+        ->and(array_keys($query->getEagerLoads()))->toBe(['existingRelation', 'fixtureRelation']);
     $scoped = PerimeterFixtureModel::query()->forPerimeter(rtRequest())->where('id', 2)->applyScopes();
     expect($scoped->getModels('path')[0]->path)->toBe('docs/handbook/chapter');
     expect(PerimeterFixtureModel::query()->forPerimeter(rtRequest())->where('path', null)->exists())->toBeFalse();
@@ -901,7 +930,24 @@ it('pages the finite ordinals and exact segments in key order without duplicate 
     DB::table('perimeter_fixtures')->where('id', 4)->update(['visibility' => 'public']);
     $bound = rtGrant(['fixture.visibility' => ['version' => 1, 'operator' => 'at_most', 'level' => 'internal']]);
     $evaluator = app(PerimeterEvaluatorService::class);
+    $pageSql = null;
+    $pageBindings = [];
+    rtCapturePageSql($pageSql, $pageBindings);
     expect($evaluator->orderedKeys(rtRequest(), null, 50))->toBe([1, 2]);
+    expect(preg_match_all('/select \? as operand(.*?) as access_levels/', $pageSql, $levelQueries))->toBeGreaterThanOrEqual(2);
+
+    foreach ($levelQueries[1] as $levelQuery) {
+        expect(substr_count($levelQuery, 'select ?'))->toBe(2);
+    }
+
+    expect($pageSql)->toContain('access_levels.operand = ? and access_anchor.value_text in (?, ?, ?)')
+        ->and($pageSql)->toContain('access_levels.operand = ? and access_anchor.value_text in (?, ?)')
+        ->and($pageSql)->toContain('access_levels.operand = ? and access_anchor.value_text in (?)')
+        ->and($pageSql)->toContain('from perimeter_fixtures as access_candidate where access_candidate.path');
+
+    $serializedBindings = implode('|', $pageBindings);
+    expect($serializedBindings)->toContain('public|internal|restricted|fixture.visibility')
+        ->and($serializedBindings)->toContain('restricted|internal|public|fixture.visibility');
 
     app(WriteResourceGrantAction::class)->revoke($bound, RT_ORGANISATION, 'revoked');
     rtGrant(['fixture.visibility' => ['version' => 1, 'operator' => 'at_least', 'level' => 'internal']]);
@@ -909,6 +955,44 @@ it('pages the finite ordinals and exact segments in key order without duplicate 
     rtGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/handbook']]);
     expect($evaluator->orderedKeys(rtRequest(), null, 50))->toBe([2, 3])
         ->and($evaluator->orderedKeys(rtRequest(), 2, 50))->toBe([3]);
+});
+
+it('keeps named equality indexes after attributes that require a product compiler', function (): void {
+    $compiler = new class implements ResourceConstraintCompilerContract
+    {
+        public function constrain(Illuminate\Database\Query\Builder $predicate, string $operator, string $candidateColumn, string $operandColumn): void
+        {
+            $predicate->whereColumn($candidateColumn, '<>', $operandColumn);
+        }
+    };
+    $resource = new ResourceTypeData('fixture.named', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+        'custom.path' => new ResourceAttributeData('path', 'text', ['prefix'], compiler: $compiler),
+        'fixed.area' => new ResourceAttributeData('area', 'text', ['equals'], pageIndexName: 'perimeter_area_tenant'),
+    ]);
+    $plain = new ResourceTypeData('fixture.plain', 'perimeter_fixtures', 'id', 'organisation_id', ['read']);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource, $plain]));
+    $request = new PerimeterRequestData($resource->name, 'read', RT_ORGANISATION, new ResourceScopeData('boundary'));
+    $writer = app(WriteResourceGrantAction::class);
+    $writer->create(new ResourceGrantData(GrantSubjectEnum::Principal, RT_PERSON, RT_ORGANISATION, $resource->name, $request->scope, 'read', GrantEffectEnum::Allow, [
+        'custom.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/other'],
+    ]), isProvisioning: true);
+    $writer->create(new ResourceGrantData(GrantSubjectEnum::Principal, RT_PERSON, RT_ORGANISATION, $resource->name, $request->scope, 'read', GrantEffectEnum::Allow, [
+        'fixed.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'support'],
+    ]), isProvisioning: true);
+    $writer->create(new ResourceGrantData(GrantSubjectEnum::Principal, RT_PERSON, RT_ORGANISATION, $plain->name, $request->scope, 'read', GrantEffectEnum::Allow), isProvisioning: true);
+
+    $pageSql = null;
+    $pageBindings = [];
+    rtCapturePageSql($pageSql, $pageBindings);
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($evaluator->orderedKeys($request, null, 3))->toBe([1, 2, 3])
+        ->and($pageSql)->toContain('order by access_candidate.area asc, access_candidate.id asc limit 3')
+        ->and($pageSql)->toContain('access_candidate.area = ')
+        ->and($pageSql)->not->toContain('access_prefix_bounds')
+        ->and($pageBindings)->toContain('fixed.area');
+    $plainRequest = new PerimeterRequestData($plain->name, 'read', RT_ORGANISATION, $request->scope);
+    expect($evaluator->orderedKeys($plainRequest, 1, 1))->toBe([2])
+        ->and($pageSql)->not->toContain('access_indexed_page');
 });
 
 it('validates named indexes on direct equality and ordinal attributes', function (): void {
@@ -941,6 +1025,10 @@ it('RT22 exposes Laravel base reads while every base mutation is refused', funct
     ] as $method => $arguments) {
         expect(fn () => (clone $base)->{$method}(...$arguments))->toThrow(PerimeterMissingException::class, 'resource write action');
     }
+
+    $query->setQuery(DB::table('perimeter_fixtures')->where('id', 1));
+    expect($query->toBase()->pluck('id')->all())->toBe([1])
+        ->and(fn () => $query->truncate())->toThrow(PerimeterMissingException::class, 'resource write action');
 
     expect(DB::table('perimeter_fixtures')->orderBy('id')->pluck('path')->all())->toBe(['docs/other', 'docs/handbook/chapter', 'docs/handbook-extra', 'docs/handbook']);
 });

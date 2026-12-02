@@ -197,9 +197,10 @@ For sparse paths, register `pagePrefixAttribute`, `pagePrefixRelation` and
 and every ancestor obtained by removing whole path segments. Its
 `scopeColumn` contains the exact prefix. Index the boundary, prefix and
 record columns together and maintain the relation in the same transaction
-as the resource path. A direct prefix attribute can also use a binary-collated
-index on the resource table's boundary, path and record columns. That index
-supports the range between the least active prefix and the greatest prefix
+as the resource path. For types with page indexes, a direct prefix attribute
+can also use a binary-collated index on the resource table's boundary, path
+and record columns. That index supports the range between the least active
+prefix and the greatest prefix
 upper bound, without a separate ancestor registration. Prefer the ancestor
 relation when active prefixes span a broad range of unrelated paths. Each
 anchor has its own lookup. Branches with no usable anchor use the ordered
