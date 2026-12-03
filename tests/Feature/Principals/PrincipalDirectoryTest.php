@@ -268,7 +268,9 @@ function raceInChildProcesses(int $workers, Closure $work): array
         if ($childPid === 0) {
             try {
                 app()->forgetInstance(PrincipalDirectory::class);
-                DB::connection()->getPdo();
+                // MariaDB checks its server version before the first query can
+                // reconnect the inherited, disconnected connection.
+                DB::reconnect()->getPdo();
 
                 if ($startAt > microtime(true)) {
                     time_sleep_until($startAt);
