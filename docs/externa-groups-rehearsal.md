@@ -193,10 +193,13 @@ Verify that the service account cannot sign in or delegate. Check that
 the admin UI and API flag migrated keys and identify the responsible
 admin. Replace the service principal under an eligible admin in the same
 organisation. Review and confirm the row-loss report. Verify that every
-token and per-key ceiling survives, effective access cannot widen, the
-original principal is inactive, and both principal IDs appear in the
-activity log. Exercise a stale confirmation and a concurrent replacement
-and verify both are refused. Check the upgrade guide and changelog for the
+token survives and each replacement ceiling intersects the copied
+constraints with its new root’s access. Verify that effective access
+cannot widen, the original principal is inactive, and the activity log
+records both service principal IDs and each original and replacement
+ceiling ID. Change a key between review and confirmation and race two
+replacements of the same principal. Verify that the stale confirmation
+and the losing replacement are refused. Check the upgrade guide and changelog for the
 planned 2.0 active-human-root requirement. A 1.6 rollback on the forward database must retain service
 bindings and per-key ceilings and must not restore a deactivated key.
 

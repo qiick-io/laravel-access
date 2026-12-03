@@ -836,9 +836,12 @@ eligible human root in the same organisation or reissue the key to a
 human owner. Preview each key’s row losses before confirmation. In one
 locked transaction, verify that the confirmed report still matches and
 prove that replacement cannot widen access. Create the replacement
-principal, move the keys and their ceilings without rotating tokens,
-deactivate the original principal, and record both principal IDs in the
-activity log. Refuse concurrent or stale confirmations. Every new key in
+principal and a replacement ceiling for each key. The effective ceiling
+is the intersection of the copied constraints with the new human root’s
+access. Move the keys without rotating tokens and deactivate the original
+principal. Record both service principal IDs and each original and
+replacement ceiling ID in the activity log. Refuse the entire transaction
+if any key changed since confirmation. Every new key in
 1.6 requires a human or service principal owner. No ownerless key is
 authenticated as a public actor. In Externa 2.0, service accounts must
 always keep an active human root.
