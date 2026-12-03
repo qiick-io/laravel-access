@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Contracts\PrincipalNarrowingContract` lets products retire access mirrors
+  inside the same transaction as principal deactivation and erasure, including
+  owned descendants and ceilings. The default binding is a no-op. If a
+  product hook throws, principal and epoch changes roll back with the mirror
+  writes. `PrincipalDeactivatedEvent` is published after the outermost commit.
 - Provider connection scopes for group and principal external IDs.
   The create migrations carry the new columns and
   keys, and principal erasure clears provenance on retained tombstones.
