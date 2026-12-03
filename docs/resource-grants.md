@@ -898,20 +898,19 @@ historical timestamps. Expand in product-owned forward-only migrations.
    A later restore goes through the authorized reactivate or provision
    path and cannot revive erased identities. Prove a safe hard-delete
    refusal once restrictive FKs are in place.
-3. Ship a compatible 1.5.x maintenance build before activating the
-   new path. It writes public IDs and teams, honors both membership
-   timestamps and legacy revocation markers, handles restrictive
-   principal/user FK deletion via erasure or a clean deny, and has the
-   new evaluator available on every protected surface. Persist a
-   monotonic cutover epoch in the primary DB. From activation onward
-   both the new build and the rollback build consult the live
-   evaluator. The rollback build intersects its compatible legacy
-   view with that evaluator. It cannot reset the epoch, skip either
-   condition or use an older registry. Before activation, fence all
-   web nodes, workers, scheduled jobs and delivery paths without the
-   guarded reader. Roll back application code on the forward-migrated
-   database. Reversing schema or restoring an earlier database copy
-   does not qualify as rollback.
+3. Ship Externa 1.6 as the compatibility expansion and use it as the
+   rollback build for a later activation release. It writes public IDs and
+   teams, honors both membership timestamps and legacy revocation markers,
+   and handles restrictive principal/user FK deletion via erasure or a
+   clean deny. Compare the staged evaluator with the compatible legacy
+   view in shadow while deploying 1.6. After 1.6 is deployed, the later
+   activation release may publish the monotonic cutover epoch in the primary
+   DB once every activation gate is satisfied. From that epoch onward, 1.6
+   intersects its compatible legacy view with the live evaluator and keeps
+   other routes and writers fenced. Fence all nodes, workers, scheduled jobs
+   and delivery paths without a guarded reader before activation. Roll back
+   application code on the forward-migrated database and retain the monotonic
+   epoch. Use the same live registry on both builds.
 4. While rollback remains supported, register the Externa mirror as a
    mandatory, synchronous package grant-lifecycle hook. It runs in the
    locked transaction for every affected narrowing, on bridged sources

@@ -210,14 +210,22 @@ activation, verify that each visible row satisfies both filters.
 
 ## 4. Rehearse application rollback on the forward schema
 
-While the global name key is still present, switch to the pinned compatible
-1.5.x build against the forward-migrated database. Repeat the group and
-membership smoke tests and prove that the build writes stable UUIDs and
-team keys, honors both timestamps, and handles a linked user's hard-delete
-refusal. Switch back to the upgrade build and compare the fixture rows again.
-Keep the forward database and the monotonic cutover epoch during both
-switches. Once grant activation has occurred, rollback also requires the
-live evaluator and the subset rehearsal in the [design][design].
+Deploy Externa 1.6 as the expansion release while the global name key
+is still present. Rehearse on the forward-migrated database and prove that
+1.6 writes stable UUIDs and team keys, honors both membership timestamps,
+and handles a linked user's hard-delete refusal. Compare the staged grant
+evaluator with the legacy reader in shadow before proceeding.
+
+Use the deployed 1.6 build as the rollback target for a later activation
+release. Activation is fenced throughout the 1.6 rollout. Before the
+later cutover, exercise the synchronous narrowing mirror and revoke a
+previously used grant. Switch back to 1.6 against that same database and
+keep the monotonic cutover epoch. For each enabled rollback reader, verify
+that the intersection of the compatible legacy view and the live evaluator
+is a subset of the authoritative rows and fields. Keep other readers and
+writers fenced during the rollback. Repeat the fixture comparisons after
+returning to the activation build. See the [grant design][design] for the
+full activation gate.
 
 Record one row per engine and baseline with the candidate SHA, migration
 and backfill durations, fixture counts, constraint results, policy parity,
