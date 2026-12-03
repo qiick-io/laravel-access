@@ -161,6 +161,34 @@ switch. [Externa 1.5.3 permission configuration][legacy-teams]
    rename UI expose only conflicts in the actor's current boundary. Keep
    multi-organisation name reuse disabled in the live compatibility window.
 
+### Verify the Externa 1.6 API key transition
+
+Use a populated v1.5.5 baseline for this check. Record the effective
+REST and GraphQL permissions of several active ownerless keys with
+different role policies, collection and field restrictions, and
+translated file and read-only scopes. Include an owned key, an expired
+ownerless key and a revoked ownerless key. Record denied operations,
+including an ownerless key's MCP request.
+
+Rehearse the service-principal backfill described in the [grant design][api-key-transition].
+Interrupt it after a committed batch and resume twice. Verify that each
+affected organisation has one non-interactive `service` principal with
+`externa-1.6-ownerless-keys` provenance, each active ownerless key has its
+own ceiling and one activity-log reassignment, and the original token
+still has exactly the recorded effective access. Verify that the other
+keys keep their original binding and state. A key must never gain access
+to a sibling organisation or act as a public principal. Verify that
+service deactivation stops its keys and that newly issued keys require a
+valid owner.
+
+Check that the admin UI and API flag migrated keys while the responsible
+admin is unassigned, that the admin must belong to the same organisation,
+and that assigning or changing the admin leaves authorization unchanged.
+Check the upgrade guide and changelog for the planned 2.0 enforcement.
+In the 2.0 rehearsal, a service account without a responsible admin is
+disabled. A 1.6 rollback on the forward database must retain service
+bindings and per-key ceilings and must not restore a deactivated key.
+
 ## 4. Rehearse application rollback on the forward schema
 
 While the global name key is still present, switch to the pinned compatible
@@ -184,3 +212,4 @@ document records the procedure and contains no Externa execution results.
 [groups]: ../database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php
 [principals]: ../database/migrations/principals/2026_11_24_100000_create_principals_table.php
 [design]: resource-grants.md#externa-1x-expansion-and-rollback-rehearsal
+[api-key-transition]: resource-grants.md#externa-collections-fields-and-files

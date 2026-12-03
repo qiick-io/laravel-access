@@ -800,11 +800,36 @@ bundle subject to the old read-only limit, if present. For 1.5.3 keys
 whose migration already translated this to scopes, read that durable
 scope/role record. Leave coarse scopes in credentials and keep all
 resource limits, such as collection allowlists and private file
-restrictions, on the profile. Revoke active ownerless keys at cutover and
-issue replacements only after controlled re-enrollment with a verified
-human owner. Restrict key owner FK deletion after revoking/disposing
-legacy keys through the erasure path. No ownerless key is authenticated
-as a public actor.
+restrictions, on the profile.
+
+For Externa 1.6, create one non-interactive service principal per
+organisation that has active ownerless API keys. Use the `service` kind
+and record `externa-1.6-ownerless-keys` as its provenance. Attach those
+keys to the principal in a restartable backfill and audit each
+reassignment without recording the token. Preserve each key's existing
+token, expiry, revocation state, and effective 1.5.5 access. Use a
+separate enumerated ceiling for each key, derived from its durable
+scopes, collection and field restrictions, and role policy. Honor the
+already translated file and read-only scopes. The ceiling must not
+grant a new route or operation, including MCP access that required a
+human owner in 1.5.5. Deactivating the service principal stops its
+keys. Restrict deletion of a key owner while keys still reference it.
+
+The responsible person is a human admin of the same organisation.
+Record that relationship separately from the service credential's
+authority so assigning or changing the person cannot change a key's
+effective permissions. The relationship may be empty in 1.6. The
+admin UI and API flag migrated keys and ask the maintainer to assign a
+responsible person or reissue the key to a human owner. Every new key in
+1.6 requires a human or service principal owner. No ownerless key is
+authenticated as a public actor. Externa 2.0 disables service accounts
+with no responsible admin.
+
+Before activation, prove that the configured Access evaluator supports
+this explicitly classified non-delegated service path while retaining
+the human owner-chain requirement for delegated services. The rollback
+build must recognize the same bindings and apply the same live ceiling
+and revocation checks.
 [Collection rules](https://github.com/qiick-io/externa-core/blob/afeaee8a7c4198cc952225a6a400c60b7a64bc56/app/Services/Api/CollectionPermissionRulesService.php),
 [legacy field comparator](https://github.com/qiick-io/externa-core/blob/afeaee8a7c4198cc952225a6a400c60b7a64bc56/app/Services/Collections/FieldConditionEvaluatorService.php),
 [file permissions](https://github.com/qiick-io/externa-core/blob/afeaee8a7c4198cc952225a6a400c60b7a64bc56/database/migrations/2026_08_01_000008_create_file_permissions_table.php),
@@ -822,7 +847,7 @@ as a public actor.
 | Externa collection and file role ACL | ``Preserved`` for recorded positive role rules, including defaults and live role binding for public access. ``Intentional tightening`` for independently merged item/field rules, omitted key item filters, private-file rights without a complete role witness, and unresolved file visibility. |
 | Externa Spatie-only collections and files | ``Intentional tightening.`` Remove unrestricted collection and file fallbacks. An administrator with only coarse Spatie permissions must receive explicit role-based grants. Existing super-admin baselines use the protected audience row above. |
 | Externa public role | ``Preserved`` only at declared public entry points. Bind the server-classified anonymous actor to the current registered public role or equivalent explicit audience grant and retain the role's scope and item/field/file guards. Reject unverified, disabled or revoked keys. |
-| Externa ownerless credentials | ``Intentional tightening.`` Revoke and deny. Re-enrolled credentials with verified owners are separate, auditable grants. |
+| Externa 1.5.5 ownerless API keys | ``Preserved in 1.6.`` Migrate active keys to an organisation service principal with per-key ceilings and the same effective access. In 2.0, disable service accounts that lack a responsible admin. |
 
 ### Externa 1.x expansion and rollback rehearsal
 
