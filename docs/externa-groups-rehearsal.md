@@ -171,7 +171,12 @@ ownerless key and a revoked ownerless key. Record denied operations,
 including an ownerless key's MCP request.
 
 Rehearse the service-principal backfill described in the [grant design][api-key-transition].
-Interrupt it after a committed batch and resume twice. Verify that each
+Verify that the pre-upgrade report and migration list each organisation
+with active ownerless keys and no eligible human root. Verify that the
+migration aborts before changing any key assignment. Include fixtures
+that select the active organisation owner and that fall back to the
+oldest active admin. Once every affected organisation has an eligible
+root, interrupt the backfill after a committed batch and resume twice. Verify that each
 affected organisation has one non-interactive `service` principal with
 `externa-1.6-ownerless-keys` provenance, each active ownerless key has its
 own ceiling and one activity-log reassignment, and the original token
@@ -181,13 +186,18 @@ to a sibling organisation or act as a public principal. Verify that
 service deactivation stops its keys and that newly issued keys require a
 valid owner.
 
-Check that the admin UI and API flag migrated keys while the responsible
-admin is unassigned, that the admin must belong to the same organisation,
-and that assigning or changing the admin leaves authorization unchanged.
-Check the upgrade guide and changelog for the planned 2.0 enforcement.
-In the 2.0 rehearsal, a service account without a responsible admin is
-disabled. A 1.6 rollback on the forward database must retain service
+Verify that the service account cannot sign in or delegate. Check that
+the admin UI and API flag migrated keys and identify the responsible
+admin. Reassign the root to an eligible admin in the same organisation
+and prove that reassignment cannot widen the per-key ceiling. Check the
+upgrade guide and changelog for the planned 2.0 active-human-root
+requirement. A 1.6 rollback on the forward database must retain service
 bindings and per-key ceilings and must not restore a deactivated key.
+
+Use human-owned keys whose role filter differs from their owner's filter
+to verify the pre-upgrade report. Include one case where rows will shrink
+and one where both filters already match the same visible rows. After
+activation, verify that each visible row satisfies both filters.
 
 ## 4. Rehearse application rollback on the forward schema
 
