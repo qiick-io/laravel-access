@@ -810,7 +810,7 @@ organisation that has active ownerless API keys. Use the `service` kind
 and record `externa-1.6-ownerless-keys` as its provenance. Attach those
 keys to the principal in a restartable backfill and audit each
 reassignment without recording the token. Preserve each key's existing
-token, expiry, revocation state, and effective 1.5.5 access. Use a
+token, expiry, and revocation state. Use a
 separate enumerated ceiling for each key, derived from its durable
 scopes, collection and field restrictions, and role policy. Honor the
 already translated file and read-only scopes. The ceiling must not
@@ -818,11 +818,18 @@ grant a new route or operation, including MCP access that required a
 human owner in 1.5.5. Deactivating the service principal stops its
 keys. Restrict deletion of a key owner while keys still reference it.
 
-At migration, the service account's responsible human root is the
-active owner of the organisation, or its oldest active admin if the
-owner is unavailable. The pre-upgrade report lists affected organisations
-with no eligible human root. The migration stops and lists the same
-organisations before reassigning keys. The admin UI and API identify
+At migration, consider the active organisation owner first, then active
+administrators in seniority order. Select the first eligible human whose
+effective resource grants cover every row visible to each active ownerless
+key in the organisation on 1.5.5. The default evaluator still intersects
+the key's ceiling with that person's live grants. If nobody covers all
+legacy rows, select the active owner, or the oldest active administrator
+when the owner is unavailable. The pre-upgrade report shows the selected
+root and each affected key, collection, and row the migration would
+remove from view. Administrators can review the findings and adjust that
+person's grants before upgrading. If no eligible human is available,
+the report and migration list the affected organisations and the
+migration stops before reassigning keys. The admin UI and API identify
 migrated keys and their responsible admin. An authorised admin can
 reassign the root to another eligible admin in the same organisation
 or reissue the key to a human owner. Every new key in 1.6 requires a
@@ -830,8 +837,8 @@ human or service principal owner. No ownerless key is authenticated as
 a public actor. In Externa 2.0, service accounts must always keep an
 active human root.
 
-Before activation, prove that the configured Access evaluator preserves
-each migrated key's recorded access under the selected root. The service
+Before activation, prove that applying the selected root yields exactly
+the reported access and never widens the recorded legacy permissions. The service
 account cannot delegate or sign in. The rollback build must recognise the
 same bindings and apply the same live ceiling and revocation checks.
 [Collection rules](https://github.com/qiick-io/externa-core/blob/afeaee8a7c4198cc952225a6a400c60b7a64bc56/app/Services/Api/CollectionPermissionRulesService.php),
@@ -851,7 +858,7 @@ same bindings and apply the same live ceiling and revocation checks.
 | Externa collection and file role ACL | ``Preserved`` for recorded positive role rules, including defaults and live role binding for public access. ``Intentional tightening`` for independently merged item/field rules, omitted key item filters, private-file rights without a complete role witness, and unresolved file visibility. |
 | Externa Spatie-only collections and files | ``Intentional tightening.`` Remove unrestricted collection and file fallbacks. An administrator with only coarse Spatie permissions must receive explicit role-based grants. Existing super-admin baselines use the protected audience row above. |
 | Externa public role | ``Preserved`` only at declared public entry points. Bind the server-classified anonymous actor to the current registered public role or equivalent explicit audience grant and retain the role's scope and item/field/file guards. Reject unverified, disabled or revoked keys. |
-| Externa 1.5.5 ownerless API keys | ``Preserved in 1.6.`` Migrate active keys to an organisation service principal with per-key ceilings and the same effective access. In 2.0, service accounts must always keep an active human root. |
+| Externa 1.5.5 ownerless API keys | ``Preserved where the human root covers legacy access.`` Migrate active keys to an organisation service principal with per-key ceilings and report any narrowing before upgrade. In 2.0, service accounts must always keep an active human root. |
 
 ### Externa 1.x expansion and rollback rehearsal
 

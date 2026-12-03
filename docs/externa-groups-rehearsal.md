@@ -173,15 +173,18 @@ including an ownerless key's MCP request.
 Rehearse the service-principal backfill described in the [grant design][api-key-transition].
 Verify that the pre-upgrade report and migration list each organisation
 with active ownerless keys and no eligible human root. Verify that the
-migration aborts before changing any key assignment. Include fixtures
-that select the active organisation owner and that fall back to the
-oldest active admin. Once every affected organisation has an eligible
-root, interrupt the backfill after a committed batch and resume twice. Verify that each
+migration aborts before changing any key assignment. Include one fixture
+where an administrator covers every legacy row and an earlier candidate
+does not. Include another where no candidate covers all rows. Verify that
+the report names the fallback root and identifies every affected key,
+collection, and row that loses access. After choosing the root, interrupt
+the backfill after a committed batch and resume twice. Verify that each
 affected organisation has one non-interactive `service` principal with
 `externa-1.6-ownerless-keys` provenance, each active ownerless key has its
 own ceiling and one activity-log reassignment, and the original token
-still has exactly the recorded effective access. Verify that the other
-keys keep their original binding and state. A key must never gain access
+has exactly the recorded effective access minus any losses from the
+reported root intersection. Verify that the other keys keep their
+original binding and state. A key must never gain access
 to a sibling organisation or act as a public principal. Verify that
 service deactivation stops its keys and that newly issued keys require a
 valid owner.
