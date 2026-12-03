@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Qiick\Access\Events;
 
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
+use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
-use Qiick\Access\Principals\Principal;
 
 /**
  * Dispatched after PrincipalDirectory::deactivate() or markErased() commits,
@@ -17,14 +17,14 @@ use Qiick\Access\Principals\Principal;
  *
  * @api
  */
-final class PrincipalDeactivatedEvent implements ShouldDispatchAfterCommit
+final readonly class PrincipalDeactivatedEvent implements ShouldDispatchAfterCommit
 {
     /**
      * @param  list<string>  $ownedIds  every principal owned directly or transitively
      */
     public function __construct(
-        public readonly Principal $principal,
-        public readonly DeactivationReasonEnum $reason,
-        public readonly array $ownedIds,
+        public PrincipalData $principal,
+        public DeactivationReasonEnum $reason,
+        public array $ownedIds,
     ) {}
 }

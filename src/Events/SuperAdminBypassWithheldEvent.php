@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Events;
 
-use Illuminate\Contracts\Auth\Authenticatable;
-
 /**
  * A super-admin also holds other roles, so the resolver withheld the
  * super-admin bypass (fail-closed, decision 2026-11-26). Products notify the
@@ -14,9 +12,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @api
  */
-final class SuperAdminBypassWithheldEvent
+final readonly class SuperAdminBypassWithheldEvent
 {
     public function __construct(
-        public readonly Authenticatable $user,
+        public ?string $userPublicId,
     ) {}
 }

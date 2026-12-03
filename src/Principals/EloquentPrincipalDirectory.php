@@ -15,6 +15,7 @@ use InvalidArgumentException;
 use LogicException;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Contracts\ResourceRoleDelegationContract;
+use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
@@ -231,7 +232,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
         // The guarded update is a no-op on an already deactivated row, so the
         // event reports the reason that is stored, not the one requested.
-        $this->events->dispatch(new PrincipalDeactivatedEvent($principal, $principal->deactivation_reason ?? $reason, $ownedIds));
+        $this->events->dispatch(new PrincipalDeactivatedEvent(PrincipalData::fromPrincipal($principal), $principal->deactivation_reason ?? $reason, $ownedIds));
     }
 
     /** @internal The fleet eraser shares the directory's configured model and transaction. */
@@ -581,7 +582,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
     private function announceIfCreated(Principal $principal): Principal
     {
         if ($principal->wasRecentlyCreated) {
-            $this->events->dispatch(new PrincipalCreatedEvent($principal));
+            $this->events->dispatch(new PrincipalCreatedEvent(PrincipalData::fromPrincipal($principal)));
         }
 
         return $principal;

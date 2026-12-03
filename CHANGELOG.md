@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** Principal lifecycle events carry immutable `PrincipalData`
+  snapshots. The withheld super-admin bypass event carries a nullable user
+  public UUID.
+- Freeze the resource-grant operators and trace-only provenance exercised by
+  Instituta and Excubia. Mark the other operators, custom compiler and live
+  source witness options internal pending product adoption.
 - Require PHP 8.4 or later.
 - Documented why the package tables carry no `schema_version` column
   (`docs/decisions/2026-12-01-no-schema-version.md`). No schema change.
