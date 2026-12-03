@@ -10,6 +10,25 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Event payloads and resource grants
+
+- `PrincipalCreatedEvent::principal` and `PrincipalDeactivatedEvent::principal`
+  now hold `Data\PrincipalData`. Use `principal->publicId` for the principal
+  UUID (formerly `principal->id`), `principal->kind` for `type`, and
+  camel-case names for the other snapshot fields. The directory still
+  returns the Eloquent model to callers. Listeners that need a product
+  relation can query their configured principal model by the public UUID.
+  Update listener tests and any code constructing these events directly.
+- `SuperAdminBypassWithheldEvent::userPublicId` replaces `user`. Resolve the
+  product's user by its public UUID when present. A null UUID still reports
+  the withheld bypass.
+- Use the public operators `equals`, `prefix` and `at_most` and the
+  trace-only grant provenance options described in
+  [Public API](docs/public-api.md#constraint-terms-and-provenance).
+  Other built-in operators, the custom compiler and live witness options
+  are internal pending product adoption. Existing stored grants keep the
+  same representation and behaviour.
+
 ### No `schema_version` column
 
 - Nothing to do: the package tables keep their shape and gain no

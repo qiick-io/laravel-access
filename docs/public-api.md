@@ -17,9 +17,8 @@ Public means the class name, its public methods, constructor, public
 properties and constants (`ActorPayloadStamper::PAYLOAD_KEY`,
 `AccessEraser::DELETE` / `ANONYMISE`, `ProbeAbility::NAME`, the readonly
 properties of the events), and for enums the case names and backing values
-(backing values are stored and compared). A method tagged `@internal` on a
-public class (`EffectivePermissionResolver::cachedVerdictCount()`, the
-erasure hooks of `EloquentPrincipalDirectory`) is not public.
+(backing values are stored and compared). The `@internal` tag excludes
+individual members, constructor options and input values from the freeze.
 
 ### `Qiick\Access`
 
@@ -40,7 +39,6 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `ListsAllGroupRolesContract` (interface)
 - `PerimeterActorResolverContract` (interface)
 - `PermissionVocabularyContract` (interface)
-- `ResourceConstraintCompilerContract` (interface)
 - `ResourceGrantGovernanceContract` (interface)
 - `ResourceRoleDelegationContract` (interface)
 - `RoleCatalogContract` (interface)
@@ -54,6 +52,7 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `PerimeterActorData` (class)
 - `PerimeterConstraintData` (class)
 - `PerimeterRequestData` (class)
+- `PrincipalData` (class)
 - `ResourceAttributeData` (class)
 - `ResourceCredentialWitnessData` (class)
 - `ResourceGrantData` (class)
@@ -171,9 +170,6 @@ and coarse credential scopes before returning a context. It supplies
 `ResourceCredentialWitnessData` for a credential on the grants connection.
 For delegated subjects, it supplies the verified human owner's audience
 names separately in `PerimeterActorData::ownerAudiences`.
-Register a `ResourceConstraintCompilerContract` for a product operator
-over typed operand columns. The evaluator groups its SQL inside the
-grant and owns the tenant join.
 Ordinary grant and enrollment actions prove containment against fresh
 package grants of the verified human actor under the write lock. Product
 governance and role-delegation adapters can restrict those writes further.
@@ -183,6 +179,35 @@ authorizes the `provision-` operation, and the audit records the mode.
 Group and role audit snapshots include the affected subject and previous
 and resulting memberships or roles. The sink maps internal user keys
 to pseudonymous audit references.
+
+#### Constraint terms and provenance
+
+The `@api` constraint operators are `equals` for typed equality,
+`prefix` for whole path segments and `at_most` for an inclusive bound
+in the attribute's registered order. The public envelope includes
+`mode: allowlist` for equality and `access.any-of` for alternative
+branches. Instituta uses all three operators. Excubia uses equality.
+
+`not_equals`, `not_prefix`, `at_least`, `empty`, `not_empty`, `less_than`,
+`at_or_below`, `greater_than`, `at_or_above` and `contains` are `@internal`.
+Custom operators, `ResourceAttributeData::compiler` and
+`ResourceConstraintCompilerContract` are also `@internal`. Generated
+term operators such as `constant_true` and
+`constant_false` are internal storage details.
+
+`ResourceGrantData::source`, `sourcePublicId`, `sourceSlot` and
+`sourceRevision` are `@api` for the trace-only sources exercised by
+Excubia. Use `new ResourceSourceData()` to register a trace-only source.
+Pass its registered name, the source UUID, a nonnegative slot up to
+65535 and a positive revision. The source name, UUID and slot identify the
+assignment across revisions. Manual grants use `manual` with the UUID,
+slot and revision omitted. `ResourceSourceData`'s live witness options
+(`table`, `publicIdColumn`, `slotColumn`, `revisionColumn`,
+`organisationColumn` and `principalColumn`) are `@internal`. Review the
+internal operators, compiler and live witness options for promotion as
+the Externa adoption exercises them.
+
+#### Evaluation and storage
 
 `PerimeterEvaluatorService` returns the authorized SQL relation for
 list, search and export, plus record and field queries. Use
@@ -375,9 +400,18 @@ themselves (see [adoption.md](adoption.md)).
 
 | Type | When |
 | --- | --- |
-| `Events\PrincipalCreatedEvent` | After commit: a new principal row was created by `forMember`, `createService` or `instance` (not when an existing one is returned); a rolled-back creation never reaches a listener |
-| `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call `deactivate()` preserves an inactive principal's stored reason. `markErased()` records `Erased` while retaining the user link and the original cutoff. `ownedIds` lists all directly and transitively owned principals so a listener can revoke their keys too. |
+| `Events\PrincipalCreatedEvent` | After commit when `forMember`, `createService` or `instance` creates a new principal. `principal` is a `PrincipalData` snapshot. |
+| `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call. `principal` is a `PrincipalData` snapshot. `reason` reports the stored deactivation reason. `markErased()` records `Erased` while retaining the user link and original cutoff. `ownedIds` lists the public IDs of directly and transitively owned principals so listeners can revoke their keys. |
+| `Events\SuperAdminBypassWithheldEvent` | When a mixed super-admin holder's bypass is first withheld in the current scope. `userPublicId` is the UUID from the user's stored `public_id`, or null when the user has no such UUID. |
 | `Principals\UserHasPrincipalsException` | An Eloquent hard delete of a user who still has principals (erase them first through `AccessEraser`); other deletes fail on the restrict foreign key |
+
+Both principal events capture `PrincipalData` when the directory performs
+the operation. It contains `publicId` (the principal UUID), `kind`,
+`organisationId`, `ownerPrincipalId`, provenance (`source`,
+`sourceConnectionPublicId`, `externalId`) and nullable
+`DateTimeImmutable` values (`createdAt`, `expiresAt`, `deactivatedAt`).
+Listeners receive the snapshot only after the surrounding transaction
+commits. A rollback discards the event.
 
 Other refusals use PHP's own exceptions: `InvalidArgumentException` for a
 wrong argument (an unknown principal type, an owner in another organisation),

@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
@@ -147,7 +148,11 @@ final class EffectivePermissionResolver
             $this->withheldReported[$principalType][$identifier][$user::class] = true;
             // No user id in the log line; access:check lists them.
             Container::getInstance()->make('log')->warning('qiick/laravel-access: a super-admin also holds other roles, so the super-admin bypass is withheld; run access:check.');
-            Container::getInstance()->make('events')->dispatch(new SuperAdminBypassWithheldEvent($user));
+            // Read only the stored public UUID, even on models without that column.
+            $publicId = $user instanceof Model ? $user->getRawOriginal('public_id') : null;
+            Container::getInstance()->make('events')->dispatch(new SuperAdminBypassWithheldEvent(
+                is_string($publicId) && Str::isUuid($publicId) ? $publicId : null,
+            ));
         }
 
         return $holdsRole && ! $isWithheld;

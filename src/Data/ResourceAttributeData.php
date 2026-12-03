@@ -13,17 +13,24 @@ use Qiick\Access\Contracts\ResourceConstraintCompilerContract;
 final readonly class ResourceAttributeData
 {
     /**
-     * @param  list<string>  $operators  Operators supported by this constraint kind.
+     * @param  list<string>  $operators  Supported operators. Public operators are equals, prefix and at_most.
      * @param  list<string>  $order  Least to most restrictive for ordinal bounds.
      * @param  string|null  $pageIndexName  Product index on the boundary, value and record key for equality or ordinal pages.
      */
     public function __construct(
         public string $column,
         public string $operandType,
+        /**
+         * The @api values are equals, prefix and at_most.
+         * The @internal values are not_equals, not_prefix, at_least, empty,
+         * not_empty, less_than, at_or_below, greater_than, at_or_above, contains
+         * and custom operators. These await product adoption.
+         */
         public array $operators,
         public int $version = 1,
         public array $order = [],
         public ?ResourceRelationData $relation = null,
+        /** @internal Custom operators await product adoption. */
         public ?ResourceConstraintCompilerContract $compiler = null,
         public ?string $pageIndexName = null,
     ) {}

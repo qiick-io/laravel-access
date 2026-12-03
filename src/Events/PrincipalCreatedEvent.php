@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Events;
 
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
-use Qiick\Access\Principals\Principal;
+use Qiick\Access\Data\PrincipalData;
 
 /**
  * Dispatched after PrincipalDirectory creates a principal,
@@ -16,9 +16,9 @@ use Qiick\Access\Principals\Principal;
  *
  * @api
  */
-final class PrincipalCreatedEvent implements ShouldDispatchAfterCommit
+final readonly class PrincipalCreatedEvent implements ShouldDispatchAfterCommit
 {
     public function __construct(
-        public readonly Principal $principal,
+        public PrincipalData $principal,
     ) {}
 }

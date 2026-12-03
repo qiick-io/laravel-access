@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
@@ -141,7 +142,14 @@ it('creates services and agents with owner, creator and metadata', function (): 
         ->and($agent->owner->is($owner))->toBeTrue()
         ->and($owner->owned->pluck('id')->all())->toBe([$agent->id]);
 
-    Event::assertDispatched(PrincipalCreatedEvent::class, fn (PrincipalCreatedEvent $event): bool => $event->principal->is($agent));
+    Event::assertDispatched(PrincipalCreatedEvent::class, function (PrincipalCreatedEvent $event) use ($agent, $owner, $organisationId): bool {
+        return $event->principal->publicId === $agent->id
+            && $event->principal->kind === 'agent'
+            && $event->principal->organisationId === $organisationId
+            && $event->principal->ownerPrincipalId === $owner->id
+            && $event->principal->createdAt == $agent->created_at
+            && $event->principal->deactivatedAt === null;
+    });
 });
 
 it('refuses service principals that would escape the organisation or the type list (P2)', function (string $type, ?string $organisationId, string $message): void {
@@ -356,6 +364,14 @@ it('deactivates a principal and everything it owns, in one transaction', functio
     migratePrincipals();
     Event::fake([PrincipalDeactivatedEvent::class]);
     $owner = directory()->forMember(member(), null);
+    $connectionPublicId = (string) Str::uuid();
+    $expiresAt = now()->addDay()->startOfSecond();
+    $owner->forceFill([
+        'source' => 'oidc',
+        'source_connection_public_id' => $connectionPublicId,
+        'external_id' => 'subject-1',
+        'expires_at' => $expiresAt,
+    ])->save();
     $agent = directory()->createService('agent', null, 'Agent', $owner);
     $subAgent = directory()->createService('agent', null, 'Sub-agent', $agent);
     $unrelated = directory()->createService('service', null, 'Unrelated');
@@ -371,9 +387,22 @@ it('deactivates a principal and everything it owns, in one transaction', functio
         ->and($rows[$agent->id]->deactivated_at)->not->toBeNull()
         ->and(Principal::query()->active()->pluck('id')->all())->toBe([$unrelated->id]);
 
-    Event::assertDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->principal->is($owner)
-        && $event->reason === DeactivationReasonEnum::Offboarded
-        && $event->ownedIds === [$agent->id, $subAgent->id]);
+    $events = Event::dispatched(PrincipalDeactivatedEvent::class);
+    expect($events)->toHaveCount(1);
+    $event = $events[0][0];
+    expect($event->principal)->toEqual(new PrincipalData(
+        publicId: $owner->id,
+        kind: 'user',
+        organisationId: null,
+        ownerPrincipalId: null,
+        source: 'oidc',
+        sourceConnectionPublicId: $connectionPublicId,
+        externalId: 'subject-1',
+        createdAt: DateTimeImmutable::createFromInterface($rows[$owner->id]->created_at),
+        expiresAt: DateTimeImmutable::createFromInterface($expiresAt),
+        deactivatedAt: DateTimeImmutable::createFromInterface($rows[$owner->id]->deactivated_at),
+    ))->and($event->reason)->toBe(DeactivationReasonEnum::Offboarded)
+        ->and($event->ownedIds)->toBe([$agent->id, $subAgent->id]);
 });
 
 it('reports a principal active only when it, and every owner up the chain, is (P4, P7)', function (): void {
@@ -624,7 +653,7 @@ it('dispatches the deactivation event only after the surrounding transaction com
     $principal = directory()->forMember(member(), null);
     $dispatched = [];
     Event::listen(PrincipalDeactivatedEvent::class, static function (PrincipalDeactivatedEvent $event) use (&$dispatched): void {
-        $dispatched[] = $event->principal->id;
+        $dispatched[] = $event->principal->publicId;
     });
 
     DB::transaction(function () use ($principal, &$dispatched): void {
@@ -710,7 +739,7 @@ it('preserves the membership tombstone when a product soft-deletes and restores 
         Event::assertNotDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->reason === DeactivationReasonEnum::Erased);
     });
 
-    Event::assertDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->principal->id === $principal->id
+    Event::assertDispatched(PrincipalDeactivatedEvent::class, fn (PrincipalDeactivatedEvent $event): bool => $event->principal->publicId === $principal->id
         && $event->reason === DeactivationReasonEnum::Erased && $event->ownedIds === [$agent->id]);
     $markedAt = $principal->refresh()->updated_at;
 
@@ -753,23 +782,30 @@ it('checks the owner organisation stored in the database, not the in-memory mode
 
 it('announces a new principal only once the surrounding transaction commits (AC-c)', function (): void {
     migratePrincipals();
-    $announcedPrincipalIds = [];
-    Event::listen(PrincipalCreatedEvent::class, static function (PrincipalCreatedEvent $event) use (&$announcedPrincipalIds): void {
-        $announcedPrincipalIds[] = $event->principal->id;
+    $announcedPrincipals = [];
+    Event::listen(PrincipalCreatedEvent::class, static function (PrincipalCreatedEvent $event) use (&$announcedPrincipals): void {
+        $announcedPrincipals[] = $event->principal;
     });
 
     DB::beginTransaction();
     directory()->forMember(member(1), null);
-    $announcedInsideTransaction = $announcedPrincipalIds;
+    $announcedInsideTransaction = $announcedPrincipals;
     DB::rollBack();
 
     expect($announcedInsideTransaction)->toBe([])
-        ->and($announcedPrincipalIds)->toBe([])
+        ->and($announcedPrincipals)->toBe([])
         ->and(Principal::query()->count())->toBe(0);
 
-    $committed = DB::transaction(static fn (): Principal => directory()->forMember(member(2), null));
+    $committed = DB::transaction(static function (): Principal {
+        $principal = directory()->forMember(member(2), null);
+        $principal->type = 'agent';
 
-    expect($announcedPrincipalIds)->toBe([$committed->id]);
+        return $principal;
+    });
+
+    expect($announcedPrincipals)->toHaveCount(1)
+        ->and($announcedPrincipals[0]->publicId)->toBe($committed->id)
+        ->and($announcedPrincipals[0]->kind)->toBe('user');
 });
 
 /**
