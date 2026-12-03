@@ -161,16 +161,71 @@ switch. [Externa 1.5.3 permission configuration][legacy-teams]
    rename UI expose only conflicts in the actor's current boundary. Keep
    multi-organisation name reuse disabled in the live compatibility window.
 
+### Verify the Externa 1.6 API key transition
+
+Use a populated v1.5.5 baseline for this check. Record the effective
+REST and GraphQL permissions of several active ownerless keys with
+different role policies, collection and field restrictions, and
+translated file and read-only scopes. Include an owned key, an expired
+ownerless key and a revoked ownerless key. Record denied operations,
+including an ownerless key's MCP request.
+
+Rehearse the service-principal backfill described in the [grant design][api-key-transition].
+Verify that the pre-upgrade report and migration list each organisation
+with active ownerless keys and no eligible human root. Verify that the
+migration aborts before changing any key assignment. Include one fixture
+where an administrator covers every legacy row and an earlier candidate
+does not. Include another where no candidate covers all rows. Verify that
+the report names the fallback root and identifies every affected key,
+collection, and row that loses access. After choosing the root, interrupt
+the backfill after a committed batch and resume twice. Verify that each
+affected organisation has one non-interactive `service` principal with
+`externa-1.6-ownerless-keys` provenance, each active ownerless key has its
+own ceiling and one activity-log reassignment, and the original token
+has exactly the recorded effective access minus any losses from the
+reported root intersection. Verify that the other keys keep their
+original binding and state. A key must never gain access
+to a sibling organisation or act as a public principal. Verify that
+service deactivation stops its keys and that newly issued keys require a
+valid owner.
+
+Verify that the service account cannot sign in or delegate. Check that
+the admin UI and API flag migrated keys and identify the responsible
+admin. Replace the service principal under an eligible admin in the same
+organisation. Review and confirm the row-loss report. Verify that every
+token survives and each replacement ceiling intersects the copied
+constraints with its new root’s access. Verify that effective access
+cannot widen, the original principal is inactive, and the activity log
+records both service principal IDs and each original and replacement
+ceiling ID. Change a key between review and confirmation and race two
+replacements of the same principal. Verify that the stale confirmation
+and the losing replacement are refused. Check the upgrade guide and changelog for the
+planned 2.0 active-human-root requirement. A 1.6 rollback on the forward database must retain service
+bindings and per-key ceilings and must not restore a deactivated key.
+
+Use human-owned keys whose role filter differs from their owner's filter
+to verify the pre-upgrade report. Include one case where rows will shrink
+and one where both filters already match the same visible rows. After
+activation, verify that each visible row satisfies both filters.
+
 ## 4. Rehearse application rollback on the forward schema
 
-While the global name key is still present, switch to the pinned compatible
-1.5.x build against the forward-migrated database. Repeat the group and
-membership smoke tests and prove that the build writes stable UUIDs and
-team keys, honors both timestamps, and handles a linked user's hard-delete
-refusal. Switch back to the upgrade build and compare the fixture rows again.
-Keep the forward database and the monotonic cutover epoch during both
-switches. Once grant activation has occurred, rollback also requires the
-live evaluator and the subset rehearsal in the [design][design].
+Deploy Externa 1.6 as the expansion release while the global name key
+is still present. Rehearse on the forward-migrated database and prove that
+1.6 writes stable UUIDs and team keys, honors both membership timestamps,
+and handles a linked user's hard-delete refusal. Compare the staged grant
+evaluator with the legacy reader in shadow before proceeding.
+
+Use the deployed 1.6 build as the rollback target for a later activation
+release. Activation is fenced throughout the 1.6 rollout. Before the
+later cutover, exercise the synchronous narrowing mirror and revoke a
+previously used grant. Switch back to 1.6 against that same database and
+keep the monotonic cutover epoch. For each enabled rollback reader, verify
+that the intersection of the compatible legacy view and the live evaluator
+is a subset of the authoritative rows and fields. Keep other readers and
+writers fenced during the rollback. Repeat the fixture comparisons after
+returning to the activation build. See the [grant design][design] for the
+full activation gate.
 
 Record one row per engine and baseline with the candidate SHA, migration
 and backfill durations, fixture counts, constraint results, policy parity,
@@ -184,3 +239,4 @@ document records the procedure and contains no Externa execution results.
 [groups]: ../database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php
 [principals]: ../database/migrations/principals/2026_11_24_100000_create_principals_table.php
 [design]: resource-grants.md#externa-1x-expansion-and-rollback-rehearsal
+[api-key-transition]: resource-grants.md#externa-collections-fields-and-files
