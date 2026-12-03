@@ -9,7 +9,6 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
-use Qiick\Access\SuperAdminMutex;
 
 /** Reads and erases the same grant relationships, exclusively by stored subject links.
  *
@@ -19,13 +18,13 @@ final readonly class ResourceGrantPrivacyService
 {
     public function __construct(private EloquentPrincipalDirectory $principals) {}
 
-    /** @return array{deleted: int, anonymised: int, terms: int} */
+    /**
+     * The eraser holds the lifecycle mutex for writes to both grants and principals.
+     *
+     * @return array{deleted: int, anonymised: int, terms: int}
+     */
     public function erase(Connection $connection, int|string $userId, ?string $organisationId, bool $isDryRun): array
     {
-        if (! $isDryRun) {
-            SuperAdminMutex::acquire($connection);
-        }
-
         [$owned, $attributed] = $this->queries($connection, $userId, $organisationId);
         $counts = ['deleted' => $owned->count(), 'anonymised' => $attributed->count(),
             'terms' => $connection->table('resource_grant_terms')->whereIn('grant_id', (clone $owned)->select('id'))->count()];

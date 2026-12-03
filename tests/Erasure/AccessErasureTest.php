@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Erasure\AccessEraser;
@@ -32,6 +34,51 @@ it('erases only the selected organisation and keeps the product user row', funct
         ->and($member->refresh()->deactivated_at->equalTo($offboardedAt))->toBeTrue()
         ->and(Principal::query()->findOrFail($otherMember->id)->user_id)->toBe($user->getKey())
         ->and(DB::table('users')->where('id', $user->getKey())->exists())->toBeTrue();
+});
+
+it('narrows an erased principal and its detached ceilings inside the fleet erasure transaction', function (): void {
+    $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
+    $organisationId = (string) Str::uuid();
+    $directory = app(PrincipalDirectory::class);
+    $member = $directory->forMember($user, $organisationId);
+    $ceiling = $directory->createService('ceiling', $organisationId, 'Ceiling', $member);
+    $unaffected = $directory->forMember($user, (string) Str::uuid());
+    $lockVersion = (int) DB::table('access_locks')->where('name', 'super_admin')->value('version');
+    $shouldFail = true;
+    $hook = Mockery::mock(PrincipalNarrowingContract::class);
+    $hook->shouldReceive('narrow')->twice()->andReturnUsing(
+        static function (Connection $connection, ?string $boundary, array $before, array $after) use ($organisationId, $member, $ceiling, $lockVersion, &$shouldFail): void {
+            expect($connection)->toBe(DB::connection())
+                ->and($connection->transactionLevel())->toBe(1)
+                ->and($boundary)->toBe($organisationId)
+                ->and(array_keys($before))->toEqualCanonicalizing([$member->id, $ceiling->id])
+                ->and($before[$ceiling->id]['owner_principal_id'])->toBe($member->id)
+                ->and($after[$ceiling->id]['owner_principal_id'])->toBeNull()
+                ->and($after[$ceiling->id]['deactivation_reason'])->toBe(DeactivationReasonEnum::OwnerDeactivated)
+                ->and($after[$member->id]['deactivation_reason'])->toBe(DeactivationReasonEnum::Erased)
+                ->and($connection->table('principals')->where('id', $member->id)->value('user_id'))->toBeNull()
+                ->and((int) $connection->table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($lockVersion + 1);
+
+            if ($shouldFail) {
+                throw new RuntimeException('Mirror erasure failed.');
+            }
+        },
+    );
+    app()->instance(PrincipalNarrowingContract::class, $hook);
+    $userPublicId = (string) Str::uuid();
+    $eraser = app(AccessEraser::class);
+    $erase = fn (bool $isDryRun = false) => $eraser->erase((string) $user->getKey(), $userPublicId, AccessEraser::DELETE, organisationId: $organisationId, dryRun: $isDryRun);
+
+    expect($erase(true)->stores['principals']['anonymised'])->toBe(2)
+        ->and($erase)->toThrow(RuntimeException::class, 'Mirror erasure failed.')
+        ->and($member->fresh()->user_id)->toBe($user->getKey())
+        ->and($ceiling->fresh()->owner_principal_id)->toBe($member->id)
+        ->and((int) DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($lockVersion);
+
+    $shouldFail = false;
+    expect($erase()->stores['principals']['anonymised'])->toBe(2)
+        ->and($ceiling->fresh()->owner_principal_id)->toBeNull()
+        ->and($unaffected->fresh()->user_id)->toBe($user->getKey());
 });
 
 it('preserves instance super-admin grants when erasing one organisation', function (): void {

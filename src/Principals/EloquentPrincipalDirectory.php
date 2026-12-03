@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use LogicException;
+use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Contracts\ResourceRoleDelegationContract;
 use Qiick\Access\Data\PrincipalData;
@@ -34,6 +35,8 @@ use Qiick\Access\SuperAdminMutex;
  * creation and inactive at use time.
  *
  * @api
+ *
+ * @phpstan-import-type PrincipalState from PrincipalNarrowingContract
  */
 final class EloquentPrincipalDirectory implements PrincipalDirectory
 {
@@ -136,20 +139,36 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
         $organisationId = $this->normalisedOrganisationId($organisationId);
 
-        if ($owner !== null) {
-            $this->assertUsableOwner($owner, $organisationId);
+        $create = function () use ($type, $organisationId, $name, $owner, $createdBy, $metadata): Principal {
+            if ($owner !== null) {
+                $this->assertUsableOwner($owner, $organisationId);
+            }
+
+            $principal = Principal::unguarded(fn (): Principal => $this->query()->create([
+                'type' => $type,
+                'organisation_id' => $organisationId,
+                'name' => $name,
+                'owner_principal_id' => $owner?->id,
+                'created_by' => $createdBy?->getAuthIdentifier(),
+                'metadata' => $metadata,
+            ]));
+
+            return $this->announceIfCreated($principal);
+        };
+
+        if ($owner === null || ! $this->shouldUseLifecycleMutex()) {
+            return $create();
         }
 
-        $principal = Principal::unguarded(fn (): Principal => $this->query()->create([
-            'type' => $type,
-            'organisation_id' => $organisationId,
-            'name' => $name,
-            'owner_principal_id' => $owner?->id,
-            'created_by' => $createdBy?->getAuthIdentifier(),
-            'metadata' => $metadata,
-        ]));
+        $connection = $this->erasureConnection();
+        SuperAdminMutex::assertCommittedIsolation($connection);
 
-        return $this->announceIfCreated($principal);
+        return $connection->transaction(function () use ($connection, $create): Principal {
+            // Validate and insert under the same mutex as the narrowing sweep.
+            SuperAdminMutex::acquire($connection);
+
+            return $create();
+        });
     }
 
     public function instance(string $type, string $name): Principal
@@ -190,28 +209,27 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         // the rows live, not on the default connection.
         $connection = $this->erasureConnection();
         $usesResourcePerimeter = $this->config->get('access.resource_grants.enabled') === true;
+        $shouldUseLifecycleMutex = $this->shouldUseLifecycleMutex();
 
-        if ($usesResourcePerimeter) {
+        if ($shouldUseLifecycleMutex) {
             SuperAdminMutex::assertCommittedIsolation($connection);
         }
 
-        $ownedIds = $connection->transaction(function () use ($principal, $reason, $shouldMarkErased, $connection, $usesResourcePerimeter): array {
-            if ($usesResourcePerimeter) {
+        $connection->transaction(function () use ($principal, $reason, $shouldMarkErased, $connection, $usesResourcePerimeter, $shouldUseLifecycleMutex): void {
+            if ($shouldUseLifecycleMutex) {
                 SuperAdminMutex::acquire($connection);
             }
 
             $principalQuery = $this->query()->whereKey($principal->id);
-            $deactivatedAt = null;
+            $storedPrincipal = (clone $principalQuery)->lockForUpdate()->firstOrFail();
+            $cutoff = now();
 
             if ($shouldMarkErased) {
-                // Lock against reactivation while reading the original cutoff.
-                $storedPrincipal = (clone $principalQuery)->lockForUpdate()->firstOrFail();
-
                 if ($storedPrincipal->type !== 'user') {
                     throw new InvalidArgumentException('markErased() requires a principal of type [user].');
                 }
 
-                $deactivatedAt = $storedPrincipal->deactivated_at;
+                $cutoff = $storedPrincipal->deactivated_at ?? $cutoff;
                 $principalQuery->where(function (Builder $query): void {
                     $query->whereNull('deactivation_reason')->orWhere('deactivation_reason', '!=', DeactivationReasonEnum::Erased->value);
                 });
@@ -219,20 +237,78 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
                 $principalQuery->whereNull('deactivated_at');
             }
 
-            $changed = $principalQuery->update(['deactivated_at' => $deactivatedAt ?? now(), 'deactivation_reason' => $reason->value]);
+            $ownedIds = $this->ownedIds($storedPrincipal->id);
+            $ownedPrincipals = $this->query()->whereKey($ownedIds)->orderBy('id')->lockForUpdate()->get();
+            $before = $this->narrowingSnapshot([$storedPrincipal, ...$ownedPrincipals]);
+            $changed = $principalQuery->update(['deactivated_at' => $cutoff, 'deactivation_reason' => $reason->value]);
+            $activeDescendants = $ownedPrincipals->whereNull('deactivated_at');
+            $this->query()->whereKey($activeDescendants->modelKeys())->update([
+                'deactivated_at' => now(),
+                'deactivation_reason' => DeactivationReasonEnum::OwnerDeactivated->value,
+            ]);
 
-            if ($usesResourcePerimeter && $changed > 0) {
-                ResourceEpochService::advance($connection, $principal->organisation_id, 'principal', $principal->id);
+            if ($usesResourcePerimeter) {
+                if ($changed > 0) {
+                    ResourceEpochService::advance($connection, $storedPrincipal->organisation_id, 'principal', $storedPrincipal->id);
+                }
+
+                foreach ($activeDescendants as $descendant) {
+                    ResourceEpochService::advance($connection, $descendant->organisation_id, 'principal', $descendant->id);
+                }
             }
 
-            return $this->deactivateOwned($principal->id);
+            $storedPrincipal->refresh();
+            $this->notifyNarrowing($connection, $before, [$storedPrincipal, ...$ownedPrincipals->fresh()->all()]);
+            $principal->refresh();
+
+            // Capture the stored reason even when the guarded update did nothing.
+            // Register here so Laravel attaches the callback to this connection's transaction.
+            $event = new PrincipalDeactivatedEvent(PrincipalData::fromPrincipal($principal), $principal->deactivation_reason ?? $reason, $ownedIds);
+            $connection->afterCommit(fn () => $this->events->dispatch($event));
         });
+    }
 
-        $principal->refresh();
+    /** @internal A product mirror requires the lifecycle mutex even without resource grants. */
+    public function shouldUseLifecycleMutex(): bool
+    {
+        return $this->config->get('access.resource_grants.enabled') === true
+            || ! (app(PrincipalNarrowingContract::class) instanceof NoPrincipalNarrowingService);
+    }
 
-        // The guarded update is a no-op on an already deactivated row, so the
-        // event reports the reason that is stored, not the one requested.
-        $this->events->dispatch(new PrincipalDeactivatedEvent(PrincipalData::fromPrincipal($principal), $principal->deactivation_reason ?? $reason, $ownedIds));
+    /**
+     * Keep only the public lifecycle references a product can use to retire its mirror.
+     *
+     * @param  iterable<Principal>  $principals
+     * @return array<string, array<string, PrincipalState>>
+     */
+    private function narrowingSnapshot(iterable $principals): array
+    {
+        $statesByOrganisation = [];
+
+        foreach ($principals as $principal) {
+            $statesByOrganisation[$principal->organisation_id ?? ''][$principal->id] = [
+                'type' => $principal->type,
+                'owner_principal_id' => $principal->owner_principal_id,
+                'deactivated_at' => $principal->deactivated_at?->toIso8601ZuluString(),
+                'deactivation_reason' => $principal->deactivation_reason,
+            ];
+        }
+
+        return $statesByOrganisation;
+    }
+
+    /**
+     * @param  array<string, array<string, PrincipalState>>  $before
+     * @param  iterable<Principal>  $principals
+     */
+    private function notifyNarrowing(Connection $connection, array $before, iterable $principals): void
+    {
+        $hook = app(PrincipalNarrowingContract::class);
+        $after = $this->narrowingSnapshot($principals);
+
+        foreach ($before as $organisationKey => $states) {
+            $hook->narrow($connection, $organisationKey === '' ? null : $organisationKey, $states, $after[$organisationKey]);
+        }
     }
 
     /** @internal The fleet eraser shares the directory's configured model and transaction. */
@@ -266,7 +342,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
     /**
      * Scrubs principal data while retaining its UUID for the audit and credential foreign keys.
-     * Call within the transaction that owns the erasure.
+     * Call within the erasure transaction after acquiring the lifecycle mutex when required.
      *
      * @internal
      *
@@ -284,22 +360,28 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             $ownedIdsByPrincipal[$principal->id] = $this->ownedIds($principal->id, $organisationId);
         }
 
+        // The ownership links identify the erased person. Scrub the entire subtree
+        // in this transaction so retries need no copy of the old owner graph.
+        $ownedIds = array_merge(...array_values($ownedIdsByPrincipal));
+        $ownedPrincipals = $this->query()->whereIn('id', array_diff($ownedIds, $principalIds))
+            ->orderBy('id')->lockForUpdate()->get();
+        $affectedPrincipals = [...$principals, ...$ownedPrincipals];
+        $before = $isDryRun ? [] : $this->narrowingSnapshot($affectedPrincipals);
+
         foreach ($principals as $principal) {
             if ($this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::Erased, $isDryRun)) {
                 $anonymised++;
             }
         }
 
-        // The ownership links identify the erased person. Scrub the entire subtree
-        // in this transaction so retries need no copy of the old owner graph.
-        $ownedIds = array_merge(...array_values($ownedIdsByPrincipal));
-        $ownedPrincipals = $this->query()->whereIn('id', array_diff($ownedIds, $principalIds))
-            ->orderBy('id')->lockForUpdate()->get();
-
         foreach ($ownedPrincipals as $principal) {
             if ($this->scrubPrincipal($principal, $userId, DeactivationReasonEnum::OwnerDeactivated, $isDryRun)) {
                 $anonymised++;
             }
+        }
+
+        if (! $isDryRun) {
+            $this->notifyNarrowing($this->erasureConnection(), $before, $affectedPrincipals);
         }
 
         // The person may have created principals they do not own. Preserve those
@@ -477,23 +559,6 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
         }
 
         return $principal->user_id === null && in_array($principal->type, MigrationSettings::instanceTypes(), true);
-    }
-
-    /**
-     * Deactivates every active principal owned directly or transitively.
-     *
-     * @return list<string> every owned principal, active or not
-     */
-    private function deactivateOwned(string $principalId): array
-    {
-        $ownedIds = $this->ownedIds($principalId);
-
-        $this->query()->whereIn('id', $ownedIds)->whereNull('deactivated_at')->update([
-            'deactivated_at' => now(),
-            'deactivation_reason' => DeactivationReasonEnum::OwnerDeactivated->value,
-        ]);
-
-        return $ownedIds;
     }
 
     /**

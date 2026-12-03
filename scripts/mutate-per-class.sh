@@ -54,6 +54,7 @@ DECLARATION_ONLY_FILES=(
   src/Contracts/ListsAllGroupRolesContract.php
   src/Contracts/PermissionVocabularyContract.php
   src/Contracts/PerimeterActorResolverContract.php
+  src/Contracts/PrincipalNarrowingContract.php
   src/Contracts/ResourceConstraintCompilerContract.php
   src/Contracts/ResourceGrantGovernanceContract.php
   src/Contracts/ResourceRoleDelegationContract.php
@@ -68,6 +69,7 @@ DECLARATION_ONLY_FILES=(
   src/Events/SubjectErasedEvent.php
   src/Events/SuperAdminBypassWithheldEvent.php
   src/Laravel/NoTeamContext.php
+  src/Principals/NoPrincipalNarrowingService.php
   src/Enums/DeactivationReasonEnum.php
   src/Enums/BypassReasonEnum.php
   src/Enums/GrantEffectEnum.php

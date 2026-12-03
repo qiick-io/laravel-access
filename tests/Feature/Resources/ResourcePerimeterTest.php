@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -30,6 +31,7 @@ use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\Contracts\PerimeterActorResolverContract;
+use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Contracts\ResourceConstraintCompilerContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Contracts\ResourceRoleDelegationContract;
@@ -51,6 +53,7 @@ use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Enums\GrantSubjectEnum;
 use Qiick\Access\Erasure\AccessEraser;
+use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Events\ResourceGrantCreatedEvent;
 use Qiick\Access\Events\ResourceGrantRevokedEvent;
 use Qiick\Access\ExclusiveSuperAdminException;
@@ -2732,6 +2735,87 @@ it('exports and anonymizes attribution without exposing another subject or cross
         'source_public_id' => PERIMETER_PRODUCT, 'source_slot' => 3,
     ])->and($eraser->erase('1', $userPublic, AccessEraser::DELETE, organisationId: PERIMETER_ORGANISATION)->stores['resource_grants']['deleted'])->toBe(0);
 });
+
+it('rolls back principal narrowing, descendant epochs and mirror writes together', function (DeactivationReasonEnum $reason): void {
+    $directory = app(PrincipalDirectory::class);
+    $principal = Principal::query()->findOrFail(PERIMETER_PERSON);
+    $ceiling = Principal::query()->findOrFail(PERIMETER_CEILING);
+    $inactive = $directory->createService('service', PERIMETER_ORGANISATION, 'Already inactive', $ceiling);
+    $directory->deactivate($inactive, DeactivationReasonEnum::Admin);
+    config()->set('access.resource_grants.enabled', true);
+    $this->travelTo(now('UTC')->startOfSecond());
+    $cutoff = now('UTC')->toIso8601ZuluString();
+    $priorVersion = (int) DB::table('access_locks')->where('name', 'super_admin')->value('version');
+    $agent = $directory->createService('agent', PERIMETER_ORGANISATION, 'Nested agent', $ceiling);
+    $lockVersion = $priorVersion + 1;
+    expect((int) DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($lockVersion);
+    $shouldFail = true;
+    $hook = Mockery::mock(PrincipalNarrowingContract::class);
+    $hook->shouldReceive('narrow')->twice()->andReturnUsing(
+        static function (Connection $connection, ?string $organisationId, array $before, array $after) use ($agent, $inactive, $reason, $cutoff, $lockVersion, &$shouldFail): void {
+            expect($connection)->toBe(DB::connection())
+                ->and($connection->transactionLevel())->toBe(2)
+                ->and($organisationId)->toBe(PERIMETER_ORGANISATION)
+                ->and(array_keys($before))->toEqualCanonicalizing([PERIMETER_PERSON, PERIMETER_CEILING, $agent->id, $inactive->id])
+                ->and($before[PERIMETER_CEILING])->toBe([
+                    'type' => 'ceiling', 'owner_principal_id' => PERIMETER_PERSON, 'deactivated_at' => null, 'deactivation_reason' => null,
+                ])
+                ->and($after[PERIMETER_CEILING])->toBe([
+                    'type' => 'ceiling', 'owner_principal_id' => PERIMETER_PERSON, 'deactivated_at' => $cutoff,
+                    'deactivation_reason' => DeactivationReasonEnum::OwnerDeactivated,
+                ])
+                ->and($after[PERIMETER_PERSON]['deactivation_reason'])->toBe($reason)
+                ->and($after[$agent->id]['deactivation_reason'])->toBe(DeactivationReasonEnum::OwnerDeactivated)
+                ->and($after[$inactive->id])->toBe($before[$inactive->id])
+                ->and((int) $connection->table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($lockVersion + 1);
+
+            foreach ([PERIMETER_PERSON, PERIMETER_CEILING, $agent->id] as $principalId) {
+                expect(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', $principalId))->toBe(1)
+                    ->and($connection->table('principals')->where('id', $principalId)->value('deactivated_at'))->not->toBeNull();
+            }
+
+            expect(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', $inactive->id))->toBe(0);
+            $connection->table('perimeter_audit_fixtures')->insert(['operation' => 'principal-narrowing']);
+
+            if ($shouldFail) {
+                throw new RuntimeException('Mirror write failed.');
+            }
+        },
+    );
+    app()->instance(PrincipalNarrowingContract::class, $hook);
+    $events = [];
+    Event::listen(PrincipalDeactivatedEvent::class, static function (PrincipalDeactivatedEvent $event) use (&$events): void {
+        $events[] = $event;
+    });
+    $deactivate = $reason === DeactivationReasonEnum::Erased
+        ? fn () => $directory->markErased($principal)
+        : fn () => $directory->deactivate($principal, $reason);
+
+    $principal->organisation_id = PERIMETER_SIBLING;
+    DB::transaction(function () use ($deactivate, $principal, $agent, $lockVersion): void {
+        expect($deactivate)->toThrow(RuntimeException::class, 'Mirror write failed.')
+            ->and($principal->deactivated_at)->toBeNull()
+            ->and(DB::table('principals')->whereIn('id', [PERIMETER_PERSON, PERIMETER_CEILING, $agent->id])->whereNotNull('deactivated_at')->count())->toBe(0)
+            ->and(DB::table('resource_grant_epochs')->count())->toBe(0)
+            ->and(DB::table('perimeter_audit_fixtures')->count())->toBe(0)
+            ->and((int) DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($lockVersion);
+    });
+    expect($events)->toBe([]);
+
+    $shouldFail = false;
+    DB::transaction(function () use ($deactivate, &$events): void {
+        $deactivate();
+        expect($events)->toBe([]);
+    });
+
+    expect($events)->toHaveCount(1)
+        ->and($events[0]->reason)->toBe($reason)
+        ->and($events[0]->ownedIds)->toEqualCanonicalizing([PERIMETER_CEILING, $agent->id, $inactive->id])
+        ->and(DB::table('perimeter_audit_fixtures')->where('operation', 'principal-narrowing')->count())->toBe(1);
+})->with([
+    'deactivation' => DeactivationReasonEnum::Offboarded,
+    'erasure tombstone' => DeactivationReasonEnum::Erased,
+]);
 
 it('proves delegation before creating or reactivating a member principal and audits only successful activation', function (): void {
     config()->set('access.resource_grants.enabled', true);
