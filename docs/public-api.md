@@ -174,6 +174,9 @@ names separately in `PerimeterActorData::ownerAudiences`.
 Ordinary grant and enrollment actions prove containment against fresh
 package grants of the verified human actor under the write lock. Product
 governance and role-delegation adapters can restrict those writes further.
+`ResourceRoleDelegationContract::assertPrincipalActivation()` receives the
+offboarded principal's public UUID on reactivation and `null` on first
+creation. The check runs under the write lock before either change.
 When the package cannot prove a delegation, use a separately authorized
 provisioning action. Server code fixes `isProvisioning: true`, the policy
 authorizes the `provision-` operation, and the audit records the mode.
@@ -338,6 +341,9 @@ Retention defaults to 365 days and can be extended with
   deactivation cutoff and reason. Implementations must support retries and
   use the supplied connection for every write. Throwing rolls back the
   mirror, principal and epoch changes together. Dry runs skip the hook.
+  From 1.0, adding a method, changing the signature of `narrow()` or making
+  an incompatible change to the `PrincipalState` map shape requires a major
+  release. New optional capabilities can use a separate opt-in interface.
   `PrincipalDeactivatedEvent` is published after the outermost transaction
   on the principal connection commits.
 - **Export (F37):** `Export\AccessExporter::export($userId, $userPublicId,
