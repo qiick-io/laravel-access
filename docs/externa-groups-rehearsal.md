@@ -191,10 +191,13 @@ valid owner.
 
 Verify that the service account cannot sign in or delegate. Check that
 the admin UI and API flag migrated keys and identify the responsible
-admin. Reassign the root to an eligible admin in the same organisation
-and prove that reassignment cannot widen the per-key ceiling. Check the
-upgrade guide and changelog for the planned 2.0 active-human-root
-requirement. A 1.6 rollback on the forward database must retain service
+admin. Replace the service principal under an eligible admin in the same
+organisation. Review and confirm the row-loss report. Verify that every
+token and per-key ceiling survives, effective access cannot widen, the
+original principal is inactive, and both principal IDs appear in the
+activity log. Exercise a stale confirmation and a concurrent replacement
+and verify both are refused. Check the upgrade guide and changelog for the
+planned 2.0 active-human-root requirement. A 1.6 rollback on the forward database must retain service
 bindings and per-key ceilings and must not restore a deactivated key.
 
 Use human-owned keys whose role filter differs from their owner's filter

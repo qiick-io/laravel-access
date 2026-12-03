@@ -830,12 +830,18 @@ remove from view. Administrators can review the findings and adjust that
 person's grants before upgrading. If no eligible human is available,
 the report and migration list the affected organisations and the
 migration stops before reassigning keys. The admin UI and API identify
-migrated keys and their responsible admin. An authorised admin can
-reassign the root to another eligible admin in the same organisation
-or reissue the key to a human owner. Every new key in 1.6 requires a
-human or service principal owner. No ownerless key is authenticated as
-a public actor. In Externa 2.0, service accounts must always keep an
-active human root.
+migrated keys and their responsible admin. To change the responsible
+admin, an authorised admin can replace the service principal under an
+eligible human root in the same organisation or reissue the key to a
+human owner. Preview each key’s row losses before confirmation. In one
+locked transaction, verify that the confirmed report still matches and
+prove that replacement cannot widen access. Create the replacement
+principal, move the keys and their ceilings without rotating tokens,
+deactivate the original principal, and record both principal IDs in the
+activity log. Refuse concurrent or stale confirmations. Every new key in
+1.6 requires a human or service principal owner. No ownerless key is
+authenticated as a public actor. In Externa 2.0, service accounts must
+always keep an active human root.
 
 Before activation, prove that applying the selected root yields exactly
 the reported access and never widens the recorded legacy permissions. The service
