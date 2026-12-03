@@ -76,7 +76,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
                 $containment->assertMembership($connection, $user, $organisationId, $existing, $grantor);
             }
 
-            app(ResourceRoleDelegationContract::class)->assertPrincipalActivation($user, $organisationId, $existing);
+            app(ResourceRoleDelegationContract::class)->assertPrincipalActivation($user, $organisationId, $existing?->id);
             $principal = $this->persistMember($user, $organisationId);
             ResourceEpochService::advance($connection, $organisationId, 'principal', $principal->id);
             $priorState = $existing === null ? null : ['public_id' => $existing->id, 'organisation_id' => $organisationId,

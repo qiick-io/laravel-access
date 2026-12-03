@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `ResourceRoleDelegationContract::assertPrincipalActivation()`
+  receives the existing principal's public UUID on reactivation and `null`
+  on first creation. Update product adapters with the package upgrade.
 - **Breaking:** Principal lifecycle events carry immutable `PrincipalData`
   snapshots. The withheld super-admin bypass event carries a nullable user
   public UUID.

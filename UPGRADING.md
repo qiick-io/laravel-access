@@ -22,6 +22,12 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 - `SuperAdminBypassWithheldEvent::userPublicId` replaces `user`. Resolve the
   product's user by its public UUID when present. A null UUID still reports
   the withheld bypass.
+- When upgrading Access, change the third parameter of product implementations
+  of `ResourceRoleDelegationContract::assertPrincipalActivation()` to
+  `?string $principalPublicId`. It is `null` on first creation and the existing
+  principal's public UUID on reactivation. Checks that only distinguish these
+  cases can keep the null check. An adapter that must support both pre-release
+  versions during rollout can accept `Principal|string|null` temporarily.
 - Use the public operators `equals`, `prefix` and `at_most` and the
   trace-only grant provenance options described in
   [Public API](docs/public-api.md#constraint-terms-and-provenance).

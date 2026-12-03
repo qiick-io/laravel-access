@@ -2826,7 +2826,7 @@ it('proves delegation before creating or reactivating a member principal and aud
     $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
     $delegation->shouldReceive('assertPrincipalActivation')->once()->with($member, PERIMETER_SIBLING, null);
     $delegation->shouldReceive('assertPrincipalActivation')->twice()
-        ->with($member, PERIMETER_ORGANISATION, Mockery::on(static fn (Principal $fromDatabase): bool => $fromDatabase->is($principal)))
+        ->with($member, PERIMETER_ORGANISATION, PERIMETER_PERSON)
         ->andReturnUsing(static fn () => throw new LogicException('Delegation was revoked.'), static fn () => null);
     $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
     $directory = app(PrincipalDirectory::class);

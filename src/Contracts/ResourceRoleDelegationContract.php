@@ -8,7 +8,6 @@ use DateTimeImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Qiick\Access\Groups\UserGroup;
-use Qiick\Access\Principals\Principal;
 
 /** Verifies the complete authority delta for role enrollment against the current delegator.
  *
@@ -29,7 +28,8 @@ interface ResourceRoleDelegationContract
 
     /**
      * Verify the authoritative membership and every resource grant that the
-     * new or reactivated principal would receive.
+     * new or reactivated principal would receive. The public ID identifies
+     * the offboarded principal being reactivated and is null on first creation.
      */
-    public function assertPrincipalActivation(Authenticatable $user, ?string $organisationId, ?Principal $principal): void;
+    public function assertPrincipalActivation(Authenticatable $user, ?string $organisationId, ?string $principalPublicId): void;
 }
