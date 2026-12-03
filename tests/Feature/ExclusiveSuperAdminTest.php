@@ -37,6 +37,7 @@ beforeEach(function (): void {
     Schema::create('users', function (Blueprint $table): void {
         $table->id();
         $table->string('email')->nullable();
+        $table->string('public_id')->nullable();
     });
 
     /** @var Migration $migration */
@@ -155,13 +156,36 @@ it('withholds the bypass from a mixed holder that skipped write(), and reports i
     // permission:assign-role or a raw attach: fail-closed on read.
     Event::fake([SuperAdminBypassWithheldEvent::class]);
     $user = exclusiveUser('super-admin', 'reader');
+    $publicId = (string) Str::uuid();
+    $user->forceFill(['public_id' => $publicId])->save();
     $resolver = app(EffectivePermissionResolver::class);
 
     expect($resolver->isSuperAdmin($user))->toBeFalse()
         ->and($resolver->isDirectSuperAdmin($user))->toBeFalse()
         ->and($resolver->hasPermission($user, FakePermissionEnum::CanShowUsers->value))->toBeFalse()
         ->and($resolver->holdsMixedSuperAdmin($user))->toBeTrue();
-    Event::assertDispatched(SuperAdminBypassWithheldEvent::class, fn (SuperAdminBypassWithheldEvent $event): bool => $event->user->is($user));
+    Event::assertDispatched(SuperAdminBypassWithheldEvent::class, fn (SuperAdminBypassWithheldEvent $event): bool => $event->userPublicId === $publicId);
+});
+
+it('reports a withheld bypass without exposing a non-public user identifier', function (?string $publicId): void {
+    Event::fake([SuperAdminBypassWithheldEvent::class]);
+    $user = exclusiveUser('super-admin', 'reader');
+    $user->forceFill(['public_id' => $publicId])->save();
+
+    expect(app(EffectivePermissionResolver::class)->isSuperAdmin($user))->toBeFalse();
+    Event::assertDispatched(SuperAdminBypassWithheldEvent::class, fn (SuperAdminBypassWithheldEvent $event): bool => $event->userPublicId === null);
+})->with([
+    'absent' => [null],
+    'not a UUID' => ['private-identifier'],
+]);
+
+it('reports a withheld bypass for a non-Eloquent user without a public identifier', function (): void {
+    Event::fake([SuperAdminBypassWithheldEvent::class]);
+    groupRolesAre(instance: ['super-admin', 'reader']);
+    $user = new GenericUser(['id' => 42]);
+
+    expect(app(EffectivePermissionResolver::class)->isSuperAdmin($user))->toBeFalse();
+    Event::assertDispatched(SuperAdminBypassWithheldEvent::class, fn (SuperAdminBypassWithheldEvent $event): bool => $event->userPublicId === null);
 });
 
 it('withholds the bypass for an ordinary role in another team as well', function (): void {

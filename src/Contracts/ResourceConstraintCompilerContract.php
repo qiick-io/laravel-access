@@ -8,7 +8,7 @@ use Illuminate\Database\Query\Builder;
 
 /** Compiles a registered typed operand against the resource attribute within one grant.
  *
- * @api
+ * @internal
  */
 interface ResourceConstraintCompilerContract
 {
