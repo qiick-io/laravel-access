@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Carbon\CarbonInterface;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
@@ -266,7 +268,9 @@ function raceInChildProcesses(int $workers, Closure $work): array
         if ($childPid === 0) {
             try {
                 app()->forgetInstance(PrincipalDirectory::class);
-                DB::connection()->getPdo();
+                // MariaDB checks its server version before the first query can
+                // reconnect the inherited, disconnected connection.
+                DB::reconnect()->getPdo();
 
                 if ($startAt > microtime(true)) {
                     time_sleep_until($startAt);
@@ -322,6 +326,43 @@ function raceInChildProcesses(int $workers, Closure $work): array
 
     return $results;
 }
+
+it('holds the lifecycle mutex through the narrowing hook across processes', function (): void {
+    if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
+        $this->markTestSkipped('pcntl and posix are required for the process race.');
+    }
+
+    if (DB::connection()->getDriverName() === 'sqlite') {
+        $this->markTestSkipped('An in-memory SQLite database cannot be shared between processes.');
+    }
+
+    migratePrincipals();
+    $organisationId = (string) Str::uuid();
+    $principals = [directory()->forMember(member(), $organisationId), directory()->forMember(member(2), $organisationId)];
+
+    // Distinct roots cannot contend on a principal row. The mutex is what
+    // serializes the mirror writes across the whole lifecycle transaction.
+    $results = raceInChildProcesses(2, static function (int $worker) use ($principals): array {
+        $hookWindow = [];
+        $hook = Mockery::mock(PrincipalNarrowingContract::class);
+        $hook->shouldReceive('narrow')->andReturnUsing(static function () use (&$hookWindow): void {
+            $hookWindow['hook_started_at'] = (string) microtime(true);
+            usleep(300_000);
+            $hookWindow['hook_finished_at'] = (string) microtime(true);
+        });
+        app()->instance(PrincipalNarrowingContract::class, $hook);
+
+        directory()->deactivate($principals[$worker], DeactivationReasonEnum::Admin);
+
+        return $hookWindow;
+    });
+
+    expect(array_column($results, 'error'))->toBe([])
+        ->and(max(array_column($results, 'started_at')))->toBeLessThan(min(array_column($results, 'finished_at')))
+        ->and(array_column($results, 'hook_started_at'))->toHaveCount(2)
+        ->and(max(array_column($results, 'hook_started_at')))->toBeGreaterThanOrEqual(min(array_column($results, 'hook_finished_at')))
+        ->and(Principal::query()->whereNotNull('deactivated_at')->count())->toBe(2);
+});
 
 it('gives concurrent processes one instance principal and one membership principal (P1, P3)', function (bool $isOrganisationRequired, ?string $organisationId): void {
     if (! function_exists('pcntl_fork') || ! function_exists('posix_kill')) {
@@ -656,9 +697,16 @@ it('dispatches the deactivation event only after the surrounding transaction com
         $dispatched[] = $event->principal->publicId;
     });
 
-    DB::transaction(function () use ($principal, &$dispatched): void {
-        directory()->deactivate($principal, DeactivationReasonEnum::Offboarded);
+    DB::beginTransaction();
+    DB::transaction(fn () => directory()->deactivate($principal, DeactivationReasonEnum::Offboarded));
+    expect($dispatched)->toBe([]);
+    DB::rollBack();
 
+    expect($dispatched)->toBe([])
+        ->and($principal->refresh()->deactivated_at)->toBeNull();
+
+    DB::transaction(function () use ($principal, &$dispatched): void {
+        DB::transaction(fn () => directory()->deactivate($principal, DeactivationReasonEnum::Offboarded));
         expect($dispatched)->toBe([]);
     });
 
@@ -832,6 +880,7 @@ function migratePrincipalsOnSideConnection(): void
             $table->string('email')->nullable();
         });
         DB::table('users')->insert([['id' => 1, 'email' => 'a@example.com']]);
+        (require dirname(__DIR__, 3).'/database/migrations/locks/2026_12_01_000000_create_access_locks_table.php')->up();
         migratePrincipals();
     } finally {
         config()->set('database.default', $defaultConnection);
@@ -872,6 +921,36 @@ it('deactivates inside a transaction on the principal model connection', functio
 
     expect($transactionLevels)->not->toBeEmpty()
         ->and(array_unique($transactionLevels))->toBe([1]);
+});
+
+it('publishes the event after the principal connection commits while another transaction is open', function (): void {
+    migratePrincipalsOnSideConnection();
+    $owner = directory()->forMember(member(), null);
+    $connection = DB::connection('principals_side');
+    $hook = Mockery::mock(PrincipalNarrowingContract::class);
+    $hook->shouldReceive('narrow')->once()->andReturnUsing(static function (Connection $database, ?string $organisationId) use ($connection): void {
+        expect($database)->toBe($connection)
+            ->and($database->transactionLevel())->toBe(2)
+            ->and($organisationId)->toBeNull();
+    });
+    app()->instance(PrincipalNarrowingContract::class, $hook);
+    $events = [];
+    Event::listen(PrincipalDeactivatedEvent::class, static function (PrincipalDeactivatedEvent $event) use (&$events): void {
+        $events[] = $event->principal->publicId;
+    });
+
+    DB::beginTransaction();
+
+    try {
+        $connection->transaction(function () use ($owner, &$events): void {
+            directory()->deactivate($owner, DeactivationReasonEnum::Offboarded);
+            expect($events)->toBe([]);
+        });
+
+        expect($events)->toBe([$owner->id]);
+    } finally {
+        DB::rollBack();
+    }
 });
 
 it('refuses deleting a user who has principals on the principal model connection', function (): void {

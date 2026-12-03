@@ -39,6 +39,7 @@ individual members, constructor options and input values from the freeze.
 - `ListsAllGroupRolesContract` (interface)
 - `PerimeterActorResolverContract` (interface)
 - `PermissionVocabularyContract` (interface)
+- `PrincipalNarrowingContract` (interface)
 - `ResourceGrantGovernanceContract` (interface)
 - `ResourceRoleDelegationContract` (interface)
 - `RoleCatalogContract` (interface)
@@ -325,6 +326,20 @@ Retention defaults to 365 days and can be extended with
   principal, so restoring the user does not bring its principals back.
   Erasure itself anonymises the row and clears that link. `isActive()` follows at
   most eight principals, the subject included.
+- **Principal narrowing:** Bind the `@api` `PrincipalNarrowingContract` to
+  retire access mirrors synchronously. Access provides a no-op default for
+  products without a mirror. A product binding runs after `deactivate()`,
+  `markErased()` or the write phase of `AccessEraser` narrows the principal
+  subtree, with the lifecycle mutex and principal row locks held. The
+  `access_locks` table must be on the principal connection. Each invocation
+  receives the organisation (null for instance scope) and before/after maps
+  keyed by affected principal public IDs, including owned service, agent and
+  ceiling principals. The maps contain type, owner principal ID, UTC
+  deactivation cutoff and reason. Implementations must support retries and
+  use the supplied connection for every write. Throwing rolls back the
+  mirror, principal and epoch changes together. Dry runs skip the hook.
+  `PrincipalDeactivatedEvent` is published after the outermost transaction
+  on the principal connection commits.
 - **Export (F37):** `Export\AccessExporter::export($userId, $userPublicId,
   $publicIds = [], $organisationId = null)` reads the stores `AccessEraser`
   writes, in the same organisation scope. `$publicIds` are checked like the

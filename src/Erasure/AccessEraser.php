@@ -17,6 +17,7 @@ use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SubjectErasedEvent;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Resources\ResourceGrantPrivacyService;
+use Qiick\Access\SuperAdminMutex;
 use RuntimeException;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -93,10 +94,18 @@ final class AccessEraser
     private function eraseDatabaseStores(Connection $connection, int|string $userId, string $morphClass, array $publicIds, ?string $organisationId, bool $isDryRun): array
     {
         $schema = $connection->getSchemaBuilder();
-        $resourceGrants = $schema->hasTable('resource_grants')
+        $hasResourceGrants = $schema->hasTable('resource_grants');
+        $hasPrincipals = $schema->hasTable('principals');
+
+        if (! $isDryRun && ($hasResourceGrants || ($hasPrincipals && $this->principals->shouldUseLifecycleMutex()))) {
+            SuperAdminMutex::assertCommittedIsolation($connection);
+            SuperAdminMutex::acquire($connection);
+        }
+
+        $resourceGrants = $hasResourceGrants
             ? (new ResourceGrantPrivacyService($this->principals))->erase($connection, $userId, $organisationId, $isDryRun)
             : null;
-        $principals = $schema->hasTable('principals')
+        $principals = $hasPrincipals
             ? $this->principals->erasePrincipals($userId, $publicIds, $organisationId, $isDryRun)
             : ['anonymised' => 0, 'tombstones' => 0];
         $stores = [

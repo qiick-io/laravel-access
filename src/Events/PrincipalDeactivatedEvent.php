@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Events;
 
-use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 
@@ -17,7 +16,7 @@ use Qiick\Access\Enums\DeactivationReasonEnum;
  *
  * @api
  */
-final readonly class PrincipalDeactivatedEvent implements ShouldDispatchAfterCommit
+final readonly class PrincipalDeactivatedEvent
 {
     /**
      * @param  list<string>  $ownedIds  every principal owned directly or transitively
