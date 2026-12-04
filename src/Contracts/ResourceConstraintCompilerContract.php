@@ -13,10 +13,11 @@ use Illuminate\Database\Query\Builder;
 interface ResourceConstraintCompilerContract
 {
     /**
-     * For the supported `equals` operator, append a grouped WHERE predicate
-     * comparing the supplied qualified candidate and operand columns. Use the
+     * For the supported `equals` operator, append a WHERE predicate using the
+     * qualified candidate and operand columns as needed. A credential check
+     * can compare the operand column against a bound request value. Use the
      * builder's connection for correlated subqueries and bind runtime values.
-     * The package applies the surrounding grant and relation boundaries.
+     * The package groups the predicate and applies the grant and relation boundaries.
      */
     public function constrain(Builder $predicate, string $operator, string $candidateColumn, string $operandColumn): void;
 }
