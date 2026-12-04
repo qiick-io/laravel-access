@@ -98,17 +98,19 @@ final class AccessSchema
         }
     }
 
-    private static function hasCheckConstraint(Connection $connection, string $table, string $name): bool
+    /** @internal Reads the current database constraint from the writer. */
+    public static function hasCheckConstraint(Connection $connection, string $table, string $name): bool
     {
         if ($connection->getDriverName() === 'pgsql') {
             // By table too: another schema may hold a constraint of that name.
-            return $connection->table('pg_constraint')->where('conname', $name)->whereRaw('conrelid = ?::regclass', [$table])->exists();
+            return $connection->table('pg_constraint')->useWritePdo()->where('conname', $name)->where('contype', 'c')->whereRaw('conrelid = to_regclass(?)', [$table])->exists();
         }
 
-        return $connection->table('information_schema.TABLE_CONSTRAINTS')
+        return $connection->table('information_schema.TABLE_CONSTRAINTS')->useWritePdo()
             ->where('CONSTRAINT_SCHEMA', $connection->getDatabaseName())
             ->where('TABLE_NAME', $table)
             ->where('CONSTRAINT_NAME', $name)
+            ->where('CONSTRAINT_TYPE', 'CHECK')
             ->exists();
     }
 

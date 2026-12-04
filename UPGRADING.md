@@ -81,140 +81,21 @@ the freeze.
   and `external_id`. The user and owner links both require restrictive
   foreign keys.
 
-Beta adopters run `php artisan migrate:fresh --seed` (local data is
-disposable before 1.0), or keep their data with one application migration
-that brings a `v0.1.0-beta.3` database (or a later beta) to the 1.0 schema.
-Run it in the deploy that upgrades the package, before serving traffic.
-`AccessEraser` writes `user_group_user.granted_by` and the principal
-provenance columns. `access:check` checks for their presence. The migration
-is safe to run twice and on a fresh install
-(every step checks first). On MySQL and MariaDB, run it with the
-connection's time zone at UTC (`'timezone' => '+00:00'`), so the `TIMESTAMP`
-values convert unchanged. SQLite cannot add a stored generated column: use
-`migrate:fresh` for disposable beta data there. A populated Externa 1.x
-database follows the product-owned [group rehearsal](docs/externa-groups-rehearsal.md).
+### Upgrading from a beta
 
-```php
-use Illuminate\Database\MySqlConnection;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
+Published betas used disposable databases. Laravel records migration file
+names, so `php artisan migrate` will not replay a create migration that ran
+on a beta.
 
-$connection = DB::connection();
-// The NO PAD binary collation for the case-exact external_id (null elsewhere).
-$caseExactCollation = $connection instanceof MySqlConnection
-    ? ($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin')
-    : null;
-$publicIdText = $connection->getDriverName() === 'pgsql' ? 'public_id::text' : 'CAST(public_id AS CHAR(36))';
-$sourceConnectionIdText = $connection->getDriverName() === 'pgsql'
-    ? 'source_connection_public_id::text'
-    : 'CAST(source_connection_public_id AS CHAR(36))';
+1. Select the disposable beta database in the application's configuration.
+   `php artisan migrate:fresh --seed` drops **every** table on that connection.
+2. Run `php artisan migrate:fresh --seed` with the new package installed.
+3. Run `php artisan access:check` before serving traffic. It compares the
+   live package schema against the current migrations and names each mismatch.
 
-Schema::table('user_groups', function (Blueprint $table) use ($caseExactCollation, $publicIdText, $sourceConnectionIdText): void {
-    if (! Schema::hasColumn('user_groups', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('user_groups', 'external_id')) {
-        $table->string('external_id')->nullable()->collation($caseExactCollation);
-    }
-
-    if (! Schema::hasColumn('user_groups', 'source_connection_public_id')) {
-        $table->uuid('source_connection_public_id')->nullable();
-    }
-
-    if (! Schema::hasColumn('user_groups', 'source_connection_key')) {
-        $table->string('source_connection_key', 36)->storedAs("COALESCE({$sourceConnectionIdText}, '')");
-    }
-
-    if (! Schema::hasColumn('user_groups', 'deletion_key')) {
-        $table->string('deletion_key', 36)->storedAs("CASE WHEN deleted_at IS NULL THEN '' ELSE {$publicIdText} END");
-    }
-});
-
-Schema::table('user_group_user', function (Blueprint $table): void {
-    if (! Schema::hasColumn('user_group_user', 'starts_at')) {
-        $table->dateTime('starts_at')->nullable();
-    }
-
-    if (! Schema::hasColumn('user_group_user', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('user_group_user', 'granted_by')) {
-        // Your users table (access.users_table, else the users model's table).
-        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
-    }
-});
-
-// Both unique keys end with deletion_key. beta.3 has only the name key, a
-// later beta both: drop whichever exists, then create both.
-Schema::table('user_groups', function (Blueprint $table): void {
-    foreach (['user_groups_organisation_name_unique', 'user_groups_organisation_source_external_unique'] as $index) {
-        if (Schema::hasIndex('user_groups', $index)) {
-            $table->dropUnique($index);
-        }
-    }
-
-    $table->unique(['organisation_key', 'name', 'deletion_key'], 'user_groups_organisation_name_unique');
-    $table->unique(['organisation_key', 'source', 'source_connection_key', 'external_id', 'deletion_key'], 'user_groups_organisation_source_external_unique');
-});
-
-Schema::table('principals', function (Blueprint $table) use ($caseExactCollation, $sourceConnectionIdText): void {
-    if (! Schema::hasColumn('principals', 'source')) {
-        $table->string('source', 16)->nullable();
-    }
-
-    if (! Schema::hasColumn('principals', 'external_id')) {
-        $table->string('external_id')->nullable()->collation($caseExactCollation);
-    }
-
-    if (! Schema::hasColumn('principals', 'source_connection_public_id')) {
-        $table->uuid('source_connection_public_id')->nullable();
-    }
-
-    if (! Schema::hasColumn('principals', 'source_connection_key')) {
-        $table->string('source_connection_key', 36)->storedAs("COALESCE({$sourceConnectionIdText}, '')");
-    }
-});
-
-$principalSourceKey = ['organisation_key', 'source', 'source_connection_key', 'external_id'];
-Schema::table('principals', function (Blueprint $table) use ($principalSourceKey): void {
-    if (! Schema::hasIndex('principals', $principalSourceKey, 'unique')) {
-        if (Schema::hasIndex('principals', 'principals_organisation_source_external_unique')) {
-            $table->dropUnique('principals_organisation_source_external_unique');
-        }
-
-        $table->unique($principalSourceKey, 'principals_organisation_source_external_unique');
-    }
-});
-
-// TIMESTAMP to DATETIME; PostgreSQL already stores both as timestamp(0).
-if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
-    $dateColumns = [
-        'user_groups' => ['created_at', 'updated_at', 'deleted_at'],
-        'user_group_user' => ['created_at', 'updated_at'],
-        'user_group_role' => ['created_at', 'updated_at'],
-        'principals' => ['deactivated_at', 'created_at', 'updated_at'],
-    ];
-
-    foreach ($dateColumns as $tableName => $columns) {
-        Schema::table($tableName, function (Blueprint $table) use ($columns): void {
-            foreach ($columns as $column) {
-                $table->dateTime($column)->nullable()->change();
-            }
-        });
-    }
-}
-```
-
-`access_locks` (the super-admin mutex) is a new migration file:
-`php artisan migrate` creates it on a beta database as on a fresh one.
-
-A product that owns these tables with the migration switches off uses the
-same organisation and connection scopes. `Testing\AssertsGroupTablesSchema`
-accepts scoped keys with or without `deletion_key`. Replace the owner foreign
-key in a pre-1.0 database if it still uses `ON DELETE SET NULL`.
+If the product owns populated tables, keep the data and bring the schema up
+to date with product migrations. A populated Externa 1.x database follows
+the [group rehearsal](docs/externa-groups-rehearsal.md).
 
 ### Export
 
@@ -309,7 +190,7 @@ enough), then clear the config and route caches.
 | `Http\Concerns\AuthorizesWithPermission` | `Http\Concerns\AuthorizesWithPermissionTrait` |
 | `Console\CheckAccessCommand` | `Console\Commands\CheckAccessCommand` |
 
-All names are under `Qiick\Access\`. Re-register the middleware aliases
+All names are under `Qiick\Access`. Re-register the middleware aliases
 (`permission`, the 2FA gate) with the new class names. Two named arguments
 changed: `EffectivePermissionResolver::hasPermission()`,
 `hasAssignedPermission()` and `isWithinOwnerCeiling()` take

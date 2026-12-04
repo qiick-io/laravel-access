@@ -35,6 +35,7 @@ function recordingConnection(string $driver, array $existingConstraints = [], ar
     $connection->shouldReceive('table')->andReturnUsing(static function (string $table) use ($existingConstraints, $statements): Builder {
         $query = Mockery::mock(Builder::class);
         $wheres = [];
+        $query->shouldReceive('useWritePdo')->once()->andReturnSelf();
         $query->shouldReceive('where')->andReturnUsing(static function (string $column, string $value) use (&$wheres, $query): Builder {
             $wheres[$column] = $value;
 
@@ -70,9 +71,9 @@ it('adds missing CHECK constraints with the engine boolean and the principal rul
     AccessSchema::ensureConstraints($connection);
 
     expect($statements->getArrayCopy())->toBe([
-        'lookup pg_constraint {"conname":"user_groups_instance_org_xor","conrelid = ?::regclass":"user_groups"}',
+        'lookup pg_constraint {"conname":"user_groups_instance_org_xor","contype":"c","conrelid = to_regclass(?)":"user_groups"}',
         'ALTER TABLE user_groups ADD CONSTRAINT user_groups_instance_org_xor CHECK (is_instance = false OR organisation_id IS NULL)',
-        'lookup pg_constraint {"conname":"principals_organisation_rule","conrelid = ?::regclass":"principals"}',
+        'lookup pg_constraint {"conname":"principals_organisation_rule","contype":"c","conrelid = to_regclass(?)":"principals"}',
         "ALTER TABLE principals ADD CONSTRAINT principals_organisation_rule CHECK ((type IN ('instance_service', 'robot') AND organisation_id IS NULL AND user_id IS NULL) OR (type NOT IN ('instance_service', 'robot') AND organisation_id IS NOT NULL))",
     ]);
 });
@@ -84,9 +85,9 @@ it('looks constraints up in the current MySQL / MariaDB schema and skips existin
     AccessSchema::ensureConstraints($connection);
 
     expect($statements->getArrayCopy())->toBe([
-        'lookup information_schema.TABLE_CONSTRAINTS {"CONSTRAINT_SCHEMA":"product_db","TABLE_NAME":"user_groups","CONSTRAINT_NAME":"user_groups_instance_org_xor"}',
+        'lookup information_schema.TABLE_CONSTRAINTS {"CONSTRAINT_SCHEMA":"product_db","TABLE_NAME":"user_groups","CONSTRAINT_NAME":"user_groups_instance_org_xor","CONSTRAINT_TYPE":"CHECK"}',
         'ALTER TABLE user_groups ADD CONSTRAINT user_groups_instance_org_xor CHECK (is_instance = 0 OR organisation_id IS NULL)',
-        'lookup information_schema.TABLE_CONSTRAINTS {"CONSTRAINT_SCHEMA":"product_db","TABLE_NAME":"principals","CONSTRAINT_NAME":"principals_organisation_rule"}',
+        'lookup information_schema.TABLE_CONSTRAINTS {"CONSTRAINT_SCHEMA":"product_db","TABLE_NAME":"principals","CONSTRAINT_NAME":"principals_organisation_rule","CONSTRAINT_TYPE":"CHECK"}',
     ]);
 })->with(['mysql', 'mariadb']);
 
