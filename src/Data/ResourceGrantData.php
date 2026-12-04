@@ -36,4 +36,15 @@ final readonly class ResourceGrantData
         public ?int $sourceRevision = null,
         public array $metadata = [],
     ) {}
+
+    /**
+     * Intersect a credential ceiling arm with the selected role's live grants.
+     * The writer validates the role UUID and the subject's ceiling type.
+     *
+     * @return array{'access.role-binding': array{version: 1, mode: 'allowlist', values: list{string}}}
+     */
+    public static function roleBinding(string $rolePublicId): array
+    {
+        return ['access.role-binding' => ['version' => 1, 'mode' => 'allowlist', 'values' => [$rolePublicId]]];
+    }
 }

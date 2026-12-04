@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Public `equals` compiler callbacks, a retained grant and source-slot
+  inventory, and credential ceiling inspection and rebinding. The public API
+  also documents role binding and synchronous governance snapshots.
 - `Contracts\PrincipalNarrowingContract` lets products retire access mirrors
   inside the same transaction as principal deactivation and erasure, including
   owned descendants and ceilings. The default binding is a no-op. If a
@@ -43,8 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   snapshots. The withheld super-admin bypass event carries a nullable user
   public UUID.
 - Freeze the resource-grant operators and trace-only provenance exercised by
-  Instituta and Excubia. Mark the other operators, custom compiler and live
-  source witness options internal pending product adoption.
+  Instituta and Excubia. Other operators and live source witness options
+  remain internal.
 - Require PHP 8.4 or later.
 - Documented why the package tables carry no `schema_version` column
   (`docs/decisions/2026-12-01-no-schema-version.md`). No schema change.

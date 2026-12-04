@@ -8,15 +8,15 @@ use Illuminate\Database\Query\Builder;
 
 /** Compiles a registered typed operand against the resource attribute within one grant.
  *
- * @internal
+ * @api
  */
 interface ResourceConstraintCompilerContract
 {
     /**
-     * The candidate and term columns have already been selected by the
-     * registry. Use bound values and append a Boolean SQL predicate.
-     * The package groups it inside the complete grant and adds the
-     * resource and relation boundary independently.
+     * For the supported `equals` operator, append a grouped WHERE predicate
+     * comparing the supplied qualified candidate and operand columns. Use the
+     * builder's connection for correlated subqueries and bind runtime values.
+     * The package applies the surrounding grant and relation boundaries.
      */
     public function constrain(Builder $predicate, string $operator, string $candidateColumn, string $operandColumn): void;
 }

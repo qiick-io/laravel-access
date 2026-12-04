@@ -30,7 +30,7 @@ final readonly class ResourceAttributeData
         public int $version = 1,
         public array $order = [],
         public ?ResourceRelationData $relation = null,
-        /** @internal Custom operators await product adoption. */
+        /** Public with the `equals` operator. Other compiler operators are internal. */
         public ?ResourceConstraintCompilerContract $compiler = null,
         public ?string $pageIndexName = null,
     ) {}

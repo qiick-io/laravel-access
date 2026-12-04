@@ -66,6 +66,7 @@ use Qiick\Access\Laravel\ResourceAccessServiceProvider;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Resources\ActivateResourcePolicyAction;
+use Qiick\Access\Resources\CredentialCeilingService;
 use Qiick\Access\Resources\GuardsResourcePerimeterTrait;
 use Qiick\Access\Resources\GuardsResourceRoleWritesTrait;
 use Qiick\Access\Resources\PerimeterBuilder;
@@ -74,6 +75,7 @@ use Qiick\Access\Resources\PerimeterMissingException;
 use Qiick\Access\Resources\ResourceDelegationService;
 use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceGrantContainmentService;
+use Qiick\Access\Resources\ResourceGrantInventoryService;
 use Qiick\Access\Resources\ResourceMaintenanceService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
@@ -1693,6 +1695,140 @@ it('atomically replaces a newer source revision while preserving prior identity 
     Event::assertDispatched(ResourceGrantRevokedEvent::class, static fn (ResourceGrantRevokedEvent $event): bool => $event->publicId === $firstId && $event->reason === 'revision-change' && $event->organisationId === PERIMETER_ORGANISATION && $event->resourceType === 'fixture.item' && $event->action === 'read');
 });
 
+it('inventories retained revisions and preserves source high-water marks after pruning', function (): void {
+    $writer = app(WriteResourceGrantAction::class);
+    $inventory = app(ResourceGrantInventoryService::class);
+    $this->travelTo(now('UTC')->setDate(2026, 12, 1)->startOfDay());
+    $source = ['source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 0];
+    $first = $writer->create(proposedPerimeterGrant([...$source, 'sourceRevision' => 1]), isProvisioning: true);
+    $constraints = ['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]];
+    $secondGrant = proposedPerimeterGrant([...$source, 'sourceRevision' => 2, 'actionKey' => 'exporter', 'bundleVersion' => 2,
+        'constraints' => $constraints, 'metadata' => ['imported' => true], 'startsAt' => new DateTimeImmutable('2026-12-02T03:00:00+03:00'),
+        'expiresAt' => new DateTimeImmutable('2026-12-03T03:00:00+03:00'), 'scope' => new ResourceScopeData('product', PERIMETER_PRODUCT)]);
+    $second = $writer->replace($first, $secondGrant, 'fixture-superseded', isProvisioning: true);
+    $other = $writer->create(proposedPerimeterGrant([...$source, 'sourcePublicId' => PERIMETER_SIBLING, 'sourceRevision' => 1]), isProvisioning: true);
+    $history = $inventory->forSource('fixture.import', [PERIMETER_PRODUCT]);
+
+    expect($history->pluck('publicId')->all())->toBe([$first, $second])
+        ->and($inventory->forSource('fixture.import')->pluck('publicId')->all())->toBe([$first, $second, $other])
+        ->and($inventory->forSource('fixture.import', []))->toBeEmpty()
+        ->and($history[0]->revocationReason)->toBe('fixture-superseded')
+        ->and($history[0]->revokedAt?->format(DATE_ATOM))->toBe('2026-12-01T00:00:00+00:00')
+        ->and($history[1]->revokedAt)->toBeNull()
+        ->and($history[1]->grant->startsAt?->format(DATE_ATOM))->toBe('2026-12-02T00:00:00+00:00')
+        ->and($history[1]->grant)->toEqual($secondGrant)
+        ->and($inventory->find($second, PERIMETER_ORGANISATION))->toEqual($history[1])
+        ->and($inventory->find($second, PERIMETER_SIBLING))->toBeNull()
+        ->and($inventory->forSubjects(PERIMETER_ORGANISATION, GrantSubjectEnum::Principal, [PERIMETER_PERSON])->pluck('publicId')->all())->toBe([$first, $second, $other])
+        ->and($inventory->forSubjects(PERIMETER_SIBLING, GrantSubjectEnum::Principal, [PERIMETER_PERSON]))->toBeEmpty()
+        ->and($inventory->sourceSlots('fixture.import'))->toEqual([PERIMETER_PRODUCT => [0 => 2], PERIMETER_SIBLING => [0 => 1]]);
+
+    $writer->revoke($second, PERIMETER_ORGANISATION, 'fixture-explicit-revocation');
+    expect($inventory->find($second, PERIMETER_ORGANISATION)?->revocationReason)->toBe('fixture-explicit-revocation');
+    config()->set('access.resource_grants.prune_days', 1);
+    $this->travel(2)->days();
+    Artisan::registerCommand(app(PruneResourceGrantsCommand::class));
+    expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
+        ->and($inventory->forSource('fixture.import', [PERIMETER_PRODUCT]))->toBeEmpty()
+        ->and($inventory->sourceSlots('fixture.import', PERIMETER_PRODUCT))->toBe([PERIMETER_PRODUCT => [0 => 2]])
+        ->and($writer->create($secondGrant, isProvisioning: true))->toBeNull();
+});
+
+it('returns normalised subject keys for each inventory lane', function (): void {
+    $registry = app(ResourceRegistryService::class);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService($registry->types(), audiences: ['public']));
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('inventory-role');
+    $inventory = app(ResourceGrantInventoryService::class);
+
+    foreach ([[GrantSubjectEnum::Group, $group->id], [GrantSubjectEnum::Role, $role], [GrantSubjectEnum::Audience, 'public']] as [$kind, $subject]) {
+        $grant = proposedPerimeterGrant(['subjectKind' => $kind, 'subject' => $subject]);
+        $publicId = app(WriteResourceGrantAction::class)->create($grant, isProvisioning: true);
+        expect($inventory->find($publicId, PERIMETER_ORGANISATION)?->grant)->toEqual($grant);
+    }
+});
+
+it('verifies and rebinds credential ceiling arms inside the product transaction', function (): void {
+    $destination = (string) Str::uuid7();
+    DB::table('principals')->insert(['id' => $destination, 'organisation_id' => PERIMETER_ORGANISATION,
+        'type' => 'ceiling', 'name' => 'Replacement profile', 'owner_principal_id' => PERIMETER_PERSON]);
+    $role = perimeterFixtureRole('credential-role');
+    $roleId = DB::table('roles')->where('id', $role)->value('public_id');
+    $constraints = [...ResourceGrantData::roleBinding($roleId), 'fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support', 'policy']]];
+    $sourced = proposedPerimeterGrant(['subject' => PERIMETER_CEILING, 'constraints' => $constraints,
+        'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 7, 'sourceRevision' => 4,
+        'expiresAt' => new DateTimeImmutable('2026-12-04T00:00:00Z'), 'metadata' => ['fixture' => true]]);
+    $writer = app(WriteResourceGrantAction::class);
+    $sourcedId = $writer->create($sourced, isProvisioning: true);
+    $manualId = createPerimeterGrant(subject: PERIMETER_CEILING);
+    $ceilings = app(CredentialCeilingService::class);
+    $inventory = app(ResourceGrantInventoryService::class);
+
+    expect(array_column($ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION), 'publicId'))->toBe([$sourcedId, $manualId])
+        ->and(fn () => $ceilings->inspect(PERIMETER_CEILING, PERIMETER_SIBLING))->toThrow(RuntimeException::class, 'unavailable')
+        ->and(fn () => $ceilings->inspect(PERIMETER_PERSON, PERIMETER_ORGANISATION))->toThrow(RuntimeException::class, 'unavailable')
+        ->and(fn () => $ceilings->rebind(PERIMETER_CEILING, PERIMETER_CEILING, PERIMETER_ORGANISATION, 'fixture-moved', true))->toThrow(RuntimeException::class, 'distinct and empty');
+
+    $events = [];
+    Event::listen([ResourceGrantRevokedEvent::class, ResourceGrantCreatedEvent::class], static function (object $event) use (&$events): void {
+        $events[] = $event::class;
+    });
+    $governance = app(ResourceGrantGovernanceContract::class);
+    $governance->shouldRefuse = true;
+    expect(fn () => $ceilings->rebind(PERIMETER_CEILING, $destination, PERIMETER_ORGANISATION, 'fixture-moved', true))->toThrow(RuntimeException::class, 'fixture mirror')
+        ->and($inventory->find($sourcedId, PERIMETER_ORGANISATION)?->revokedAt)->toBeNull();
+    $governance->shouldRefuse = false;
+
+    $replacements = DB::transaction(function () use ($ceilings, $inventory, $sourcedId, $destination, &$events): array {
+        $replacements = $ceilings->rebind(PERIMETER_CEILING, $destination, PERIMETER_ORGANISATION, 'fixture-moved', true);
+        expect($inventory->find($sourcedId, PERIMETER_ORGANISATION)?->revocationReason)->toBe('fixture-moved');
+        expect($events)->toBe([]);
+
+        return $replacements;
+    });
+
+    expect(array_column($ceilings->inspect($destination, PERIMETER_ORGANISATION), 'publicId'))->toBe($replacements)
+        ->and($ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION))->toBe([])
+        ->and($inventory->find($replacements[0], PERIMETER_ORGANISATION)?->grant)->toEqual(proposedPerimeterGrant([
+            'subject' => $destination, 'constraints' => $constraints, 'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT,
+            'sourceSlot' => 7, 'sourceRevision' => 5, 'expiresAt' => $sourced->expiresAt, 'metadata' => $sourced->metadata,
+        ]))->and($inventory->find($replacements[1], PERIMETER_ORGANISATION)?->grant->sourceRevision)->toBeNull()
+        ->and(fn () => $ceilings->rebind(PERIMETER_CEILING, $destination, PERIMETER_ORGANISATION, 'fixture-moved', true))->toThrow(RuntimeException::class, 'distinct and empty');
+    expect($events)->toBe([ResourceGrantRevokedEvent::class, ResourceGrantCreatedEvent::class, ResourceGrantRevokedEvent::class, ResourceGrantCreatedEvent::class]);
+});
+
+it('refuses to inspect a ceiling when any stored predicate witness changes', function (string $witness): void {
+    $publicId = createPerimeterGrant(['fixture.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'support']], subject: PERIMETER_CEILING);
+    $grant = DB::table('resource_grants')->where('public_id', $publicId);
+    $term = DB::table('resource_grant_terms')->where('grant_id', $grant->value('id'));
+
+    match ($witness) {
+        'schema_version', 'term_count' => $grant->update([$witness => 2]),
+        'predicate_digest' => $grant->update([$witness => str_repeat('0', 64)]),
+        'missing term' => $term->delete(),
+        'altered term' => $term->update(['value_text' => 'policy']),
+    };
+
+    expect(fn () => app(CredentialCeilingService::class)->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION))
+        ->toThrow(RuntimeException::class, 'no longer match');
+})->with(['schema_version', 'term_count', 'predicate_digest', 'missing term', 'altered term']);
+
+it('verifies numeric ceiling terms using their stored precision', function (): void {
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([
+        new ResourceTypeData('fixture.amount', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+            'amount' => new ResourceAttributeData('id', 'decimal', ['equals']),
+        ]),
+    ]));
+    $constraints = ['amount' => ['version' => 1, 'operator' => 'equals', 'value' => '123.450']];
+    $publicId = createPerimeterGrant($constraints, type: 'fixture.amount', subject: PERIMETER_CEILING);
+    $ceilings = app(CredentialCeilingService::class);
+    expect($ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION)[0]->grant->constraints)->toBe($constraints);
+
+    $grantId = DB::table('resource_grants')->where('public_id', $publicId)->value('id');
+    DB::table('resource_grant_terms')->where('grant_id', $grantId)->update(['value_decimal' => '123.451']);
+    expect(fn () => $ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION))->toThrow(RuntimeException::class, 'no longer match');
+});
+
 it('validates source slots, reason names and grants scoped to a team', function (): void {
     $writer = app(WriteResourceGrantAction::class);
     $sourceGrant = proposedPerimeterGrant([
@@ -2146,6 +2282,27 @@ it('requires a registered one-hop parent with the requested action before reveal
     createPerimeterGrant(type: 'fixture.child-field');
     expect(app(PerimeterEvaluatorService::class)->fieldsFor(perimeterRequest('fixture.child-field'), 1))->toBe([]);
 })->with(['unknown-parent', 'fixture.parent-chain', 'fixture.write-parent']);
+
+it('composes a public equality compiler with its bound witness and tenant boundary', function (): void {
+    $compiler = new class implements ResourceConstraintCompilerContract
+    {
+        public function constrain(SqlBuilder $predicate, string $operator, string $candidateColumn, string $operandColumn): void
+        {
+            expect($operator)->toBe('equals');
+            $matching = $predicate->getConnection()->table('perimeter_fixtures as witness')->select('witness.id')
+                ->whereColumn('witness.product_id', $operandColumn)->where('witness.area', 'support');
+            $predicate->whereIn($candidateColumn, $matching);
+        }
+    };
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([
+        new ResourceTypeData('fixture.witness', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+            'fixture.witness' => new ResourceAttributeData('id', 'uuid', ['equals'], compiler: $compiler),
+        ]),
+    ]));
+    createPerimeterGrant(['fixture.witness' => ['version' => 1, 'operator' => 'equals', 'value' => PERIMETER_PRODUCT]], type: 'fixture.witness');
+    $query = app(PerimeterEvaluatorService::class)->constraintFor(perimeterRequest('fixture.witness'))->query();
+    expect($query->where('access_authorized.boundary_key', PERIMETER_ORGANISATION)->pluck('access_authorized.record_key')->all())->toBe([1]);
+});
 
 it('contains a product operator in its typed term and tenant boundary', function (): void {
     $operator = new class implements ResourceConstraintCompilerContract

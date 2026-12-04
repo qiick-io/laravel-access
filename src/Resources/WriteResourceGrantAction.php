@@ -44,17 +44,17 @@ final readonly class WriteResourceGrantAction
      */
     public function create(ResourceGrantData $grant, bool $isProvisioning = false): ?string
     {
-        return $this->transaction(fn (Connection $database): ?string => $this->write($database, $grant, $isProvisioning));
+        return $this->withinTransaction(fn (Connection $database): ?string => $this->write($database, $grant, $isProvisioning));
     }
 
     public function revoke(string $publicId, ?string $organisationId, string $reason): bool
     {
-        return $this->transaction(fn (Connection $database): bool => $this->revokeGrant($database, $publicId, $organisationId, $reason));
+        return $this->withinTransaction(fn (Connection $database): bool => $this->revokeGrant($database, $publicId, $organisationId, $reason));
     }
 
     public function replace(string $publicId, ResourceGrantData $grant, string $reason, bool $isProvisioning = false): string
     {
-        return $this->transaction(function (Connection $database) use ($publicId, $grant, $reason, $isProvisioning): string {
+        return $this->withinTransaction(function (Connection $database) use ($publicId, $grant, $reason, $isProvisioning): string {
             if (! $this->revokeGrant($database, $publicId, $grant->organisationId, $reason)) {
                 throw new RuntimeException('The grant is no longer available for replacement.');
             }
@@ -66,12 +66,16 @@ final readonly class WriteResourceGrantAction
     }
 
     /**
+     * Run trusted reconciliation under the same lock and registry revision as
+     * the grant writer. Use this connection for transactionally coupled work.
+     * The grant methods still run their own management authorization.
+     *
      * @template Value
      *
      * @param  callable(Connection): Value  $write
      * @return Value
      */
-    private function transaction(callable $write): mixed
+    public function withinTransaction(callable $write): mixed
     {
         $database = $this->database->connection();
         SuperAdminMutex::assertCommittedIsolation($database);

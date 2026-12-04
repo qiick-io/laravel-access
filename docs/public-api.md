@@ -40,6 +40,7 @@ individual members, constructor options and input values from the freeze.
 - `PerimeterActorResolverContract` (interface)
 - `PermissionVocabularyContract` (interface)
 - `PrincipalNarrowingContract` (interface)
+- `ResourceConstraintCompilerContract` (interface)
 - `ResourceGrantGovernanceContract` (interface)
 - `ResourceRoleDelegationContract` (interface)
 - `RoleCatalogContract` (interface)
@@ -57,6 +58,7 @@ individual members, constructor options and input values from the freeze.
 - `ResourceAttributeData` (class)
 - `ResourceCredentialWitnessData` (class)
 - `ResourceGrantData` (class)
+- `ResourceGrantInventoryData` (class)
 - `ResourceRelationData` (class)
 - `ResourceScopeData` (class)
 - `ResourceSourceData` (class)
@@ -128,12 +130,14 @@ individual members, constructor options and input values from the freeze.
 ### `Qiick\Access\Resources`
 
 - `ActivateResourcePolicyAction` (class)
+- `CredentialCeilingService` (class)
 - `GuardsResourcePerimeterTrait` (trait)
 - `GuardsResourceRoleWritesTrait` (trait)
 - `PerimeterBuilder` (class)
 - `PerimeterEvaluatorService` (class)
 - `PerimeterMissingException` (class)
 - `ResourceGrantContainmentService` (class)
+- `ResourceGrantInventoryService` (class)
 - `ResourceMaintenanceService` (class)
 - `ResourceRegistryService` (class)
 - `SyncResourceRolesAction` (class)
@@ -192,12 +196,24 @@ in the attribute's registered order. The public envelope includes
 `mode: allowlist` for equality and `access.any-of` for alternative
 branches. Instituta uses all three operators. Excubia uses equality.
 
+Register a `ResourceConstraintCompilerContract` as `ResourceAttributeData::compiler`
+for an attribute supporting `equals`. `constrain()` runs while the evaluator
+builds the SQL, once for each registered comparison it builds. It receives the
+Laravel query builder for one grouped WHERE clause, the operator `equals`,
+and the qualified candidate and typed operand columns. Treat both column
+strings as opaque identifiers and use the builder's `where`, `whereColumn`,
+`whereIn`, or `whereExists` methods and `getConnection()` for subqueries.
+Bind all runtime values. An empty predicate fails closed. The evaluator
+still applies the complete grant, resource, organisation and registered
+relation conditions. A compiler may use trusted request context, and should
+produce SQL without executing a query or changing state. Access proves
+delegation over the envelope and treats each compiled equality operand as an
+independent predicate. A compiler must preserve that property.
+
 `not_equals`, `not_prefix`, `at_least`, `empty`, `not_empty`, `less_than`,
-`at_or_below`, `greater_than`, `at_or_above` and `contains` are `@internal`.
-Custom operators, `ResourceAttributeData::compiler` and
-`ResourceConstraintCompilerContract` are also `@internal`. Generated
-term operators such as `constant_true` and
-`constant_false` are internal storage details.
+`at_or_below`, `greater_than`, `at_or_above`, `contains` and custom operators
+remain `@internal`, including their use with a compiler. Generated term
+operators such as `constant_true` and `constant_false` are internal.
 
 `ResourceGrantData::source`, `sourcePublicId`, `sourceSlot` and
 `sourceRevision` are `@api` for the trace-only sources exercised by
@@ -207,14 +223,110 @@ Pass its registered name, the source UUID, a nonnegative slot up to
 assignment across revisions. Manual grants use `manual` with the UUID,
 slot and revision omitted. `ResourceSourceData`'s live witness options
 (`table`, `publicIdColumn`, `slotColumn`, `revisionColumn`,
-`organisationColumn` and `principalColumn`) are `@internal`. Review the
-internal operators, compiler and live witness options for promotion as
-the Externa adoption exercises them.
+`organisationColumn` and `principalColumn`) are `@internal`.
+
+#### Grant inventory and credential ceilings
+
+`ResourceGrantInventoryService::find()` reads a retained grant by public UUID
+in one exact organisation boundary. `forSubjects()` reads the named subjects
+in one exact boundary (`null` means instance grants). `forSource()` reads one
+source across boundaries, optionally restricted to its source UUIDs. The
+collections are ordered by grant issuance, oldest first. These are trusted
+server-side reads on the default write connection and apply no user policy.
+Use `WriteResourceGrantAction::withinTransaction()` when reconciliation
+combines multiple reads or writes. It supplies the default connection with
+the Access writer lock held and verifies the registry revision before the
+callback. Grant methods still run their regular governance checks.
+These readers can also be used with evaluation disabled if the grant schema
+is installed.
+
+Each `ResourceGrantInventoryData` contains the public grant UUID, a
+`ResourceGrantData` with decoded canonical constraints and original
+provenance, and the UTC revocation instant and reason, when present. An
+unrevoked row may still be scheduled or expired. `sourceSlots()` exposes the
+highest applied revision by source UUID and slot and survives removal of the
+grant rows. The source tuple has no organisation component. A high-water
+mark proves that a revision was applied, and conveys no remaining contents
+or retirement reason. Revocation reasons are exact caller-supplied strings.
+Use a distinct reason for supersession and preserve explicit revocation when
+reconciling. `replace()` alone does not classify the reason or make it safe
+to recreate a deleted grant. Retired and expired rows may disappear after
+`access.resource_grants.prune_days`, or earlier on erasure or group deletion.
+If the distinction must outlive grant retention, persist it in the product's
+governance sink. Treat a slot with missing history as already applied and
+never infer permission from its high-water mark.
+
+Use `ResourceGrantData::roleBinding($rolePublicId)` to add the public
+`access.role-binding` version 1 allowlist envelope to an enumerated ceiling
+arm's top-level constraints. Supply a role public UUID. The binding requires
+the selected role's live matching authority. The writer also checks the
+subject type and normal grant rules.
+
+`CredentialCeilingService::inspect()` validates and returns the unrevoked
+arms of an available ceiling, including their original time windows. It
+fails when the stored predicate or its materialized terms disagree.
+`rebind()` verifies the original profile again under the writer lock and
+moves every enumerated arm to a distinct, empty ceiling in the same
+boundary. It preserves predicates, action, scope, windows, metadata and
+source slots, advances sourced revisions, and retires the original rows
+through the audited writer. Owner-equivalent profiles require separate
+provisioning. The product authorizes the credential move and keeps the
+credential update and previous principal's retirement in the same outer
+transaction on the default grants connection. Wrap the preview or
+confirmation in that transaction and lock when it must agree with other
+product reads.
+
+#### Governance callbacks
+
+`authorize()` runs inside the management transaction before its write. Its
+operation names are `create`, `provision-create`, `revoke`, `activate-registry`,
+`bypass-migration`, `bypass-erasure`, `bypass-maintenance`, `role-sync`,
+`group-membership`, `group-member-removal`, `group-role-sync`, `group-restore`,
+`group-delete` and `group-force-delete`. The provisioning variants
+`provision-role-sync`, `provision-group-membership`, `provision-group-role-sync`
+and `provision-group-restore` identify explicit server-side provisioning.
+`assertDelegable()` runs for ordinary grant creation after the package
+containment check. Authorization may run even for a replay or no-op.
+
+`record()` is synchronous under the write lock. Use its supplied connection
+for transactional evidence or mirrors. An exception aborts the encompassing
+operation. The grant operations have these shapes and timing.
+
+| Operation | Before | After | Timing |
+| --- | --- | --- | --- |
+| `create` | `null` | Grant fields and `is_provisioning` | After inserting the row and terms and advancing the revision and epoch. A replay has no record. |
+| `revoke` | Original grant fields | Grant fields with `revoked_at`, `revoked_by`, `revocation_reason` and `updated_at` changed | After updating the row and epoch, while the retired row is still readable. An already-retired or missing row has no record. |
+| `prune`, `group-grant-removal` | Original grant fields | `null` | Before deleting the grant and its terms. |
+| `erase` | `public_id`, `organisation_id`, `source`, `source_public_id`, `source_slot` | `null` | Before deleting the grant and its terms. The reduced snapshot keeps predicates and subject identities out of erasure audit. |
+
+The grant fields include `public_id`, `organisation_id`, `subject_kind` and
+its subject key (`principal_id`, `user_group_id`, `role_id` or `audience`),
+`resource_type`, `scope_kind`, `scope_public_id`, `action_kind`, `action_key`,
+`action_version`, `effect`, the JSON `constraints`, `starts_at`, `expires_at`,
+and `source`, `source_public_id`, `source_slot`, `source_revision`. Creation
+also carries `created_by`, `created_at` and `updated_at`. Use nullable fields
+as such and allow for integer representations from the SQL driver. A
+replacement records `revoke` followed by `create` in one transaction.
+`ResourceGrantCreatedEvent` and `ResourceGrantRevokedEvent` are delivered
+after the outermost commit, independently of synchronous audit.
+
+Role and group `record()` calls use the corresponding unprefixed operation
+after writing. A role snapshot has `organisation_id`, `subject_key`,
+`is_provisioning` and `role_public_ids`. A group snapshot has `public_id`,
+`organisation_id`, `is_deleted`, `role_public_ids`, `member_key`, `membership`
+(`starts_at` and `expires_at` or `null`) and `is_provisioning`. A forced
+deletion has a null after snapshot. `activate-registry` records before and
+after `revision` values after switching. `bypass` records a null before and
+`organisation_id`, `resource_type` and `reason` after, before maintenance runs.
 
 #### Evaluation and storage
 
 `PerimeterEvaluatorService` returns the authorized SQL relation for
-list, search and export, plus record and field queries. Use
+list, search and export, plus record and field queries. The builder returned
+by `PerimeterConstraintData::query()` exposes `access_authorized.record_key`
+for registered types. It includes `access_authorized.boundary_key` for a type
+with an organisation column and `access_authorized.field_key` for a type
+with a field column. Use
 `orderedKeys()` for a keyset page. For sparse equality policies, register
 `ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
 index on the tenant, attribute and record columns. `ResourceAttributeData::pageIndexName`
