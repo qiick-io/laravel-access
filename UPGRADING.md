@@ -31,9 +31,17 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 - Use the public operators `equals`, `prefix` and `at_most` and the
   trace-only grant provenance options described in
   [Public API](docs/public-api.md#constraint-terms-and-provenance).
-  Other built-in operators, the custom compiler and live witness options
-  are internal pending product adoption. Existing stored grants keep the
-  same representation and behaviour.
+  The compiler registration and Laravel WHERE-builder callback are supported
+  for `equals`. Other operators and live witness options remain internal.
+- Replace product reads of grant rows and source slots with
+  `ResourceGrantInventoryService`. Pass the exact organisation to every
+  grant-row read, or pass `INSTANCE_BOUNDARY` explicitly for instance grants.
+  `sourceSlots()` is global maintenance metadata for replay protection.
+  Use `CredentialCeilingService` to inspect
+  and rebind enumerated credential ceilings and `ResourceGrantData::roleBinding()`
+  to build a role selection. Existing grants and role bindings need no data
+  migration. The [governance callback contract](docs/public-api.md#governance-callbacks)
+  documents the audit fields, callback timing and replacement order.
 
 ### No `schema_version` column
 

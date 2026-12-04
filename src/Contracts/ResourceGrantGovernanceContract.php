@@ -16,6 +16,7 @@ interface ResourceGrantGovernanceContract
     /**
      * Verify the management policy and return the authenticated grantor key
      * (null only for a trusted provisioning path). Throw to refuse the operation.
+     * The grant writer uses `create`, `provision-create` and `revoke`.
      */
     public function authorize(?string $organisationId, string $operation): int|string|null;
 
@@ -28,6 +29,8 @@ interface ResourceGrantGovernanceContract
     /**
      * Persist durable evidence and any required narrowing mirror with these
      * writes. An exception rolls back the complete operation.
+     * Grant `create` and `revoke` run after the row change. `prune`, `erase`
+     * and `group-grant-removal` run before deletion. Use the supplied connection.
      *
      * @param  array<array-key, mixed>|null  $before
      * @param  array<array-key, mixed>|null  $after

@@ -75,7 +75,7 @@ DECLARATION_ONLY_FILES=(
   src/Enums/GrantEffectEnum.php
   src/Data/PerimeterActorData.php
   src/Data/ResourceAttributeData.php
-  src/Data/ResourceGrantData.php
+  src/Data/ResourceGrantInventoryData.php
   src/Data/ResourceRelationData.php
   src/Data/ResourceSourceData.php
   src/Data/ResourceTypeData.php

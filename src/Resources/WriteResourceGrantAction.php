@@ -44,17 +44,17 @@ final readonly class WriteResourceGrantAction
      */
     public function create(ResourceGrantData $grant, bool $isProvisioning = false): ?string
     {
-        return $this->transaction(fn (Connection $database): ?string => $this->write($database, $grant, $isProvisioning));
+        return $this->withinTransaction(fn (Connection $database): ?string => $this->write($database, $grant, $isProvisioning));
     }
 
     public function revoke(string $publicId, ?string $organisationId, string $reason): bool
     {
-        return $this->transaction(fn (Connection $database): bool => $this->revokeGrant($database, $publicId, $organisationId, $reason));
+        return $this->withinTransaction(fn (Connection $database): bool => $this->revokeGrant($database, $publicId, $organisationId, $reason));
     }
 
     public function replace(string $publicId, ResourceGrantData $grant, string $reason, bool $isProvisioning = false): string
     {
-        return $this->transaction(function (Connection $database) use ($publicId, $grant, $reason, $isProvisioning): string {
+        return $this->withinTransaction(function (Connection $database) use ($publicId, $grant, $reason, $isProvisioning): string {
             if (! $this->revokeGrant($database, $publicId, $grant->organisationId, $reason)) {
                 throw new RuntimeException('The grant is no longer available for replacement.');
             }
@@ -66,12 +66,16 @@ final readonly class WriteResourceGrantAction
     }
 
     /**
+     * Run trusted reconciliation under the same lock and registry revision as
+     * the grant writer. Use this connection for transactionally coupled work.
+     * The grant methods still run their own management authorization.
+     *
      * @template Value
      *
      * @param  callable(Connection): Value  $write
      * @return Value
      */
-    private function transaction(callable $write): mixed
+    public function withinTransaction(callable $write): mixed
     {
         $database = $this->database->connection();
         SuperAdminMutex::assertCommittedIsolation($database);
@@ -173,11 +177,15 @@ final readonly class WriteResourceGrantAction
             return false;
         }
 
-        if (! is_string($current->resource_type) || ! is_string($current->action_key) || ! is_string($current->subject_kind)) {
+        $resourceType = $current->resource_type;
+        $action = $current->action_key;
+        $subjectKind = $current->subject_kind;
+
+        if (! is_string($resourceType) || ! is_string($action) || ! is_string($subjectKind)) {
             throw new RuntimeException('Invalid stored resource grant.');
         }
 
-        $kind = GrantSubjectEnum::from($current->subject_kind);
+        $kind = GrantSubjectEnum::from($subjectKind);
         $subject = $current->{$kind->column()};
 
         if (! is_int($subject) && ! is_string($subject)) {
@@ -189,7 +197,7 @@ final readonly class WriteResourceGrantAction
         $query->update($changes);
         ResourceEpochService::advance($database, $organisationId, $kind->value, $subject);
         $this->governance->record($database, 'revoke', (array) $current, [...(array) $current, ...$changes]);
-        $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantRevokedEvent($publicId, $organisationId, $current->resource_type, $current->action_key, $reason)));
+        $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantRevokedEvent($publicId, $organisationId, $resourceType, $action, $reason)));
 
         return true;
     }
