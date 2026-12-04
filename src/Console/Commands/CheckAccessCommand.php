@@ -11,6 +11,7 @@ use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Laravel\AccessBootChecks;
+use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Throwable;
@@ -30,8 +31,8 @@ final class CheckAccessCommand extends Command
 
     protected $description = 'Check the qiick/laravel-access configuration, bindings and tables';
 
-    /** Reads table metadata only; writes nothing. */
-    public function handle(AccessBootChecks $checks, ConfigRepository $config, DatabaseManager $database): int
+    /** Reads the live schema and checks role holders without writing to the database. */
+    public function handle(AccessBootChecks $checks, ConfigRepository $config, DatabaseManager $database, AccessSchemaService $schemaChecks): int
     {
         $problems = [];
 
@@ -42,7 +43,7 @@ final class CheckAccessCommand extends Command
             $problems[] = $exception->getMessage();
         }
 
-        $problems = [...$problems, ...$this->tableProblems($config, $database)];
+        $problems = [...$problems, ...$this->tableProblems($config, $database, $schemaChecks)];
 
         // Only once the tables are there: the listing reads them.
         if ($problems === []) {
@@ -76,7 +77,7 @@ final class CheckAccessCommand extends Command
      *
      * @return list<string>
      */
-    private function tableProblems(ConfigRepository $config, DatabaseManager $database): array
+    private function tableProblems(ConfigRepository $config, DatabaseManager $database, AccessSchemaService $schemaChecks): array
     {
         $problems = [];
         $tables = [];
@@ -91,91 +92,23 @@ final class CheckAccessCommand extends Command
             }
         }
 
-        $hasPackageGroupSource = $this->readsPackageGroupTables();
-        $tables = [...$tables, ...$this->packageTables($config, $hasPackageGroupSource)];
-
-        return [...$problems, ...$this->schemaProblems($config, $database, $tables, $hasPackageGroupSource)];
-    }
-
-    /**
-     * Group tables are required when the package migrates them or its own
-     * source reads them (Externa 1.x owns the same tables with the migrations
-     * off); a product GroupRoleSourceContract keeps its own store.
-     *
-     * @return list<string>
-     */
-    private function packageTables(ConfigRepository $config, bool $hasPackageGroupSource): array
-    {
-        $tables = [];
-
-        if ($config->get('access.migrations.groups') === true || $hasPackageGroupSource) {
-            $tables = ['user_groups', 'user_group_user', 'user_group_role'];
-        }
-
-        // The provider's default: the principals migration loads unless switched off.
-        if ($config->get('access.migrations.principals', true) === true) {
-            $tables[] = 'principals';
-        }
-
-        if ($config->get('access.resource_grants.enabled') === true) {
-            $tables = array_values(array_unique([...$tables, 'principals', 'user_groups', 'user_group_user',
-                'user_group_role', 'resource_grants', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry', 'resource_grant_epochs']));
-        }
-
-        // Every super-admin write takes its mutex, whoever migrates the table.
-        $tables[] = 'access_locks';
-
-        return $tables;
-    }
-
-    /**
-     * Missing tables and columns on the default connection, or one problem
-     * when that connection is unreachable.
-     *
-     * @param  list<string>  $tables
-     * @return list<string>
-     */
-    private function schemaProblems(ConfigRepository $config, DatabaseManager $database, array $tables, bool $hasPackageGroupSource): array
-    {
-        $problems = [];
-
         try {
-            $connection = $database->connection();
-            // The package writes through the primary, and hasTable() selects
-            // through the read PDO, so the metadata is read on the writer.
-            $connection->useWriteConnectionWhenReading();
+            $schema = $database->connection()->getSchemaBuilder();
 
-            try {
-                $schema = $connection->getSchemaBuilder();
-
-                foreach ($tables as $table) {
-                    if (! $schema->hasTable($table)) {
-                        $problems[] = "Table [{$table}] is missing on the default connection; run the migrations.";
-                    } elseif ($hasPackageGroupSource && $table === 'user_group_user' && ! $schema->hasColumn($table, 'starts_at')) {
-                        $problems[] = 'Column [user_group_user.starts_at] is missing on the default connection; see the package upgrade instructions.';
-                    }
+            foreach ($tables as $table) {
+                if ($schema->getColumns($table) === []) {
+                    $problems[] = "Table [{$table}] is missing on the default connection; run the migrations.";
                 }
+            }
 
-                // Legacy product-owned groups can serve before resource grants are enabled.
-                if (($config->get('access.migrations.groups') === true || $config->get('access.resource_grants.enabled') === true)
-                    && $schema->hasTable('user_groups') && ! $schema->hasColumn('user_groups', 'source_connection_public_id')) {
-                    $problems[] = 'Column [user_groups.source_connection_public_id] is missing on the default connection; see the package upgrade instructions.';
-                }
+            $schemaProblems = $schemaChecks->problems($schema, $this->readsPackageGroupTables());
 
-                if ($schema->hasTable('principals') && ! $schema->hasColumns('principals', ['source', 'source_connection_public_id', 'external_id'])) {
-                    $problems[] = 'Columns [principals.source, principals.source_connection_public_id, principals.external_id] are required on the default connection; erasure would fail. See the package upgrade instructions.';
-                }
-
-                // AccessEraser writes granted_by whenever the table exists, so
-                // an earlier beta schema would roll back every erasure.
-                if ($schema->hasTable('user_group_user') && ! $schema->hasColumn('user_group_user', 'granted_by')) {
-                    $problems[] = 'Column [user_group_user.granted_by] is missing on the default connection; erasure would fail. See the package upgrade instructions.';
-                }
-            } finally {
-                $connection->useWriteConnectionWhenReading(false);
+            if ($schemaProblems !== []) {
+                $problems = [...$problems, ...$schemaProblems,
+                    'For a disposable beta database, run php artisan migrate:fresh --seed. See UPGRADING.md#upgrading-from-a-beta.'];
             }
         } catch (Throwable) {
-            return [...$problems, 'The default database connection ['.$database->getDefaultConnection().'] is unreachable.'];
+            $problems[] = 'The default database connection ['.$database->getDefaultConnection().'] is unreachable or its schema could not be inspected.';
         }
 
         return $problems;

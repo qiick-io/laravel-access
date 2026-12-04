@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +13,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
 use Spatie\Permission\Models\Role;
@@ -43,7 +46,7 @@ it('passes on a configured and migrated install (F2)', function (): void {
     $this->artisan('access:check')
         ->expectsOutputToContain('configuration, bindings and tables are ready')
         ->assertSuccessful();
-});
+})->group('engines');
 
 it('prints one line per missing table and exits 1 (F2)', function (string $missingTable): void {
     Schema::drop($missingTable);
@@ -56,6 +59,7 @@ it('prints one line per missing table and exits 1 (F2)', function (string $missi
         ->and($problemLines)->toBe([
             "Table [{$missingTable}] is missing on the default connection; run the migrations.",
             'Table [user_group_role] is missing on the default connection; run the migrations.',
+            'For a disposable beta database, run php artisan migrate:fresh --seed. See UPGRADING.md#upgrading-from-a-beta.',
         ]);
 })->with(['roles', 'permissions', 'model_has_roles', 'model_has_permissions', 'role_has_permissions', 'user_groups', 'user_group_user']);
 
@@ -81,6 +85,185 @@ it('names the missing membership grantor column, which erasure writes, even with
         ->expectsOutputToContain('Column [user_group_user.granted_by] is missing on the default connection; erasure would fail.')
         ->assertFailed();
 });
+
+it('rejects live schema drift after the migration was recorded (F2)', function (Closure $change, string $diagnostic): void {
+    $change();
+
+    $this->artisan('access:check')
+        ->expectsOutput($diagnostic)
+        ->expectsOutputToContain('UPGRADING.md#upgrading-from-a-beta')
+        ->assertFailed();
+})->with([
+    'nullability' => [
+        static fn () => Schema::table('access_locks', static fn (Blueprint $table) => $table->unsignedBigInteger('version')->nullable()->change()),
+        'Column [access_locks.version] must be NOT NULL.',
+    ],
+    'nullable metadata' => [
+        static fn () => Schema::table('principals', static fn (Blueprint $table) => $table->json('metadata')->nullable(false)->change()),
+        'Column [principals.metadata] must allow NULL.',
+    ],
+    'wrong date type' => [
+        static fn () => Schema::table('user_group_user', static fn (Blueprint $table) => $table->string('starts_at')->nullable()->change()),
+        'Column [user_group_user.starts_at] must have type_name [datetime].',
+    ],
+    'unique key' => [
+        static fn () => Schema::table('user_groups', static fn (Blueprint $table) => $table->dropUnique('user_groups_organisation_name_unique')),
+        'Missing unique index on [user_groups.organisation_key, name, deletion_key].',
+    ],
+    'index' => [
+        static fn () => Schema::table('user_group_user', static fn (Blueprint $table) => $table->dropIndex(['expires_at'])),
+        'Missing index on [user_group_user.expires_at].',
+    ],
+    'foreign key' => [
+        static function (): void {
+            Schema::table('principals', static fn (Blueprint $table) => $table->dropForeign(['owner_principal_id']));
+            Schema::table('principals', static fn (Blueprint $table) => $table->foreign('owner_principal_id')->references('id')->on('principals')->nullOnDelete());
+        },
+        'Missing foreign key on [principals.owner_principal_id] to [principals.id] with ON DELETE RESTRICT.',
+    ],
+    'primary key' => [
+        static function (): void {
+            Schema::drop('access_locks');
+            Schema::create('access_locks', static function (Blueprint $table): void {
+                $table->string('name', 64)->unique();
+                $table->unsignedBigInteger('version')->default(0);
+            });
+        },
+        'Missing primary index on [access_locks.name].',
+    ],
+    'wrong foreign key target' => [
+        static function (): void {
+            Schema::table('principals', static fn (Blueprint $table) => $table->dropForeign(['owner_principal_id']));
+            Schema::table('principals', static fn (Blueprint $table) => $table->foreign('owner_principal_id')->references('public_id')->on('user_groups')->restrictOnDelete());
+        },
+        'Missing foreign key on [principals.owner_principal_id] to [principals.id] with ON DELETE RESTRICT.',
+    ],
+    'trigger' => [
+        static fn () => DB::statement('DROP TRIGGER user_groups_instance_org_xor_update'),
+        'Missing trigger [user_groups_instance_org_xor_update] on [user_groups].',
+    ],
+])->group('schema-validation');
+
+it('checks the live principal rule when organisations are required', function (): void {
+    config()->set('access.principals.organisation_required', true);
+    Schema::drop('principals');
+    $migration = require dirname(__DIR__, 3).'/database/migrations/principals/2026_11_24_100000_create_principals_table.php';
+    $migration->up();
+
+    $this->artisan('access:check')->assertSuccessful();
+
+    Schema::table('principals', static fn (Blueprint $table) => $table->dropUnique('principals_instance_singleton'));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Missing unique index on [principals.instance_type]')
+        ->assertFailed();
+})->group('engines');
+
+it('checks the live resource grant schema and adopted role identifier', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    $migration = require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php';
+    $migration->up();
+
+    try {
+        $this->artisan('access:check')->assertSuccessful();
+        Schema::table('roles', static fn (Blueprint $table) => $table->dropUnique('access_roles_public_id_unique'));
+
+        $this->artisan('access:check')
+            ->expectsOutputToContain('Missing unique index on [roles.public_id]')
+            ->assertFailed();
+    } finally {
+        $migration->down();
+    }
+})->group('engines');
+
+it('requires the rule protecting instance groups on the writer', function (): void {
+    $driver = DB::connection()->getDriverName();
+    $drop = match ($driver) {
+        'sqlite' => 'DROP TRIGGER user_groups_instance_org_xor_insert',
+        'mysql' => 'ALTER TABLE user_groups DROP CHECK user_groups_instance_org_xor',
+        default => 'ALTER TABLE user_groups DROP CONSTRAINT user_groups_instance_org_xor',
+    };
+    DB::statement($drop);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain($driver === 'sqlite' ? 'Missing trigger [user_groups_instance_org_xor_insert]' : 'Missing check constraint [user_groups_instance_org_xor]')
+        ->assertFailed();
+})->group('engines');
+
+it('uses the package contract when the group switch is absent from an old published config', function (): void {
+    config()->set('access.migrations', ['principals' => true]);
+    Schema::table('user_groups', static fn (Blueprint $table) => $table->dropUnique('user_groups_organisation_name_unique'));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Missing unique index on [user_groups.organisation_key, name, deletion_key]')
+        ->assertFailed();
+});
+
+it('passes on healthy product-owned tables before resource grants are enabled', function (): void {
+    config()->set('access.migrations.groups', false);
+    config()->set('access.migrations.principals', false);
+
+    $this->artisan('access:check')->assertSuccessful();
+});
+
+it('checks legacy membership windows even when the product owns the groups', function (): void {
+    config()->set('access.migrations.groups', false);
+    Schema::table('user_group_user', static fn (Blueprint $table) => $table->dropColumn('starts_at'));
+
+    $this->artisan('access:check')
+        ->expectsOutput('Column [user_group_user.starts_at] is missing on the default connection.')
+        ->assertFailed();
+});
+
+it('requires all product-owned group tables when the package source reads them', function (): void {
+    config()->set('access.migrations.groups', false);
+
+    foreach (['user_group_role', 'user_group_user', 'user_groups'] as $table) {
+        Schema::drop($table);
+    }
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Table [user_groups] is missing')
+        ->expectsOutputToContain('Table [user_group_user] is missing')
+        ->expectsOutputToContain('Table [user_group_role] is missing')
+        ->doesntExpectOutput('Column [user_group_user.starts_at] is missing on the default connection.')
+        ->assertFailed();
+});
+
+it('uses server constraint and index metadata from the configured writer', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    $migration = require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php';
+    $migration->up();
+
+    try {
+        $catalogue = Mockery::mock(QueryBuilder::class);
+        $catalogue->shouldReceive('useWritePdo', 'where', 'whereRaw')->andReturnSelf();
+        $catalogue->shouldReceive('exists')->andReturn(true, false);
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getDriverName')->andReturn('pgsql');
+        $connection->shouldReceive('getTablePrefix')->andReturn('test_');
+        $connection->shouldReceive('table')->with('pg_constraint')->andReturn($catalogue);
+
+        $liveSchema = Schema::getConnection()->getSchemaBuilder();
+        $schema = Mockery::mock($liveSchema);
+        $schema->shouldReceive('getConnection')->andReturn($connection);
+        $schema->shouldReceive('getForeignKeys')->andReturnUsing(static fn (string $table): array => array_map(
+            static fn (array $foreignKey): array => array_replace($foreignKey, ['foreign_table' => 'test_'.$foreignKey['foreign_table']]),
+            $liveSchema->getForeignKeys($table),
+        ));
+
+        $problems = app(AccessSchemaService::class)->problems($schema, true);
+        $diagnostics = implode("\n", $problems);
+
+        expect($diagnostics)
+            ->toContain('Missing check constraint [access_grant_shape] on [resource_grants].')
+            ->toContain('Missing index [access_grant_principal_id_active] on [resource_grants].')
+            ->not->toContain('Missing check constraint [user_groups_instance_org_xor]')
+            ->not->toContain('Missing foreign key');
+    } finally {
+        $migration->down();
+    }
+})->skip(fn () => DB::connection()->getDriverName() !== 'sqlite', 'Exercises server metadata in the SQLite mutation cell.');
 
 it('names the principals table after the others (F2)', function (): void {
     Schema::drop('principals');
