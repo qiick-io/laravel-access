@@ -1779,7 +1779,15 @@ it('verifies and rebinds credential ceiling arms inside the product transaction'
     $ceilings = app(CredentialCeilingService::class);
     $inventory = app(ResourceGrantInventoryService::class);
 
-    $arms = $ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION);
+    DB::enableQueryLog();
+
+    try {
+        $arms = $ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION);
+        expect(implode("\n", array_column(DB::getQueryLog(), 'query')))->not->toContain('access_locks', 'for update');
+    } finally {
+        DB::disableQueryLog();
+    }
+
     expect(array_is_list($arms))->toBeTrue()
         ->and(array_column($arms, 'publicId'))->toBe([$sourcedId, $manualId])
         ->and(fn () => $ceilings->inspect(PERIMETER_CEILING, PERIMETER_SIBLING))->toThrow(RuntimeException::class, 'unavailable')

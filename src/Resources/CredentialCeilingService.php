@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Resources;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use InvalidArgumentException;
 use Qiick\Access\Data\ResourceGrantData;
@@ -18,7 +19,9 @@ use RuntimeException;
  */
 final readonly class CredentialCeilingService
 {
+    /** @internal Resolve the service from the container. */
     public function __construct(
+        private DatabaseManager $database,
         private ResourceGrantInventoryService $inventory,
         private ResourceRegistryService $registry,
         private ResourceGrantTermsService $terms,
@@ -28,6 +31,7 @@ final readonly class CredentialCeilingService
     /**
      * Verify the retained, unrevoked arms of a ceiling that has not been deactivated.
      * Scheduled and expired arms are included with their original time windows.
+     * A preview reads from the primary connection without taking the writer lock.
      *
      * @return list<ResourceGrantInventoryData>
      *
@@ -36,11 +40,10 @@ final readonly class CredentialCeilingService
      */
     public function inspect(string $ceilingId, ?string $organisationId): array
     {
-        return $this->writer->withinTransaction(function (Connection $database) use ($ceilingId, $organisationId): array {
-            $this->assertCeiling($database, $ceilingId, $organisationId);
+        $database = $this->database->connection();
+        $this->assertCeiling($database, $ceilingId, $organisationId);
 
-            return $this->verifiedArms($database, $ceilingId, $organisationId);
-        });
+        return $this->verifiedArms($database, $ceilingId, $organisationId);
     }
 
     /**

@@ -265,6 +265,7 @@ subject type and normal grant rules.
 
 `CredentialCeilingService::inspect()` validates and returns the unrevoked
 arms of an available ceiling, including their original time windows. It
+reads from the primary connection without acquiring the writer lock and
 fails when the stored predicate or its materialized terms disagree.
 `rebind()` verifies the original profile again under the writer lock and
 moves every enumerated arm to a distinct, empty ceiling in the same
@@ -273,9 +274,9 @@ source slots, advances sourced revisions, and retires the original rows
 through the audited writer. Owner-equivalent profiles require separate
 provisioning. The product authorizes the credential move and keeps the
 credential update and previous principal's retirement in the same outer
-transaction on the default grants connection. Wrap the preview or
-confirmation in that transaction and lock when it must agree with other
-product reads.
+transaction on the default grants connection. Read-only previews can use
+`inspect()` directly. Repeat the inspection and all product reads that the
+confirmation depends on under `withinTransaction()` before moving the key.
 
 #### Governance callbacks
 
