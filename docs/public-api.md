@@ -242,7 +242,8 @@ is installed.
 
 Each `ResourceGrantInventoryData` contains the public grant UUID, a
 `ResourceGrantData` with decoded canonical constraints and original
-provenance, and the UTC revocation instant and reason, when present. An
+provenance, and the UTC revocation instant and reason, when present. JSON
+object keys are unordered on every engine. An
 unrevoked row may still be scheduled or expired. `sourceSlots()` exposes the
 highest applied revision by source UUID and slot and survives removal of the
 grant rows. The source tuple has no organisation component. A high-water

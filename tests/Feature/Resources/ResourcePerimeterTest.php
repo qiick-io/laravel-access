@@ -1842,7 +1842,8 @@ it('verifies numeric ceiling terms using their stored precision', function (): v
     $constraints = ['amount' => ['version' => 1, 'operator' => 'equals', 'value' => '123.450']];
     $publicId = createPerimeterGrant($constraints, type: 'fixture.amount', subject: PERIMETER_CEILING);
     $ceilings = app(CredentialCeilingService::class);
-    expect($ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION)[0]->grant->constraints)->toBe($constraints);
+    $inspected = $ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION)[0]->grant->constraints;
+    expect($inspected)->toEqual($constraints)->and($inspected['amount']['value'])->toBe('123.450');
 
     $grantId = DB::table('resource_grants')->where('public_id', $publicId)->value('id');
     DB::table('resource_grant_terms')->where('grant_id', $grantId)->update(['value_decimal' => '123.451']);
