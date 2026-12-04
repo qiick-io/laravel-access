@@ -109,7 +109,10 @@ final class AccessSchemaService
 
         foreach ($expectedIndexes as $kind => $columnSets) {
             foreach ($columnSets as $indexColumns) {
-                $isPresent = array_any($indexes, static fn (array $index): bool => $index['columns'] === $indexColumns && ($kind === 'index' || $index[$kind]));
+                // Lookup indexes can cover more columns. Constraints must enforce the exact key.
+                $isPresent = array_any($indexes, static fn (array $index): bool => $kind === 'index'
+                    ? array_slice($index['columns'], 0, count($indexColumns)) === $indexColumns
+                    : $index[$kind] && $index['columns'] === $indexColumns);
 
                 if (! $isPresent) {
                     $label = $kind === 'index' ? 'index' : "{$kind} index";
