@@ -48,6 +48,15 @@ it('passes on a configured and migrated install (F2)', function (): void {
         ->assertSuccessful();
 })->group('engines');
 
+it('accepts a required lookup at the start of a composite index', function (): void {
+    Schema::table('user_group_user', static function (Blueprint $table): void {
+        $table->dropIndex(['expires_at']);
+        $table->index(['expires_at', 'starts_at']);
+    });
+
+    $this->artisan('access:check')->assertSuccessful();
+})->group('engines');
+
 it('prints one line per missing table and exits 1 (F2)', function (string $missingTable): void {
     Schema::drop($missingTable);
     Schema::drop('user_group_role');
@@ -110,8 +119,26 @@ it('rejects live schema drift after the migration was recorded (F2)', function (
         static fn () => Schema::table('user_groups', static fn (Blueprint $table) => $table->dropUnique('user_groups_organisation_name_unique')),
         'Missing unique index on [user_groups.organisation_key, name, deletion_key].',
     ],
+    'unique key with an extra column' => [
+        static function (): void {
+            Schema::table('user_groups', static function (Blueprint $table): void {
+                $table->dropUnique('user_groups_organisation_name_unique');
+                $table->unique(['organisation_key', 'name', 'deletion_key', 'public_id'], 'user_groups_longer_unique');
+            });
+        },
+        'Missing unique index on [user_groups.organisation_key, name, deletion_key].',
+    ],
     'index' => [
         static fn () => Schema::table('user_group_user', static fn (Blueprint $table) => $table->dropIndex(['expires_at'])),
+        'Missing index on [user_group_user.expires_at].',
+    ],
+    'index with the lookup outside its leading columns' => [
+        static function (): void {
+            Schema::table('user_group_user', static function (Blueprint $table): void {
+                $table->dropIndex(['expires_at']);
+                $table->index(['starts_at', 'expires_at']);
+            });
+        },
         'Missing index on [user_group_user.expires_at].',
     ],
     'foreign key' => [
