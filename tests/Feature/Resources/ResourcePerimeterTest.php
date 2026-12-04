@@ -1707,6 +1707,7 @@ it('inventories retained revisions and preserves source high-water marks after p
         'expiresAt' => new DateTimeImmutable('2026-12-03T03:00:00+03:00'), 'scope' => new ResourceScopeData('product', PERIMETER_PRODUCT)]);
     $second = $writer->replace($first, $secondGrant, 'fixture-superseded', isProvisioning: true);
     $other = $writer->create(proposedPerimeterGrant([...$source, 'sourcePublicId' => PERIMETER_SIBLING, 'sourceRevision' => 1]), isProvisioning: true);
+    DB::connection()->getPdo()->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
     $history = $inventory->forSource('fixture.import', [PERIMETER_PRODUCT]);
 
     expect($history->pluck('publicId')->all())->toBe([$first, $second])
@@ -1716,6 +1717,9 @@ it('inventories retained revisions and preserves source high-water marks after p
         ->and($history[0]->revokedAt?->format(DATE_ATOM))->toBe('2026-12-01T00:00:00+00:00')
         ->and($history[1]->revokedAt)->toBeNull()
         ->and($history[1]->grant->startsAt?->format(DATE_ATOM))->toBe('2026-12-02T00:00:00+00:00')
+        ->and($history[1]->grant->bundleVersion)->toBe(2)
+        ->and($history[1]->grant->sourceSlot)->toBe(0)
+        ->and($history[1]->grant->sourceRevision)->toBe(2)
         ->and($history[1]->grant)->toEqual($secondGrant)
         ->and($inventory->find($second, PERIMETER_ORGANISATION))->toEqual($history[1])
         ->and($inventory->find($second, PERIMETER_SIBLING))->toBeNull()
@@ -1741,10 +1745,19 @@ it('returns normalised subject keys for each inventory lane', function (): void 
     $role = perimeterFixtureRole('inventory-role');
     $inventory = app(ResourceGrantInventoryService::class);
 
+    $grantIds = [];
+
     foreach ([[GrantSubjectEnum::Group, $group->id], [GrantSubjectEnum::Role, $role], [GrantSubjectEnum::Audience, 'public']] as [$kind, $subject]) {
         $grant = proposedPerimeterGrant(['subjectKind' => $kind, 'subject' => $subject]);
         $publicId = app(WriteResourceGrantAction::class)->create($grant, isProvisioning: true);
+        $grantIds[$publicId] = $grant;
+    }
+
+    DB::connection()->getPdo()->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
+
+    foreach ($grantIds as $publicId => $grant) {
         expect($inventory->find($publicId, PERIMETER_ORGANISATION)?->grant)->toEqual($grant);
+        expect($inventory->find($publicId, PERIMETER_ORGANISATION)?->grant->subject)->toBe($grant->subject);
     }
 });
 

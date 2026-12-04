@@ -177,11 +177,15 @@ final readonly class WriteResourceGrantAction
             return false;
         }
 
-        if (! is_string($current->resource_type) || ! is_string($current->action_key) || ! is_string($current->subject_kind)) {
+        $resourceType = $current->resource_type;
+        $action = $current->action_key;
+        $subjectKind = $current->subject_kind;
+
+        if (! is_string($resourceType) || ! is_string($action) || ! is_string($subjectKind)) {
             throw new RuntimeException('Invalid stored resource grant.');
         }
 
-        $kind = GrantSubjectEnum::from($current->subject_kind);
+        $kind = GrantSubjectEnum::from($subjectKind);
         $subject = $current->{$kind->column()};
 
         if (! is_int($subject) && ! is_string($subject)) {
@@ -193,7 +197,7 @@ final readonly class WriteResourceGrantAction
         $query->update($changes);
         ResourceEpochService::advance($database, $organisationId, $kind->value, $subject);
         $this->governance->record($database, 'revoke', (array) $current, [...(array) $current, ...$changes]);
-        $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantRevokedEvent($publicId, $organisationId, $current->resource_type, $current->action_key, $reason)));
+        $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantRevokedEvent($publicId, $organisationId, $resourceType, $action, $reason)));
 
         return true;
     }

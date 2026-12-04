@@ -15,6 +15,7 @@ use Qiick\Access\Data\ResourceScopeData;
 use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Enums\GrantSubjectEnum;
 use stdClass;
+use UnexpectedValueException;
 
 /** Reads the package's retained grant history for trusted reconciliation and audit code.
  *
@@ -80,7 +81,8 @@ final readonly class ResourceGrantInventoryService
 
         foreach ($slots->get() as $slot) {
             /** @var object{source_public_id: string, source_slot: int, highest_applied_revision: int} $slot */
-            $revisions[$slot->source_public_id][(int) $slot->source_slot] = (int) $slot->highest_applied_revision;
+            // PHP normalizes integer array keys even when PDO returns the slot as a string.
+            $revisions[$slot->source_public_id][$slot->source_slot] = (int) $slot->highest_applied_revision;
         }
 
         return $revisions;
@@ -97,11 +99,11 @@ final readonly class ResourceGrantInventoryService
         /** @var stdClass&object{public_id: string, subject_kind: string, principal_id: string|null, user_group_id: int|null, role_id: int|null, audience: string|null, organisation_id: string|null, resource_type: string, scope_kind: string, scope_public_id: string|null, action_key: string, action_kind: string, action_version: int, effect: string, constraints: string, starts_at: string|null, expires_at: string|null, source: string, source_public_id: string|null, source_slot: int|null, source_revision: int|null, metadata: string|null, revoked_at: string|null, revocation_reason: string|null} $row */
         $kind = GrantSubjectEnum::from($row->subject_kind);
         $subject = match ($kind) {
-            GrantSubjectEnum::Principal => (string) $row->principal_id,
+            GrantSubjectEnum::Principal => $row->principal_id,
             GrantSubjectEnum::Group => (int) $row->user_group_id,
             GrantSubjectEnum::Role => (int) $row->role_id,
-            GrantSubjectEnum::Audience => (string) $row->audience,
-        };
+            GrantSubjectEnum::Audience => $row->audience,
+        } ?? throw new UnexpectedValueException('The retained resource grant has no subject.');
         /** @var array<string, mixed> $constraints */
         $constraints = json_decode($row->constraints, true, flags: JSON_THROW_ON_ERROR);
         /** @var array<string, scalar|null> $metadata */
