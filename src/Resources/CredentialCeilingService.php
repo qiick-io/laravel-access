@@ -6,6 +6,7 @@ namespace Qiick\Access\Resources;
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use InvalidArgumentException;
 use Qiick\Access\Data\ResourceGrantData;
 use Qiick\Access\Data\ResourceGrantInventoryData;
 use Qiick\Access\Enums\GrantSubjectEnum;
@@ -30,6 +31,7 @@ final readonly class CredentialCeilingService
      *
      * @return list<ResourceGrantInventoryData>
      *
+     * @throws InvalidArgumentException If a predicate cannot be encoded with the active registry.
      * @throws RuntimeException If the ceiling or its stored predicates cannot be verified.
      */
     public function inspect(string $ceilingId, ?string $organisationId): array
@@ -48,6 +50,7 @@ final readonly class CredentialCeilingService
      *
      * @return list<string> Replacement grant UUIDs in the original issuance order.
      *
+     * @throws InvalidArgumentException If a predicate or its replacement fails grant validation.
      * @throws RuntimeException If either ceiling or any arm cannot be moved safely.
      */
     public function rebind(

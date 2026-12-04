@@ -1759,14 +1759,21 @@ it('verifies and rebinds credential ceiling arms inside the product transaction'
         'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 7, 'sourceRevision' => 4,
         'expiresAt' => new DateTimeImmutable('2026-12-04T00:00:00Z'), 'metadata' => ['fixture' => true]]);
     $writer = app(WriteResourceGrantAction::class);
+    $retiredId = createPerimeterGrant(subject: PERIMETER_CEILING);
+    $writer->revoke($retiredId, PERIMETER_ORGANISATION, 'fixture-retired');
     $sourcedId = $writer->create($sourced, isProvisioning: true);
     $manualId = createPerimeterGrant(subject: PERIMETER_CEILING);
     $ceilings = app(CredentialCeilingService::class);
     $inventory = app(ResourceGrantInventoryService::class);
 
-    expect(array_column($ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION), 'publicId'))->toBe([$sourcedId, $manualId])
+    $arms = $ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION);
+    expect(array_is_list($arms))->toBeTrue()
+        ->and(array_column($arms, 'publicId'))->toBe([$sourcedId, $manualId])
         ->and(fn () => $ceilings->inspect(PERIMETER_CEILING, PERIMETER_SIBLING))->toThrow(RuntimeException::class, 'unavailable')
         ->and(fn () => $ceilings->inspect(PERIMETER_PERSON, PERIMETER_ORGANISATION))->toThrow(RuntimeException::class, 'unavailable')
+        ->and(fn () => $ceilings->rebind(PERIMETER_PERSON, $destination, PERIMETER_ORGANISATION, 'fixture-moved', true))->toThrow(RuntimeException::class, 'unavailable')
+        ->and(fn () => $ceilings->rebind(PERIMETER_CEILING, PERIMETER_PERSON, PERIMETER_ORGANISATION, 'fixture-moved', true))->toThrow(RuntimeException::class, 'unavailable')
+        ->and(fn () => $ceilings->rebind(PERIMETER_CEILING, $destination, PERIMETER_ORGANISATION, 'fixture-moved'))->toThrow(LogicException::class, 'authenticated human grantor')
         ->and(fn () => $ceilings->rebind(PERIMETER_CEILING, PERIMETER_CEILING, PERIMETER_ORGANISATION, 'fixture-moved', true))->toThrow(RuntimeException::class, 'distinct and empty');
 
     $events = [];
