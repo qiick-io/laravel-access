@@ -227,12 +227,14 @@ slot and revision omitted. `ResourceSourceData`'s live witness options
 
 #### Grant inventory and credential ceilings
 
-`ResourceGrantInventoryService::find()` reads a retained grant by public UUID
-in one exact organisation boundary. `forSubjects()` reads the named subjects
-in one exact boundary (`null` means instance grants). `forSource()` reads one
-source across boundaries, optionally restricted to its source UUIDs. The
-collections are ordered by grant issuance, oldest first. These are trusted
-server-side reads on the default write connection and apply no user policy.
+`ResourceGrantInventoryService::find()` looks up a grant by public UUID,
+`forSubjects()` lists grants for named subjects and `forSource()` lists
+grants from one source, optionally restricted to its source UUIDs. Every
+grant-row read requires one exact `organisationId`. Pass
+`ResourceGrantInventoryService::INSTANCE_BOUNDARY` explicitly to read
+instance grants. `null` is rejected. Collections are ordered by grant
+issuance, oldest first. These trusted server-side reads use the default
+write connection and apply no user policy.
 Use `WriteResourceGrantAction::withinTransaction()` when reconciliation
 combines multiple reads or writes. It supplies the default connection with
 the Access writer lock held and verifies the registry revision before the
@@ -243,12 +245,13 @@ is installed.
 Each `ResourceGrantInventoryData` contains the public grant UUID, a
 `ResourceGrantData` with decoded canonical constraints and original
 provenance, and the UTC revocation instant and reason, when present. JSON
-object keys are unordered on every engine. An
-unrevoked row may still be scheduled or expired. `sourceSlots()` exposes the
-highest applied revision by source UUID and slot and survives removal of the
-grant rows. The source tuple has no organisation component. A high-water
-mark proves that a revision was applied, and conveys no remaining contents
-or retirement reason. Revocation reasons are exact caller-supplied strings.
+object keys are unordered on every engine. An unrevoked row may still be
+scheduled or expired. `sourceSlots()` is instance-scoped maintenance data
+and operates across organisations because the source tuple has no
+organisation component. It returns only the source UUID, slot and highest
+applied revision, even after pruning. The result carries no grant rows,
+subject data, constraints or retirement reasons. Revocation reasons on
+retained grant rows are exact caller-supplied strings.
 Use a distinct reason for supersession and preserve explicit revocation when
 reconciling. `replace()` alone does not classify the reason or make it safe
 to recreate a deleted grant. Retired and expired rows may disappear after
@@ -268,8 +271,9 @@ arms of an available ceiling, including their original time windows. It
 reads from the primary connection without acquiring the writer lock and
 fails when the stored predicate or its materialized terms disagree.
 `rebind()` verifies the original profile again under the writer lock and
-moves every enumerated arm to a distinct, empty ceiling in the same
-boundary. It preserves predicates, action, scope, windows, metadata and
+moves every enumerated arm to a distinct ceiling in the same boundary
+with no unrevoked arms. Revoked history can remain on the destination.
+It preserves predicates, action, scope, windows, metadata and
 source slots, advances sourced revisions, and retires the original rows
 through the audited writer. Owner-equivalent profiles require separate
 provisioning. The product authorizes the credential move and keeps the

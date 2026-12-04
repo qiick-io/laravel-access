@@ -23,26 +23,28 @@ use UnexpectedValueException;
  */
 final readonly class ResourceGrantInventoryService
 {
+    public const string INSTANCE_BOUNDARY = 'instance';
+
     public function __construct(private DatabaseManager $database) {}
 
     /** Look up a retained grant by its public UUID in one exact boundary. */
-    public function find(string $publicId, ?string $organisationId): ?ResourceGrantInventoryData
+    public function find(string $publicId, string $organisationId): ?ResourceGrantInventoryData
     {
-        $grant = $this->grants()->where('public_id', $publicId)->where('organisation_id', $organisationId)->first();
+        $grant = $this->grants($organisationId)->where('public_id', $publicId)->first();
 
         return $grant === null ? null : self::snapshot($grant);
     }
 
     /**
-     * Read retained grants for one source in issuance order across boundaries.
+     * Read retained grants for one source in issuance order within one exact boundary.
      * A null source ID filter includes all objects for the named source.
      *
      * @param  list<string>|null  $sourcePublicIds
      * @return Collection<int, ResourceGrantInventoryData>
      */
-    public function forSource(string $source, ?array $sourcePublicIds = null): Collection
+    public function forSource(string $organisationId, string $source, ?array $sourcePublicIds = null): Collection
     {
-        $grants = $this->grants()->where('source', $source);
+        $grants = $this->grants($organisationId)->where('source', $source);
 
         if ($sourcePublicIds !== null) {
             $grants->whereIn('source_public_id', $sourcePublicIds);
@@ -57,15 +59,15 @@ final readonly class ResourceGrantInventoryService
      * @param  list<int|string>  $subjects
      * @return Collection<int, ResourceGrantInventoryData>
      */
-    public function forSubjects(?string $organisationId, GrantSubjectEnum $subjectKind, array $subjects): Collection
+    public function forSubjects(string $organisationId, GrantSubjectEnum $subjectKind, array $subjects): Collection
     {
-        return $this->grants()->where('organisation_id', $organisationId)->where('subject_kind', $subjectKind->value)
+        return $this->grants($organisationId)->where('subject_kind', $subjectKind->value)
             ->whereIn($subjectKind->column(), $subjects)->get()->map(self::snapshot(...));
     }
 
     /**
-     * Read source-slot high-water marks even after their grant rows have been pruned.
-     * A source UUID and its slots are global within one source name.
+     * Instance-scoped maintenance data. Source UUIDs and slots are global within one source name.
+     * Returns only slot identities and high-water marks, which survive pruning.
      *
      * @return array<string, array<int, int>> Highest applied revisions indexed by source UUID and slot.
      */
@@ -79,7 +81,7 @@ final readonly class ResourceGrantInventoryService
 
         $revisions = [];
 
-        foreach ($slots->get() as $slot) {
+        foreach ($slots->get(['source_public_id', 'source_slot', 'highest_applied_revision']) as $slot) {
             /** @var object{source_public_id: string, source_slot: int, highest_applied_revision: int} $slot */
             // PHP normalizes integer array keys even when PDO returns the slot as a string.
             $revisions[$slot->source_public_id][$slot->source_slot] = (int) $slot->highest_applied_revision;
@@ -88,9 +90,11 @@ final readonly class ResourceGrantInventoryService
         return $revisions;
     }
 
-    private function grants(): Builder
+    private function grants(string $organisationId): Builder
     {
-        return $this->database->connection()->table('resource_grants')->useWritePdo()->orderBy('id');
+        return $this->database->connection()->table('resource_grants')->useWritePdo()
+            ->where('organisation_id', $organisationId === self::INSTANCE_BOUNDARY ? null : $organisationId)
+            ->orderBy('id');
     }
 
     /** @param stdClass $row A grant maintained by the package writer and schema constraints. */

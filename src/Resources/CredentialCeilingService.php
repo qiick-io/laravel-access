@@ -7,6 +7,7 @@ namespace Qiick\Access\Resources;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use Qiick\Access\Data\ResourceGrantData;
 use Qiick\Access\Data\ResourceGrantInventoryData;
@@ -47,7 +48,7 @@ final readonly class CredentialCeilingService
     }
 
     /**
-     * Move every enumerated arm to an empty ceiling in the same boundary. Each
+     * Move every enumerated arm to a ceiling with no unrevoked arms in the same boundary. Each
      * replacement runs the audited writer and advances its existing source slot.
      * The product owns the credential compare-and-swap and principal lifecycle.
      *
@@ -67,7 +68,7 @@ final readonly class CredentialCeilingService
             $this->assertCeiling($database, $previousCeilingId, $organisationId);
             $this->assertCeiling($database, $replacementCeilingId, $organisationId);
 
-            if ($previousCeilingId === $replacementCeilingId || $this->inventory->forSubjects($organisationId, GrantSubjectEnum::Principal, [$replacementCeilingId])->isNotEmpty()) {
+            if ($previousCeilingId === $replacementCeilingId || $this->unrevokedArms($replacementCeilingId, $organisationId)->isNotEmpty()) {
                 throw new RuntimeException('The replacement credential ceiling must be distinct and empty.');
             }
 
@@ -104,7 +105,7 @@ final readonly class CredentialCeilingService
     /** @return list<ResourceGrantInventoryData> */
     private function verifiedArms(Connection $database, string $ceilingId, ?string $organisationId): array
     {
-        $arms = array_values($this->inventory->forSubjects($organisationId, GrantSubjectEnum::Principal, [$ceilingId])->whereNull('revokedAt')->all());
+        $arms = array_values($this->unrevokedArms($ceilingId, $organisationId)->all());
 
         foreach ($arms as $arm) {
             $grant = $arm->grant;
@@ -122,6 +123,13 @@ final readonly class CredentialCeilingService
         }
 
         return $arms;
+    }
+
+    /** @return Collection<int, ResourceGrantInventoryData> */
+    private function unrevokedArms(string $ceilingId, ?string $organisationId): Collection
+    {
+        return $this->inventory->forSubjects($organisationId ?? ResourceGrantInventoryService::INSTANCE_BOUNDARY, GrantSubjectEnum::Principal, [$ceilingId])
+            ->whereNull('revokedAt');
     }
 
     /** @param list<array<string, scalar|null>> $expected */

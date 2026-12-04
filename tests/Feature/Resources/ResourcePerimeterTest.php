@@ -1708,11 +1708,11 @@ it('inventories retained revisions and preserves source high-water marks after p
     $second = $writer->replace($first, $secondGrant, 'fixture-superseded', isProvisioning: true);
     $other = $writer->create(proposedPerimeterGrant([...$source, 'sourcePublicId' => PERIMETER_SIBLING, 'sourceRevision' => 1]), isProvisioning: true);
     DB::connection()->getPdo()->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
-    $history = $inventory->forSource('fixture.import', [PERIMETER_PRODUCT]);
+    $history = $inventory->forSource(PERIMETER_ORGANISATION, 'fixture.import', [PERIMETER_PRODUCT]);
 
     expect($history->pluck('publicId')->all())->toBe([$first, $second])
-        ->and($inventory->forSource('fixture.import')->pluck('publicId')->all())->toBe([$first, $second, $other])
-        ->and($inventory->forSource('fixture.import', []))->toBeEmpty()
+        ->and($inventory->forSource(PERIMETER_ORGANISATION, 'fixture.import')->pluck('publicId')->all())->toBe([$first, $second, $other])
+        ->and($inventory->forSource(PERIMETER_ORGANISATION, 'fixture.import', []))->toBeEmpty()
         ->and($history[0]->revocationReason)->toBe('fixture-superseded')
         ->and($history[0]->revokedAt?->format(DATE_ATOM))->toBe('2026-12-01T00:00:00+00:00')
         ->and($history[1]->revokedAt)->toBeNull()
@@ -1733,9 +1733,42 @@ it('inventories retained revisions and preserves source high-water marks after p
     $this->travel(2)->days();
     Artisan::registerCommand(app(PruneResourceGrantsCommand::class));
     expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
-        ->and($inventory->forSource('fixture.import', [PERIMETER_PRODUCT]))->toBeEmpty()
+        ->and($inventory->forSource(PERIMETER_ORGANISATION, 'fixture.import', [PERIMETER_PRODUCT]))->toBeEmpty()
         ->and($inventory->sourceSlots('fixture.import', PERIMETER_PRODUCT))->toBe([PERIMETER_PRODUCT => [0 => 2]])
         ->and($writer->create($secondGrant, isProvisioning: true))->toBeNull();
+});
+
+it('fences grant inventory rows to an organisation or an explicit instance boundary', function (): void {
+    $registry = app(ResourceRegistryService::class);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([
+        ...$registry->types(),
+        new ResourceTypeData('fixture.instance', 'perimeter_fixtures', 'id', null, ['read']),
+    ], sources: $registry->sources, audiences: ['public']));
+    $writer = app(WriteResourceGrantAction::class);
+    $inventory = app(ResourceGrantInventoryService::class);
+    $source = ['source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceRevision' => 1,
+        'subjectKind' => GrantSubjectEnum::Audience, 'subject' => 'public'];
+    $organisation = $writer->create(proposedPerimeterGrant([...$source, 'sourceSlot' => 0]), isProvisioning: true);
+    $sibling = $writer->create(proposedPerimeterGrant([...$source, 'sourceSlot' => 1, 'organisationId' => PERIMETER_SIBLING]), isProvisioning: true);
+    $instance = $writer->create(proposedPerimeterGrant([...$source, 'sourceSlot' => 2, 'organisationId' => null, 'resourceType' => 'fixture.instance']), isProvisioning: true);
+    $instanceBoundary = ResourceGrantInventoryService::INSTANCE_BOUNDARY;
+    $instanceCeiling = (string) Str::uuid7();
+    DB::table('principals')->insert(['id' => $instanceCeiling, 'type' => 'ceiling', 'name' => 'Instance ceiling']);
+
+    expect($inventory->forSource(PERIMETER_ORGANISATION, 'fixture.import')->pluck('publicId')->all())->toBe([$organisation])
+        ->and($inventory->forSource(PERIMETER_SIBLING, 'fixture.import', [PERIMETER_PRODUCT])->pluck('publicId')->all())->toBe([$sibling])
+        ->and($inventory->forSource($instanceBoundary, 'fixture.import')->pluck('publicId')->all())->toBe([$instance])
+        ->and($inventory->find($sibling, PERIMETER_ORGANISATION))->toBeNull()
+        ->and($inventory->find($instance, $instanceBoundary)?->publicId)->toBe($instance)
+        ->and($inventory->forSubjects(PERIMETER_ORGANISATION, GrantSubjectEnum::Audience, ['public'])->pluck('publicId')->all())->toBe([$organisation])
+        ->and($inventory->forSubjects($instanceBoundary, GrantSubjectEnum::Audience, ['public'])->pluck('publicId')->all())->toBe([$instance])
+        ->and(app(CredentialCeilingService::class)->inspect($instanceCeiling, null))->toBe([])
+        ->and(fn () => $inventory->forSource(null, 'fixture.import'))->toThrow(TypeError::class)
+        ->and(fn () => $inventory->find($instance, null))->toThrow(TypeError::class)
+        ->and(fn () => $inventory->forSubjects(null, GrantSubjectEnum::Audience, ['public']))->toThrow(TypeError::class);
+
+    // The global maintenance read collapses all three grants to slot identities and marks.
+    expect($inventory->sourceSlots('fixture.import', PERIMETER_PRODUCT))->toBe([PERIMETER_PRODUCT => [0 => 1, 1 => 1, 2 => 1]]);
 });
 
 it('returns normalised subject keys for each inventory lane', function (): void {
@@ -1778,6 +1811,12 @@ it('verifies and rebinds credential ceiling arms inside the product transaction'
     $manualId = createPerimeterGrant(subject: PERIMETER_CEILING);
     $ceilings = app(CredentialCeilingService::class);
     $inventory = app(ResourceGrantInventoryService::class);
+    $destinationGrant = createPerimeterGrant(subject: $destination);
+
+    expect(fn () => $ceilings->rebind(PERIMETER_CEILING, $destination, PERIMETER_ORGANISATION, 'fixture-moved', true))
+        ->toThrow(RuntimeException::class, 'distinct and empty')
+        ->and($inventory->find($sourcedId, PERIMETER_ORGANISATION)?->revokedAt)->toBeNull()
+        ->and($writer->revoke($destinationGrant, PERIMETER_ORGANISATION, 'fixture-retired'))->toBeTrue();
 
     DB::enableQueryLog();
 
@@ -1816,6 +1855,7 @@ it('verifies and rebinds credential ceiling arms inside the product transaction'
     });
 
     expect(array_column($ceilings->inspect($destination, PERIMETER_ORGANISATION), 'publicId'))->toBe($replacements)
+        ->and($inventory->find($destinationGrant, PERIMETER_ORGANISATION)?->revocationReason)->toBe('fixture-retired')
         ->and($ceilings->inspect(PERIMETER_CEILING, PERIMETER_ORGANISATION))->toBe([])
         ->and($inventory->find($replacements[0], PERIMETER_ORGANISATION)?->grant)->toEqual(proposedPerimeterGrant([
             'subject' => $destination, 'constraints' => $constraints, 'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT,

@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fence all grant-row inventory reads to an explicit boundary and allow a
+  credential ceiling with only revoked arms to receive a rebind.
 - The shared group model guards provisioning and boundary fields in product
   fillable lists. The group policy checks the bound actor and refreshes the
   instance super-admin verdict. Lifecycle updates and group pivot mutations
