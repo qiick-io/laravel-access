@@ -2224,7 +2224,7 @@ it('intersects a role-bound credential with the selected live role policy', func
         GrantSubjectEnum::Role, $role, PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow,
         ['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]],
     ), isProvisioning: true);
-    $ceilingGrant = createPerimeterGrant(['access.role-binding' => ['version' => 1, 'mode' => 'allowlist', 'values' => [$roleUuid]]], subject: PERIMETER_CEILING);
+    $ceilingGrant = createPerimeterGrant(ResourceGrantData::roleBinding($roleUuid), subject: PERIMETER_CEILING);
     app(PerimeterActorResolverContract::class)->actor = new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web', PERIMETER_CEILING, true, true);
     $evaluator = app(PerimeterEvaluatorService::class);
     expect($evaluator->allows(perimeterRequest(), 1))->toBeTrue()->and($evaluator->allows(perimeterRequest(), 2))->toBeFalse();
