@@ -585,8 +585,12 @@ it('keeps the PostgreSQL limit within each equality and ordinal index lookup', f
     DB::setDefaultConnection('rt_plan');
 
     try {
-        expect(app(PerimeterEvaluatorService::class)->orderedKeys(rtRequest(), 0, 2))->toBe([1]);
+        $evaluator = app(PerimeterEvaluatorService::class);
+        $unrestrictedProof = 'case when "access_grant"."term_count" = 1 and exists';
+        expect($evaluator->constraintFor(rtRequest())->query()->toSql())->toContain($unrestrictedProof)
+            ->and($evaluator->orderedKeys(rtRequest(), 0, 2))->toBe([1]);
         expect(substr_count($connection->pageSql, 'inner join lateral'))->toBe(7)
+            ->and($connection->pageSql)->not->toContain($unrestrictedProof)
             ->and($connection->pageSql)->toContain('"access_candidate"."area" >= "access_page_values"."operand" and "access_candidate"."area" <= "access_page_values"."operand"')
             ->and($connection->pageSql)->toContain('select distinct "access_value_page"."record_key" from')
             ->and($connection->pageSql)->toContain('"access_candidate"."organisation_id" = ? and "access_candidate"."id" > ? order by "access_candidate"."area" asc, "access_candidate"."id" asc offset 0) as "access_lookup"')

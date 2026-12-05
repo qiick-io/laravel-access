@@ -441,8 +441,9 @@ request object and candidate and the SQL for its live grant representatives.
 Each query rebuilds the actor and owner witnesses and uses a fresh
 authorization instant. The representative SQL uses the current connection,
 statement and bindings as its memo key. Grant rows and membership, role,
-source and owner witnesses remain live in SQL. A stored allow with exactly
-one live `access.true` term can prove term completeness directly. The
+source and owner witnesses remain live in SQL. For `constraintFor()` reads,
+a stored allow with exactly one live `access.true` term can prove term
+completeness directly. Keyset paging uses the indexed page query shape. The
 requested scope, applicable grant scope, deny and independent owner or
 credential checks still apply. Bind cursors and validators to the actor,
 credential, scope and action and recheck them at use.
