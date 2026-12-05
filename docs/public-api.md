@@ -332,8 +332,15 @@ list, search and export, plus record and field queries. The builder returned
 by `PerimeterConstraintData::query()` exposes `access_authorized.record_key`
 for registered types. It includes `access_authorized.boundary_key` for a type
 with an organisation column and `access_authorized.field_key` for a type
-with a field column. Use
-`orderedKeys()` for a keyset page. For sparse equality policies, register
+with a field column. Pass a name registered in `ResourceTypeData::candidateTables`
+as the optional second argument to `constraintFor()` to authorize a
+subset of that resource from a dedicated table or view. The subset must
+expose equivalent resource keys, boundaries, field keys, direct scopes and
+attribute values. Use the same registered name and action for its grants.
+`access:check` checks the projected columns on the writer. See the
+[candidate relation contract](resource-grants.md#query-and-field-apis).
+
+Use `orderedKeys()` for a keyset page. For sparse equality policies, register
 `ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
 index on the tenant, attribute and record columns. `ResourceAttributeData::pageIndexName`
 names that index directly on each built-in equality or ordinal attribute.

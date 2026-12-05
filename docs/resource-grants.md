@@ -321,6 +321,18 @@ fallback to authorization-result caches.
   Intersect with product search or filter expressions through a mandatory
   semijoin on key and boundary. Consumer ORs cannot escape it. A denied
   plan yields no matches.
+- When one resource type covers a `UNION ALL` of several tables, register a
+  named relation for a single branch with `candidateTables: ['proposals' =>
+  'brain_proposal_candidates']`. The branch view projects the same typed
+  keys, boundaries, fields and direct policy attributes as that branch of
+  the union. `constraintFor($request, 'proposals')` applies the registered
+  policy to the branch view and rejects an unknown candidate name. Join the
+  authorized relation to product rows using the same projected key and
+  boundary. Keep product filters within the authorized query. Product-owned
+  scope and attribute relations must continue to resolve those keys and
+  boundaries. Include matching and near-miss fixtures for each registered
+  branch to prove projection parity. `access:check` verifies that the view
+  or table exposes its policy columns on the writer.
 - `allows(request, identity)` and `allowsMany(request, identities)` use
   the same relation for one or a set of record IDs. Bind through it
   instead of loading a row before checking it. Use bulk checks for
@@ -424,15 +436,16 @@ credential bindings per operation using the issuer's revocation contract.
 [Laravel read/write connections](https://laravel.com/docs/12.x/database#read-and-write-connections),
 [Laravel query builder API](https://api.laravel.com/docs/13.x/Illuminate/Database/Query/Builder.html#method_useWritePdo).
 
-Only immutable decoded/compiler metadata can be cached in request/job
-scope, keyed by verified principal, boundary, registry version and grant
-public ID when applicable. Owner and credential lanes use separate
-partitions. A mutation invalidates affected local partitions after commit
-and after rollback if the scope saw uncommitted state. Use full local
-invalidation when the affected set is unknown. Always evaluate live
-memberships, roles, grant windows, sources and ownership in SQL. Never
-cache verdicts, role ACL matrices, authorized record sets or evaluated
-plans across requests or jobs. Bind cursors and validators to the actor,
+The scoped evaluator can reuse a lazy constraint factory for the same
+request object and candidate and the SQL for its live grant representatives.
+Each query rebuilds the actor and owner witnesses and uses a fresh
+authorization instant. The representative SQL uses the current connection,
+statement and bindings as its memo key. Grant rows and membership, role,
+source and owner witnesses remain live in SQL. For `constraintFor()` reads,
+a stored allow with exactly one live `access.true` term can prove term
+completeness directly. Keyset paging uses the indexed page query shape. The
+requested scope, applicable grant scope, deny and independent owner or
+credential checks still apply. Bind cursors and validators to the actor,
 credential, scope and action and recheck them at use.
 
 Queued exports authorize each batch. Store artifacts privately with the

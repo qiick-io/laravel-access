@@ -13,7 +13,11 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Data\ResourceAttributeData;
+use Qiick\Access\Data\ResourceRelationData;
+use Qiick\Access\Data\ResourceTypeData;
 use Qiick\Access\Laravel\AccessSchemaService;
+use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
 use Spatie\Permission\Models\Role;
@@ -55,6 +59,55 @@ it('accepts a required lookup at the start of a composite index', function (): v
     });
 
     $this->artisan('access:check')->assertSuccessful();
+})->group('engines');
+
+it('checks the live columns of named resource candidate relations (F2)', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    app()->instance(ResourceRegistryService::class, new ResourceRegistryService([
+        new ResourceTypeData('fixture.item', 'fixture_union', 'id', 'organisation_id', ['read'],
+            scopes: ['product' => 'product_id', 'linked' => new ResourceRelationData('fixture_relation', 'id', 'link_id', 'organisation_id')],
+            attributes: [
+                'fixture.visibility' => new ResourceAttributeData('visibility', 'text', ['equals']),
+                'fixture.visibility-alias' => new ResourceAttributeData('visibility', 'text', ['equals']),
+                'fixture.link' => new ResourceAttributeData('link_kind', 'text', ['equals'], relation: new ResourceRelationData('fixture_relation', 'id', 'link_id', 'organisation_id')),
+            ], fieldColumn: 'field_key', candidateTables: ['selected' => 'fixture_candidate']),
+        new ResourceTypeData('instance.item', 'fixture_instance_union', 'record_key', null, ['read'],
+            candidateTables: ['missing' => 'fixture_instance_candidate']),
+    ]));
+    $diagnostic = 'Table [fixture_candidate] is missing on the default connection; run the migrations.';
+    $this->artisan('access:check')->expectsOutput($diagnostic)
+        ->expectsOutput('Table [fixture_instance_candidate] is missing on the default connection; run the migrations.')
+        ->assertFailed();
+    DB::statement('CREATE VIEW fixture_candidate AS SELECT id FROM users');
+    DB::statement('CREATE VIEW fixture_instance_candidate AS SELECT id FROM users');
+
+    try {
+        $this->artisan('access:check')
+            ->expectsOutput('Column [fixture_candidate.organisation_id] is missing on a registered resource candidate.')
+            ->expectsOutput('Column [fixture_candidate.field_key] is missing on a registered resource candidate.')
+            ->expectsOutput('Column [fixture_candidate.product_id] is missing on a registered resource candidate.')
+            ->expectsOutput('Column [fixture_candidate.visibility] is missing on a registered resource candidate.')
+            ->expectsOutput('Column [fixture_instance_candidate.record_key] is missing on a registered resource candidate.')
+            ->doesntExpectOutput('Column [fixture_candidate.link_kind] is missing on a registered resource candidate.')
+            ->assertFailed();
+        $columns = app(AccessSchemaService::class)->candidateProblems(Schema::getFacadeRoot(), app(ResourceRegistryService::class));
+        expect($columns)->toHaveCount(5);
+    } finally {
+        DB::statement('DROP VIEW fixture_candidate');
+        DB::statement('DROP VIEW fixture_instance_candidate');
+    }
+
+    DB::statement('CREATE VIEW fixture_candidate AS SELECT id, id AS organisation_id, id AS field_key, id AS product_id, id AS visibility FROM users');
+    DB::statement('CREATE VIEW fixture_instance_candidate AS SELECT id AS record_key FROM users');
+
+    try {
+        // The rest of the resource schema belongs to its own gate. This case
+        // isolates the projected view columns from those diagnostics.
+        expect(app(AccessSchemaService::class)->candidateProblems(Schema::getFacadeRoot(), app(ResourceRegistryService::class)))->toBe([]);
+    } finally {
+        DB::statement('DROP VIEW fixture_candidate');
+        DB::statement('DROP VIEW fixture_instance_candidate');
+    }
 })->group('engines');
 
 it('prints one line per missing table and exits 1 (F2)', function (string $missingTable): void {

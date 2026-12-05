@@ -10,6 +10,14 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Narrower resource read relations
+
+Products with a perimeter view spanning several record types can register
+dedicated branch views in `ResourceTypeData::candidateTables` and pass the
+registered candidate name to `constraintFor()`. Run `access:check` after
+deploying those views. Existing resource registrations and stored grants
+continue to work. See the [candidate relation contract](docs/resource-grants.md#query-and-field-apis).
+
 ### Event payloads and resource grants
 
 - `PrincipalCreatedEvent::principal` and `PrincipalDeactivatedEvent::principal`

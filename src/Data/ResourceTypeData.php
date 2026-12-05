@@ -18,6 +18,7 @@ final readonly class ResourceTypeData
      * @param  array<string, string|ResourceRelationData>  $scopes
      * @param  array<string, ResourceAttributeData>  $attributes
      * @param  class-string<Model>|null  $model
+     * @param  array<string, string>  $candidateTables  Named read relations exposing the same policy facts for a subset of records.
      */
     public function __construct(
         public string $name,
@@ -36,5 +37,6 @@ final readonly class ResourceTypeData
         public ?string $pagePrefixAttribute = null,
         public ?ResourceRelationData $pagePrefixRelation = null,
         public ?string $pagePrefixIndexName = null,
+        public array $candidateTables = [],
     ) {}
 }

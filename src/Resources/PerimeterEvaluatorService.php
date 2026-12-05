@@ -34,14 +34,25 @@ final readonly class PerimeterEvaluatorService
         private PerimeterSubjectsService $subjects,
         private ResourcePredicateService $predicates,
         private ResourceEpochService $epochs,
+        private ?PerimeterMemoService $memo = null,
     ) {}
 
-    public function constraintFor(PerimeterRequestData $request): PerimeterConstraintData
+    /** A named candidate relation selects a registered subset of the same resource type and policy. */
+    public function constraintFor(PerimeterRequestData $request, ?string $candidate = null): PerimeterConstraintData
     {
+        $table = null;
+
+        if ($candidate !== null) {
+            $table = $this->registry->find($request->resourceType)?->candidateTables[$candidate]
+                ?? throw new PerimeterMissingException('The read candidate is not registered for this resource type.');
+        }
+
         // Callers can add their own OR filters to this relation without reaching
         // the underlying resource table or removing a perimeter predicate.
-        return new PerimeterConstraintData(fn (): Builder => $this->database->connection()->query()
-            ->fromSub($this->build($request), 'access_authorized'));
+        $constraint = fn (): PerimeterConstraintData => new PerimeterConstraintData(fn (): Builder => $this->database->connection()->query()
+            ->fromSub($this->build($request, candidateTable: $table, hasUnrestrictedFastPath: true), 'access_authorized'));
+
+        return $this->memo?->constraint($request, $candidate, $constraint) ?? $constraint();
     }
 
     public function allows(PerimeterRequestData $request, int|string $record): bool
@@ -451,8 +462,13 @@ final readonly class PerimeterEvaluatorService
     }
 
     /** @param (Closure(Builder): void)|null $observeActorGrants */
-    private function build(PerimeterRequestData $request, ?Builder $candidate = null, ?Closure $observeActorGrants = null): Builder
-    {
+    private function build(
+        PerimeterRequestData $request,
+        ?Builder $candidate = null,
+        ?Closure $observeActorGrants = null,
+        ?string $candidateTable = null,
+        bool $hasUnrestrictedFastPath = false,
+    ): Builder {
         $database = $this->database->connection();
         $resource = $this->registry->find($request->resourceType);
         $recordAlias = ResourcePredicateService::RECORDS;
@@ -462,7 +478,7 @@ final readonly class PerimeterEvaluatorService
         }
 
         $records = $candidate === null
-            ? $database->table($resource->table.' as '.$recordAlias)
+            ? $database->table(($candidateTable ?? $resource->table).' as '.$recordAlias)
             : $database->query()->fromSub($candidate, $recordAlias);
         $records->select("{$recordAlias}.{$resource->recordColumn} as record_key");
 
@@ -481,12 +497,18 @@ final readonly class PerimeterEvaluatorService
 
         $records->whereExists($database->table('resource_grant_registry')->selectRaw('1')->where('id', 1)->where('revision', $this->registry->revision));
 
-        return $this->authorize($records, $request, $resource, $database, $observeActorGrants);
+        return $this->authorize($records, $request, $resource, $database, $observeActorGrants, $hasUnrestrictedFastPath);
     }
 
     /** @param (Closure(Builder): void)|null $observeActorGrants */
-    private function authorize(Builder $records, PerimeterRequestData $request, ResourceTypeData $resource, Connection $database, ?Closure $observeActorGrants): Builder
-    {
+    private function authorize(
+        Builder $records,
+        PerimeterRequestData $request,
+        ResourceTypeData $resource,
+        Connection $database,
+        ?Closure $observeActorGrants,
+        bool $hasUnrestrictedFastPath,
+    ): Builder {
         // Authorization reads stay read-only. Protected writes take the
         // lifecycle mutex before using a decision in their transaction.
         if ($database->transactionLevel() > 0) {
@@ -535,11 +557,11 @@ final readonly class PerimeterEvaluatorService
         }
 
         $this->predicates->requestedScope($records, $resource, $request->scope);
-        $this->lane($records, $request, $resource, $instant, $actor, $subject['id'], $subject['user'], $observeActorGrants);
+        $this->lane($records, $request, $resource, $instant, $actor, $subject['id'], $subject['user'], $hasUnrestrictedFastPath, $observeActorGrants);
 
         if ($requiresOwner && $root['id'] !== $subject['id']) {
             $human = new PerimeterActorData($root['id'], $actor->organisationId, $actor->guard, audiences: $actor->ownerAudiences);
-            $this->lane($records, $request, $resource, $instant, $human, $root['id'], $root['user']);
+            $this->lane($records, $request, $resource, $instant, $human, $root['id'], $root['user'], $hasUnrestrictedFastPath);
         }
 
         if ($actor->ceilingPrincipalId !== null) {
@@ -590,8 +612,17 @@ final readonly class PerimeterEvaluatorService
     }
 
     /** @param (Closure(Builder): void)|null $observeGrants */
-    private function lane(Builder $records, PerimeterRequestData $request, ResourceTypeData $resource, string $instant, PerimeterActorData $actor, string $principalId, int|string|null $userId, ?Closure $observeGrants = null): void
-    {
+    private function lane(
+        Builder $records,
+        PerimeterRequestData $request,
+        ResourceTypeData $resource,
+        string $instant,
+        PerimeterActorData $actor,
+        string $principalId,
+        int|string|null $userId,
+        bool $hasUnrestrictedFastPath,
+        ?Closure $observeGrants = null,
+    ): void {
         $grants = $this->eligible($records, $request, $resource, $instant, ResourcePredicateService::GRANTS);
         $this->subjects->apply($grants, $actor, $principalId, $userId, $instant, ResourcePredicateService::GRANTS);
         $this->subjects->provenance($grants, $principalId, $request->organisationId, ResourcePredicateService::GRANTS);
@@ -602,12 +633,14 @@ final readonly class PerimeterEvaluatorService
         // Select applicable subject witnesses before evaluating candidate
         // terms. Identical whole predicates shared by several roles or groups
         // need only one representative, without a PHP grant list or axis union.
-        $representatives = $grants->select([])->selectRaw('min(access_grant.id) as grant_id')->where('access_grant.effect', 'allow')
-            ->groupBy('access_grant.scope_kind', 'access_grant.scope_public_id', 'access_grant.predicate_digest');
+        $grants->where('access_grant.effect', 'allow');
+        $representatives = $this->memo?->representatives($grants) ?? PerimeterMemoService::groupRepresentatives($grants);
         $allowed = $records->getConnection()->table('resource_grants as access_grant')->selectRaw('1')
             ->joinSub($representatives, 'access_live_grants', 'access_live_grants.grant_id', '=', 'access_grant.id');
         $this->predicates->grantScope($allowed, $resource);
-        $this->predicates->terms($allowed, $resource);
+        // Keep the EXISTS shape for keyset paging. PostgreSQL can plan the
+        // correlated CASE branches before limiting the indexed record scan.
+        $this->predicates->terms($allowed, $resource, hasUnrestrictedFastPath: $hasUnrestrictedFastPath);
         $records->whereExists($allowed);
     }
 

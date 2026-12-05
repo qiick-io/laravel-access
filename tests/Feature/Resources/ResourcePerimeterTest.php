@@ -16,6 +16,13 @@ use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User as LaravelUser;
+use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -84,6 +91,7 @@ use Qiick\Access\Resources\WriteResourceGrantAction;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\Testing\PerimeterConformanceService;
 use Qiick\Access\Testing\ResourcePerimeterScanner;
+use Qiick\Access\Tests\Support\Resources\LegacyPerimeterReadService;
 use Qiick\Access\Tests\Support\Resources\PerimeterFixtureActorResolver;
 use Qiick\Access\Tests\Support\Resources\PerimeterFixtureGovernance;
 use Qiick\Access\Tests\Support\Resources\PerimeterFixtureModel;
@@ -1489,6 +1497,146 @@ it('combines complete scoped grants before ranking and paginating without joinin
         ->and($evaluator->allows(perimeterRequest(action: 'export'), 1))->toBeFalse();
     $siblingScope = new PerimeterRequestData('fixture.item', 'read', PERIMETER_ORGANISATION, new ResourceScopeData('product', PERIMETER_SIBLING));
     expect($evaluator->allows($siblingScope, 1))->toBeFalse();
+});
+
+it('matches the legacy union evaluator for generated grants on a narrow read relation', function (): void {
+    DB::table('perimeter_fixtures')->where('id', 3)->update(['product_id' => PERIMETER_SIBLING, 'visibility' => 'restricted']);
+    DB::table('perimeter_fixtures')->insert(['id' => 5, 'organisation_id' => PERIMETER_ORGANISATION,
+        'product_id' => PERIMETER_PRODUCT, 'area' => 'policy', 'path' => 'docs/handbook', 'visibility' => 'internal']);
+    DB::statement('CREATE VIEW perimeter_selected AS SELECT * FROM perimeter_fixtures WHERE id <= 4');
+    DB::statement("CREATE VIEW perimeter_union AS SELECT perimeter_selected.*, 'selected' AS record_type FROM perimeter_selected
+        UNION ALL SELECT perimeter_fixtures.*, 'other' AS record_type FROM perimeter_fixtures WHERE id > 4");
+
+    try {
+        $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([
+            new ResourceTypeData('fixture.item', 'perimeter_union', 'id', 'organisation_id', ['read'],
+                scopes: ['product' => new ResourceRelationData('perimeter_fixtures', 'id', 'product_id', 'organisation_id')], attributes: [
+                    'fixture.area' => new ResourceAttributeData('area', 'text', ['equals']),
+                    'fixture.path' => new ResourceAttributeData('path', 'text', ['prefix']),
+                    'fixture.visibility' => new ResourceAttributeData('visibility', 'text', ['at_most'], order: ['public', 'internal', 'restricted']),
+                ], candidateTables: ['selected' => 'perimeter_selected']),
+        ]));
+        $actor = new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web');
+        (new ResourceAccessServiceProvider($this->app))->register();
+        $evaluator = app(PerimeterEvaluatorService::class);
+        $reference = app(LegacyPerimeterReadService::class);
+        $kit = new PerimeterConformanceService;
+        $product = new ResourceScopeData('product', PERIMETER_PRODUCT);
+        $requests = [perimeterRequest(), new PerimeterRequestData('fixture.item', 'read', PERIMETER_ORGANISATION, $product)];
+        $area = ['fixture.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'policy']];
+        $path = ['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/handbook']];
+        $visibility = ['fixture.visibility' => ['version' => 1, 'operator' => 'at_most', 'level' => 'internal']];
+        $clauses = [[], $area + $path + $visibility, ['access.any-of' => [$area + $path, $visibility]], $area, $path];
+        $observe = static function (SqlBuilder $keys, string $table, ?string $recordType = null): array {
+            $matching = DB::table("{$table} as candidate")->useWritePdo()->whereExists(
+                $keys->selectRaw('1')->whereColumn('access_authorized.record_key', 'candidate.id')
+                    ->whereColumn('access_authorized.boundary_key', 'candidate.organisation_id'),
+            );
+
+            if ($recordType !== null) {
+                $matching->where('candidate.record_type', $recordType);
+            }
+
+            return ['count' => (clone $matching)->count(),
+                'keys' => $matching->where('candidate.id', '<=', 4)->orWhereRaw('1 = 0')->orderBy('candidate.id')->pluck('candidate.id')->all()];
+        };
+
+        for ($case = 0; $case < (1 << count($clauses)); $case++) {
+            DB::table('resource_grants')->delete();
+
+            foreach ($clauses as $index => $constraints) {
+                if (($case & (1 << $index)) === 0) {
+                    continue;
+                }
+
+                app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
+                    'constraints' => $constraints,
+                    'scope' => $index % 2 === 0 ? $product : new ResourceScopeData('boundary'),
+                ]), isProvisioning: true);
+            }
+
+            if ($case % 7 === 0 && $case > 0) {
+                DB::table('resource_grants')->where('id', DB::table('resource_grants')->min('id'))->update(['effect' => 'deny']);
+            }
+
+            foreach ($requests as $request) {
+                $legacy = $observe($reference->query($request, $actor), 'perimeter_union', 'selected');
+
+                if ($case === 1) {
+                    expect($legacy['count'])->toBe(2);
+                }
+
+                $constraint = $evaluator->constraintFor($request, 'selected');
+                $kit->assertSurfaces(['count and list'], [
+                    'count and list' => fn (): array => $observe($constraint->query(), 'perimeter_selected'),
+                ], ['count and list' => $legacy]);
+            }
+        }
+
+        expect($evaluator->constraintFor($requests[0], 'selected')->query()->toSql())->toContain('perimeter_selected')
+            ->not->toContain('perimeter_union')
+            ->and($evaluator->constraintFor($requests[0])->query()->toSql())->toContain('perimeter_union')
+            ->and(fn () => $evaluator->constraintFor($requests[0], 'perimeter_union'))
+            ->toThrow(PerimeterMissingException::class, 'The read candidate is not registered');
+    } finally {
+        DB::statement('DROP VIEW perimeter_union');
+        DB::statement('DROP VIEW perimeter_selected');
+    }
+})->group('perimeter-conformance');
+
+it('keeps memoized constraints live through grant, actor, request and job changes', function (): void {
+    config()->set('auth.providers.users.model', PerimeterRoleFixtureUser::class);
+    $this->app->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $provider = new ResourceAccessServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+    $job = new SyncJob($this->app, '{"uuid":"fixture","data":[]}', 'sync', 'default');
+    $boundaries = [
+        new RequestHandled(Request::create('/'), new Response),
+        new JobProcessing('sync', $job),
+        new JobProcessed('sync', $job),
+        new JobFailed('sync', $job, new RuntimeException('fixture failure')),
+        'Laravel\\Octane\\Events\\RequestReceived',
+        'Laravel\\Octane\\Events\\RequestTerminated',
+        'Laravel\\Octane\\Events\\TaskTerminated',
+        'Laravel\\Octane\\Events\\TickTerminated',
+    ];
+    Event::dispatch($boundaries[0]);
+    $request = perimeterRequest();
+    $evaluator = app(PerimeterEvaluatorService::class);
+    $epochs = app(ResourceEpochService::class);
+    expect(app(ResourceEpochService::class))->toBe($epochs);
+    $constraint = $evaluator->constraintFor($request);
+    expect($evaluator->constraintFor($request))->toBe($constraint)
+        ->and($evaluator->constraintFor(perimeterRequest()))->not->toBe($constraint)
+        ->and($constraint->query()->exists())->toBeFalse();
+
+    $grant = createPerimeterGrant();
+    $composed = $constraint->query();
+    expect($composed->exists())->toBeTrue();
+    $constraint->query()->where('record_key', -1);
+    expect($constraint->query()->exists())->toBeTrue();
+
+    $actors = app(PerimeterActorResolverContract::class);
+    expect($actors)->toBeInstanceOf(PerimeterFixtureActorResolver::class);
+    $actor = $actors->actor;
+    $actors->actor = new PerimeterActorData(PERIMETER_CEILING, PERIMETER_ORGANISATION, 'web');
+    expect($constraint->query()->exists())->toBeFalse();
+    $actors->actor = $actor;
+    expect($constraint->query()->exists())->toBeTrue();
+
+    app(WriteResourceGrantAction::class)->revoke($grant, PERIMETER_ORGANISATION, 'fixture');
+    expect($constraint->query()->exists())->toBeFalse()->and($composed->exists())->toBeFalse();
+
+    foreach ($boundaries as $boundary) {
+        $previousConstraint = $evaluator->constraintFor($request);
+        Event::dispatch($boundary);
+        expect($evaluator->constraintFor($request))->not->toBe($previousConstraint);
+    }
+
+    $this->app->forgetScopedInstances();
+    expect(app(PerimeterEvaluatorService::class))->not->toBe($evaluator)
+        ->and(app(ResourceEpochService::class))->not->toBe($epochs);
 });
 
 it('treats a tagged empty allowlist and an incomplete term projection as denial', function (): void {
