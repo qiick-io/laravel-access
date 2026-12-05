@@ -514,6 +514,7 @@ comma-separated) and `ACCESS_PERMISSION_ENUM`.
 | Command | What it does |
 | --- | --- |
 | `access:check` | Deploy check (F2, #62): the boot checks, the permission resolver, and the default connection (write PDO) with the Spatie tables, the group tables and `principals` when its migration is on; one line per problem, exit 1 on any. Read-only. A boot check that fails stops every Artisan command first, this one included, with the same message |
+| `access:prune-resource-grants {--dry-run}` | When resource grants are enabled, prune grants past the `access.resource_grants.prune_days` retention window. `--dry-run` counts eligible grants without deleting them. |
 
 ## Other names products depend on
 
