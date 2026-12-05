@@ -92,6 +92,11 @@ final class ResourceRegistryService
         self::assertName($resource->name);
         self::assertIdentifiers([$resource->table, $resource->recordColumn, $resource->organisationColumn, $resource->fieldColumn, $resource->pageIndexName]);
 
+        foreach ($resource->candidateTables as $candidate => $table) {
+            self::assertName($candidate);
+            self::assertIdentifiers([$table]);
+        }
+
         if (isset($this->resources[$resource->name]) || $resource->name === self::OWNER_EQUIVALENT || $resource->actions === []) {
             throw new InvalidArgumentException('Duplicate, reserved, or actionless resource type.');
         }

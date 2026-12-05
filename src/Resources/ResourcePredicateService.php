@@ -63,7 +63,7 @@ final class ResourcePredicateService
         });
     }
 
-    public function terms(Builder $grants, ResourceTypeData $resource, bool $hasVerifiedRoleBinding = false, string $alias = self::GRANTS): void
+    public function terms(Builder $grants, ResourceTypeData $resource, bool $hasVerifiedRoleBinding = false, string $alias = self::GRANTS, bool $hasUnrestrictedFastPath = false): void
     {
         $prefix = $alias;
         $database = $grants->getConnection();
@@ -75,8 +75,7 @@ final class ResourcePredicateService
             ->selectRaw('1')->whereColumn('access_term.grant_id', "{$prefix}.id")
             ->where(function (Builder $matches) use ($resource, $hasVerifiedRoleBinding): void {
                 $matches->where(function (Builder $constant): void {
-                    $constant->where('access_term.constraint_name', 'access.true')
-                        ->where('access_term.constraint_version', 1)->where('access_term.operator', 'constant_true');
+                    $this->constant($constant);
                 });
 
                 if ($hasVerifiedRoleBinding) {
@@ -102,7 +101,31 @@ final class ResourcePredicateService
             })
             ->groupBy('access_term.grant_id', 'access_term.branch')
             ->having(new Expression('count(distinct access_term.requirement)'), '=', new RegisteredSqlExpression('('.$requirements->toSql().')'));
-        $grants->where("{$prefix}.term_count", '=', $count)->whereExists($matches);
+        $grants->where("{$prefix}.term_count", '=', $count);
+
+        if (! $hasUnrestrictedFastPath) {
+            $grants->whereExists($matches);
+
+            return;
+        }
+
+        // The live count still has to agree. A single matching constant then
+        // completes its whole branch without any candidate-dependent terms.
+        $unrestricted = $database->table('resource_grant_terms as access_term')->selectRaw('1')
+            ->whereColumn('access_term.grant_id', "{$prefix}.id");
+        $this->constant($unrestricted);
+        $unrestrictedSql = $unrestricted->toSql();
+        $matchesSql = $matches->toSql();
+        $termCount = $grants->getGrammar()->wrap("{$prefix}.term_count");
+        $grants->whereRaw(new RegisteredSqlExpression(
+            "case when {$termCount} = 1 and exists ({$unrestrictedSql}) then 1 when exists ({$matchesSql}) then 1 else 0 end = 1",
+        ), [...$unrestricted->getBindings(), ...$matches->getBindings()]);
+    }
+
+    private function constant(Builder $term): void
+    {
+        $term->where('access_term.constraint_name', 'access.true')
+            ->where('access_term.constraint_version', 1)->where('access_term.operator', 'constant_true');
     }
 
     private function relation(Builder $builder, ResourceTypeData $resource, ResourceRelationData $relation): Builder

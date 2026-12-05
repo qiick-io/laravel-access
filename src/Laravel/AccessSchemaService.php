@@ -6,6 +6,7 @@ namespace Qiick\Access\Laravel;
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Builder;
+use Qiick\Access\Resources\ResourceRegistryService;
 
 /**
  * Checks the live package schema on the writer before deployments use it.
@@ -59,6 +60,42 @@ final class AccessSchemaService
 
             if ($principalColumns !== [] && array_diff(['source', 'source_connection_public_id', 'external_id'], $principalColumns) !== []) {
                 $problems[] = 'Columns [principals.source, principals.source_connection_public_id, principals.external_id] are required on the default connection; erasure would fail.';
+            }
+        }
+
+        return $problems;
+    }
+
+    /** @return list<string> */
+    public function candidateProblems(Builder $schema, ResourceRegistryService $registry): array
+    {
+        $problems = [];
+
+        foreach ($registry->types() as $resource) {
+            $required = array_filter([$resource->recordColumn, $resource->organisationColumn, $resource->fieldColumn], 'is_string');
+
+            foreach ($resource->scopes as $scope) {
+                if (is_string($scope)) {
+                    $required[] = $scope;
+                }
+            }
+
+            foreach ($resource->attributes as $attribute) {
+                if ($attribute->relation === null) {
+                    $required[] = $attribute->column;
+                }
+            }
+
+            foreach ($resource->candidateTables as $table) {
+                $columns = array_column($schema->getColumns($table), 'name');
+
+                if ($columns === []) {
+                    $problems[] = $this->missingTable($table);
+                } else {
+                    foreach (array_diff(array_unique($required), $columns) as $column) {
+                        $problems[] = "Column [{$table}.{$column}] is missing on a registered resource candidate.";
+                    }
+                }
             }
         }
 

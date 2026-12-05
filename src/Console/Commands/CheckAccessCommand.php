@@ -13,6 +13,7 @@ use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
+use Qiick\Access\Resources\ResourceRegistryService;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Throwable;
 
@@ -106,6 +107,12 @@ final class CheckAccessCommand extends Command
             if ($schemaProblems !== []) {
                 $problems = [...$problems, ...$schemaProblems,
                     'For a disposable beta database, run php artisan migrate:fresh --seed. See UPGRADING.md#upgrading-from-a-beta.'];
+            }
+
+            if ($config->get('access.resource_grants.enabled') === true && $this->getLaravel()->bound(ResourceRegistryService::class)) {
+                $problems = [...$problems, ...$schemaChecks->candidateProblems(
+                    $schema, $this->getLaravel()->make(ResourceRegistryService::class),
+                )];
             }
         } catch (Throwable) {
             $problems[] = 'The default database connection ['.$database->getDefaultConnection().'] is unreachable or its schema could not be inspected.';

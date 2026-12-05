@@ -105,6 +105,8 @@ it('rejects invalid registry kind, identity, action and scope declarations at bo
     'reserved scope' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['boundary' => 'folder_id'])]), 'Boundary scope is reserved.'],
     'invalid scope name' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['Folder' => 'folder_id'])]), 'Invalid registered resource name.'],
     'invalid scope identifier' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], scopes: ['folder' => 'files.folder_id'])]), 'Invalid resource SQL identifier.'],
+    'invalid candidate name' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], candidateTables: ['Narrow' => 'files_narrow'])]), 'Invalid registered resource name.'],
+    'invalid candidate relation' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'], candidateTables: ['narrow' => 'other.files'])]), 'Invalid resource SQL identifier.'],
     'tenant relation missing its organisation' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', 'organisation_id', ['read'],
         scopes: ['folder' => new ResourceRelationData('folders', 'id', 'folder_id', null)])]), 'Registered resource relations must prove the candidate boundary.'],
     'global relation has an organisation' => [fn () => new ResourceRegistryService([new ResourceTypeData('files', 'files', 'id', null, ['read'],

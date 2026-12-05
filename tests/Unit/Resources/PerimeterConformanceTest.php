@@ -2,6 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Qiick\Access\Data\ResourceTypeData;
+use Qiick\Access\Resources\ResourcePredicateService;
 use Qiick\Access\Testing\PerimeterConformanceService;
 use Qiick\Access\Testing\ResourcePerimeterScanner;
 
@@ -34,6 +39,56 @@ it('compares exact observation types, key order and every surface', function ():
     $adapters['api'] = static fn (): array => $expected['api'];
     $kit->assertSurfaces(['index', 'api'], $adapters, $expected);
 });
+
+it('matches legacy term completeness for generated constant, partial and corrupt projections', function (): void {
+    Schema::create('conformance_grants', static function (Blueprint $table): void {
+        $table->id();
+        $table->integer('term_count');
+    });
+    Schema::create('resource_grant_terms', static function (Blueprint $table): void {
+        $table->integer('grant_id');
+        $table->integer('branch');
+        $table->integer('requirement');
+        $table->string('constraint_name');
+        $table->integer('constraint_version');
+        $table->string('operator');
+    });
+
+    try {
+        $constant = ['branch' => 0, 'requirement' => 0, 'constraint_name' => 'access.true',
+            'constraint_version' => 1, 'operator' => 'constant_true'];
+        $unknown = array_replace($constant, ['constraint_name' => 'unknown']);
+        $projections = [[], [$constant], [$unknown], [$constant, $unknown],
+            [$constant, array_replace($unknown, ['requirement' => 1])],
+            [$constant, array_replace($unknown, ['branch' => 1])],
+            [array_replace($constant, ['constraint_version' => 2])],
+            [array_replace($constant, ['operator' => 'equals'])]];
+
+        foreach ($projections as $position => $projection) {
+            foreach ([0, 1, 2] as $termCount) {
+                $grant = ($position * 3) + $termCount + 1;
+                DB::table('conformance_grants')->insert(['id' => $grant, 'term_count' => $termCount]);
+
+                foreach ($projection as $term) {
+                    DB::table('resource_grant_terms')->insert(['grant_id' => $grant, ...$term]);
+                }
+            }
+        }
+
+        $resource = new ResourceTypeData('item', 'conformance_grants', 'id', null, ['read']);
+        $predicates = new ResourcePredicateService;
+        $reference = DB::table('conformance_grants as access_grant')->useWritePdo()->orderBy('id');
+        $optimized = clone $reference;
+        $predicates->terms($reference, $resource);
+        $predicates->terms($optimized, $resource, hasUnrestrictedFastPath: true);
+        $expected = $reference->pluck('id')->map(intval(...))->all();
+        expect($expected)->toBe([5, 12, 18])
+            ->and($optimized->pluck('id')->map(intval(...))->all())->toBe($expected);
+    } finally {
+        Schema::drop('resource_grant_terms');
+        Schema::drop('conformance_grants');
+    }
+})->group('engines', 'perimeter-conformance');
 
 it('observes both sides of the hidden-row change and invokes it only once', function (): void {
     $changes = 0;

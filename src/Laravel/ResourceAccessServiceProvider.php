@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace Qiick\Access\Laravel;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Qiick\Access\Console\Commands\PruneResourceGrantsCommand;
@@ -18,6 +22,7 @@ use Qiick\Access\Principals\Principal;
 use Qiick\Access\Resources\GuardsResourcePerimeterTrait;
 use Qiick\Access\Resources\GuardsResourceRoleWritesTrait;
 use Qiick\Access\Resources\PerimeterEvaluatorService;
+use Qiick\Access\Resources\PerimeterMemoService;
 use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
@@ -35,6 +40,7 @@ final class ResourceAccessServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(PerimeterEvaluatorService::class);
+        $this->app->scoped(PerimeterMemoService::class);
         $this->app->scoped(ResourceEpochService::class);
         $this->app->scoped(WriteResourceGrantAction::class);
         $this->app->scoped(ResourceRoleWriteContextService::class);
@@ -62,6 +68,21 @@ final class ResourceAccessServiceProvider extends ServiceProvider
         if (! in_array(GuardsResourceRoleWritesTrait::class, class_uses_recursive(MigrationSettings::userModel()), true)) {
             throw new RuntimeException('Configured users must use guarded resource role writes.');
         }
+
+        $this->app->make('events')->listen([
+            'Illuminate\\Foundation\\Http\\Events\\RequestHandled',
+            'Laravel\\Octane\\Events\\RequestReceived',
+            'Laravel\\Octane\\Events\\RequestTerminated',
+            'Laravel\\Octane\\Events\\TaskTerminated',
+            'Laravel\\Octane\\Events\\TickTerminated',
+            JobProcessing::class, JobProcessed::class, JobFailed::class,
+        ], static function (): void {
+            $container = Container::getInstance();
+
+            if ($container->resolved(PerimeterMemoService::class)) {
+                $container->make(PerimeterMemoService::class)->flush();
+            }
+        });
 
         $migrations = __DIR__.'/../../database/migrations/resources';
 
