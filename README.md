@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-1.0 (`0.x`): public APIs may change in any minor. Not on Packagist yet.**
+> **Pre-1.0 (`0.x`): public APIs may change in any minor.**
 
 Shared authorization core for qiick Laravel products: one `Gate::before`, the
 effective-permission resolver (direct ∪ group roles, soft-deleted groups
@@ -30,8 +30,7 @@ Part of the qiick fleet. Binding design:
 
 `0.1.0-beta.3` is the current tagged pre-release (the first was
 `0.1.0-beta.1`), for beta adoption in the qiick products. Public APIs may change in any 0.x release; see
-[UPGRADING.md](./UPGRADING.md). Packagist publishing waits for the
-maintainer's go; until then products install it from the tag.
+[UPGRADING.md](./UPGRADING.md) before updating.
 
 ## Requirements
 
@@ -42,10 +41,10 @@ maintainer's go; until then products install it from the tag.
 - A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
   SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS.
 
-## Install (when published)
+## Install
 
 ```bash
-composer require qiick/laravel-access
+composer require qiick/laravel-access:0.1.0-beta.3
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -54,6 +53,18 @@ Products must bind `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorR
 `false`, and call `AccessContext::enter()` after verifying a credential. See
 [docs/adoption.md](./docs/adoption.md) and
 [docs/reference-contracts.md](./docs/reference-contracts.md).
+
+After binding the contracts and running the required migrations, run
+`php artisan access:check` before serving traffic. Use it as a deploy gate.
+
+## Resource grant retention
+
+When resource grants are enabled, Access schedules `access:prune-resource-grants`
+daily on one server by default. Share the scheduler cache across hosts. Set
+`access.resource_grants.schedule` to `false` to manage the schedule in the host app.
+Grants become eligible 365 days after revocation or expiry, as configured by
+`access.resource_grants.prune_days`. Preview the count with
+`php artisan access:prune-resource-grants --dry-run`.
 
 ## Threat model (short)
 
@@ -77,6 +88,12 @@ Products must bind `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorR
 | Two principals for one membership, two instance principals of one type, or an organisation-less member | Membership unique index on every engine; with `access.principals.organisation_required`, the instance singleton index and the organisation CHECK (triggers on SQLite); race-safe `forMember()` and `instance()` |
 | Principals config drifting from the schema | `Testing\AssertsPrincipalsSchema` proves the refusals on the product's migrated database |
 | Supply chain | Pinned Actions, `composer audit`, no lockfile, weekly grouped Dependabot updates into `develop` (Composer and Actions) |
+
+## Documentation
+
+- [Public API](./docs/public-api.md)
+- [Security checklist](./docs/security-checklist.md)
+- [Dependency register](./docs/dependencies.md)
 
 ## Development
 
