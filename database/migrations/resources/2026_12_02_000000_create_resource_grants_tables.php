@@ -11,10 +11,12 @@ use Qiick\Access\Laravel\MigrationSettings;
 
 /**
  * Keeps portable, indexed predicate operands beside the canonical grant envelope.
- * The database reserves deny even while the 1.0 writer accepts only allow.
+ * The effect vocabulary lives in PHP so new values need no schema change.
  */
 return new class extends Migration
 {
+    private const int EFFECT_LENGTH = 96;
+
     public function up(): void
     {
         $schema = Schema::getFacadeRoot();
@@ -61,7 +63,7 @@ return new class extends Migration
             $table->string('action_kind', 12)->collation($collation);
             $table->string('action_key', 96)->collation($collation);
             $table->unsignedSmallInteger('action_version');
-            $table->enum('effect', ['allow', 'deny'])->collation($collation);
+            $table->string('effect', self::EFFECT_LENGTH)->collation($collation);
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->json('constraints');
             $table->unsignedSmallInteger('term_count');
@@ -151,21 +153,22 @@ return new class extends Migration
 
         $predicate = '('.implode(' OR ', $branches).") AND ((scope_kind = 'boundary' AND scope_public_id IS NULL) OR (scope_kind <> 'boundary' AND scope_public_id IS NOT NULL))"
             ." AND ((source = 'manual' AND source_public_id IS NULL AND source_slot IS NULL AND source_revision IS NULL) OR (source <> 'manual' AND source_public_id IS NOT NULL AND source_slot IS NOT NULL AND source_revision IS NOT NULL))"
-            ." AND (effect IN ('allow', 'deny')) AND (action_kind IN ('single', 'bundle')) AND (starts_at IS NULL OR expires_at IS NULL OR starts_at < expires_at)";
+            ." AND (action_kind IN ('single', 'bundle')) AND (starts_at IS NULL OR expires_at IS NULL OR starts_at < expires_at)";
 
+        // The new name distinguishes this shape from the beta's effect-restricting constraint.
         if ($driver === 'sqlite') {
-            $sqlitePredicate = preg_replace('/\b(subject_kind|principal_id|user_group_id|role_id|audience|scope_kind|scope_public_id|source|source_public_id|source_slot|source_revision|effect|action_kind|starts_at|expires_at)\b/', 'NEW.$1', $predicate);
+            $sqlitePredicate = preg_replace('/\b(subject_kind|principal_id|user_group_id|role_id|audience|scope_kind|scope_public_id|source|source_public_id|source_slot|source_revision|action_kind|starts_at|expires_at)\b/', 'NEW.$1', $predicate);
             // String literals 'role' and 'group' do not overlap column names.
             $sqlitePredicate = str_replace("'NEW.audience'", "'audience'", (string) $sqlitePredicate);
 
             foreach (['INSERT', 'UPDATE'] as $event) {
-                $connection->statement("CREATE TRIGGER access_grant_shape_{$event} BEFORE {$event} ON resource_grants WHEN NOT ({$sqlitePredicate}) BEGIN SELECT RAISE(ABORT, 'Invalid resource grant shape'); END");
+                $connection->statement("CREATE TRIGGER access_grant_row_shape_{$event} BEFORE {$event} ON resource_grants WHEN NOT ({$sqlitePredicate}) BEGIN SELECT RAISE(ABORT, 'Invalid resource grant shape'); END");
             }
 
             return;
         }
 
-        $connection->statement("ALTER TABLE resource_grants ADD CONSTRAINT access_grant_shape CHECK ({$predicate})");
+        $connection->statement("ALTER TABLE resource_grants ADD CONSTRAINT access_grant_row_shape CHECK ({$predicate})");
 
         if ($driver === 'pgsql') {
             foreach ($subjectColumns as $column) {

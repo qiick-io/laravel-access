@@ -93,9 +93,10 @@ the freeze.
 
 Published betas used disposable databases. Laravel records migration file
 names, so `php artisan migrate` will not replay a create migration that ran
-on a beta. The pre-RC schema widens provisioning sources to 96 characters
-and stores tagged grant digests and epoch keys. The package now interprets
-principal and group dates as UTC, regardless of `app.timezone`.
+on a beta. The pre-RC schema widens provisioning sources to 96 characters,
+stores tagged grant digests and epoch keys, and replaces the grant effect
+enum column and its value CHECK with a case-exact string column. The package
+now interprets principal and group dates as UTC, regardless of `app.timezone`.
 
 1. Select the disposable beta database in the application's configuration.
    `php artisan migrate:fresh --seed` drops **every** table on that connection.

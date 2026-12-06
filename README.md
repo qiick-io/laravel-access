@@ -54,6 +54,9 @@ Products must bind `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorR
 [docs/adoption.md](./docs/adoption.md) and
 [docs/reference-contracts.md](./docs/reference-contracts.md).
 
+Products can replace the default principal directory by binding
+`Qiick\Access\Contracts\PrincipalDirectoryContract` in the container.
+
 After binding the contracts and running the required migrations, run
 `php artisan access:check` before serving traffic. Use it as a deploy gate.
 
