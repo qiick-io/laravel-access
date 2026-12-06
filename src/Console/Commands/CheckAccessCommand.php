@@ -9,6 +9,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\DatabaseManager;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\AccessSchemaService;
@@ -109,7 +110,18 @@ final class CheckAccessCommand extends Command
                     'For a disposable beta database, run php artisan migrate:fresh --seed. See UPGRADING.md#upgrading-from-a-beta.'];
             }
 
-            if ($config->get('access.resource_grants.enabled') === true && $this->getLaravel()->bound(ResourceRegistryService::class)) {
+            $hasResourceGrants = $config->get('access.resource_grants.enabled') === true;
+
+            if ($hasResourceGrants && $schemaProblems === []) {
+                $invalidEffectCount = $schema->getConnection()->table('resource_grants')->useWritePdo()
+                    ->whereNotIn('effect', GrantEffectEnum::cases())->count();
+
+                if ($invalidEffectCount > 0) {
+                    $problems[] = "Unrecognised values in [resource_grants.effect]. Affected row count is {$invalidEffectCount}. Review and correct the affected grants before serving traffic.";
+                }
+            }
+
+            if ($hasResourceGrants && $this->getLaravel()->bound(ResourceRegistryService::class)) {
                 $problems = [...$problems, ...$schemaChecks->candidateProblems(
                     $schema, $this->getLaravel()->make(ResourceRegistryService::class),
                 )];

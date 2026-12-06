@@ -16,6 +16,7 @@ use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
+use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\SpatieUser;
@@ -126,6 +127,41 @@ it('detects the beta SQLite grant trigger even when effect is declared varchar',
         ->assertFailed();
 })->skip(fn () => DB::connection()->getDriverName() !== 'sqlite', 'SQLite does not distinguish an enum from a string in its column metadata.')
     ->group('engines', 'schema-validation');
+
+it('reports unknown effects written directly to resource grants', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    (require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php')->up();
+    $instant = now('UTC');
+    $grant = [
+        'subject_kind' => 'audience',
+        'audience' => 'fixture.everyone',
+        'resource_type' => 'fixture.item',
+        'scope_kind' => 'boundary',
+        'action_kind' => 'single',
+        'action_key' => 'read',
+        'action_version' => 1,
+        'constraints' => '{}',
+        'term_count' => 0,
+        'predicate_digest' => 'sha256:v1:'.hash('sha256', '{}'),
+        'source' => 'manual',
+        'created_at' => $instant,
+        'updated_at' => $instant,
+    ];
+
+    foreach (GrantEffectEnum::cases() as $effect) {
+        DB::table('resource_grants')->insert([...$grant, 'public_id' => (string) Str::uuid7(), 'effect' => $effect->value]);
+    }
+
+    $this->artisan('access:check')->assertSuccessful();
+
+    foreach (['future-effect-value', 'ALLOW', 'allow '] as $index => $effect) {
+        DB::table('resource_grants')->insert([...$grant, 'public_id' => (string) Str::uuid7(), 'effect' => $effect]);
+        $count = $index + 1;
+        $this->artisan('access:check')
+            ->expectsOutputToContain("Unrecognised values in [resource_grants.effect]. Affected row count is {$count}.")
+            ->assertFailed();
+    }
+})->group('engines');
 
 it('accepts a required lookup at the start of a composite index', function (): void {
     Schema::table('user_group_user', static function (Blueprint $table): void {

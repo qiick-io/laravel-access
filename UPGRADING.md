@@ -107,6 +107,8 @@ now interprets principal and group dates as UTC, regardless of `app.timezone`.
 If the product owns populated tables, keep the data and bring the schema up
 to date with product migrations. A populated Externa 1.x database follows
 the [group rehearsal](docs/externa-groups-rehearsal.md).
+If `access:check` reports unrecognised grant effects, review and correct the
+affected grants before serving traffic.
 
 Replace imports, type hints and container bindings for
 `Qiick\Access\Principals\PrincipalDirectory` with

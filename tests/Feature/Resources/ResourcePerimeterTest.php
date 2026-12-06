@@ -1578,7 +1578,10 @@ it('refuses deny at the write boundary and fails closed on a stored non-allow ef
     expect(app(PerimeterEvaluatorService::class)->allows(perimeterRequest(), 1))->toBeTrue();
     DB::table('resource_grants')->where('public_id', $grant)->update(['effect' => $storedEffect]);
     createPerimeterGrant();
-    expect(app(PerimeterEvaluatorService::class)->allows(perimeterRequest(), 1))->toBeFalse();
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($evaluator->allows(perimeterRequest(), 1))->toBeFalse()
+        ->and($evaluator->allowsMany(perimeterRequest(), [1]))->toBe([])
+        ->and($evaluator->orderedKeys(perimeterRequest(), null, 10))->toBe([]);
 })->with([
     'reserved deny' => GrantEffectEnum::Deny->value,
     'unrecognised effect' => 'future-effect-value',
