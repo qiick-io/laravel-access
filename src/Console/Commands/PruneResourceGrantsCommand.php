@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
+use Qiick\Access\Resources\ResourceGrantSnapshotService;
 use Qiick\Access\SuperAdminMutex;
 
 /** Retires grant terms with their retained grants and preserves source high-water marks.
@@ -45,7 +46,7 @@ final class PruneResourceGrantsCommand extends Command
                     $row = $connection->table('resource_grants')->where('id', $candidate->id)->lockForUpdate()->first();
 
                     if ($row !== null) {
-                        $governance->record($connection, 'prune', (array) $row, null);
+                        $governance->record($connection, 'prune', ResourceGrantSnapshotService::governance($connection, (array) $row), null);
                         $connection->table('resource_grants')->where('id', $candidate->id)->delete();
                     }
                 }

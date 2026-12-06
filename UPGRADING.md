@@ -59,7 +59,7 @@ continue to work. See the [candidate relation contract](docs/resource-grants.md#
 
 ### Nothing deprecated ships in 1.0
 
-- `PrincipalDirectory::eraseUser()` is removed. Delete users only through the
+- `PrincipalDirectoryContract::eraseUser()` is removed. Delete users only through the
   product's erasure orchestrator, which runs `Erasure\AccessEraser` (it
   erases and unlinks the principals) before it hard-deletes the user row.
   `UserHasPrincipalsException` still refuses an Eloquent hard delete of a
@@ -93,7 +93,9 @@ the freeze.
 
 Published betas used disposable databases. Laravel records migration file
 names, so `php artisan migrate` will not replay a create migration that ran
-on a beta.
+on a beta. The pre-RC schema widens provisioning sources to 96 characters
+and stores tagged grant digests and epoch keys. The package now interprets
+principal and group dates as UTC, regardless of `app.timezone`.
 
 1. Select the disposable beta database in the application's configuration.
    `php artisan migrate:fresh --seed` drops **every** table on that connection.
@@ -104,6 +106,12 @@ on a beta.
 If the product owns populated tables, keep the data and bring the schema up
 to date with product migrations. A populated Externa 1.x database follows
 the [group rehearsal](docs/externa-groups-rehearsal.md).
+
+Replace imports, type hints and container bindings for
+`Qiick\Access\Principals\PrincipalDirectory` with
+`Qiick\Access\Contracts\PrincipalDirectoryContract`. Use public group and
+role UUIDs in `ResourceGrantData` and grant inventory lookups. Update
+governance consumers to the [public snapshot fields](docs/public-api.md#governance-callbacks).
 
 ### Export
 
@@ -143,7 +151,7 @@ A product that wrapped the guard in its own retryable transaction (lock the
 rows the write hangs on, lock the users, re-authorise, then call the guard)
 splits that work: the locks go into `$lock`, the re-authorisation into
 `$authorize`, and its retry count into `$attempts`. The guard runs `$lock`,
-then locks every active user and their roles, then `$authorize`, then the
+then locks candidate active users and their roles, then `$authorize`, then the
 change:
 
 ```php
@@ -170,7 +178,7 @@ attempts.
 
 ### Role suffixes and clearer names
 
-Every public type now ends with its role suffix. Nothing else changed: config
+The public types renamed in this beta use their role suffixes. Their config
 keys, stored values (enum backing values), events and behaviour are the same.
 There are no aliases: update imports, bindings, type hints and route
 middleware with the table below (a search and replace on the short name is
@@ -217,22 +225,21 @@ The group-table create migration now includes a nullable
 they migrate; an existing beta database gets it from the cutover in "The 1.0
 schema" above. Leaving it null preserves existing grants.
 
-Membership comparisons now use UTC. If an existing database stored
-`user_group_user.expires_at` as local wall time, interpret those non-null
-values in their original time zone and convert them to UTC before upgrading.
-New writes must convert both membership timestamps to UTC before saving them.
+Package timestamps use UTC. If a populated database stored principal or
+membership dates as local wall time, convert them from their original time
+zone before deploying the new reader. Direct SQL writes must supply UTC.
 
 The group-table create migration also includes the identity-provider
 columns. This is schema only: nothing reads them before 1.0.
 
-- `user_groups.source`: string(16), nullable.
+- `user_groups.source`: string(96), nullable.
 - `user_groups.external_id`: string, nullable, with a NO PAD binary
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`)
   so `'abc'` and `'abc '` stay distinct as on SQLite and PostgreSQL.
 - The unique index `user_groups_organisation_source_external_unique` on
   (`organisation_key`, `source`, `external_id`, `deletion_key`) (see "The 1.0
   schema").
-- `user_group_user.source`: string(16), nullable.
+- `user_group_user.source`: string(96), nullable.
 - `user_group_user.granted_by`: nullable, indexed, foreign key to the users
   table with `ON DELETE SET NULL`.
 

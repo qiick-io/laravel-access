@@ -10,6 +10,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -21,6 +22,7 @@ use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
+use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -133,6 +135,10 @@ final class EffectivePermissionResolver
     {
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
+
+        if ($identifier === null) {
+            return false;
+        }
 
         if (isset($this->superAdminVerdicts[$principalType][$identifier][$user::class])) {
             return $this->superAdminVerdicts[$principalType][$identifier][$user::class];
@@ -271,10 +277,12 @@ final class EffectivePermissionResolver
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
-        unset(
-            $this->cache[$principalType][$identifier],
-            $this->superAdminVerdicts[$principalType][$identifier],
-        );
+        if ($identifier !== null) {
+            unset(
+                $this->cache[$principalType][$identifier],
+                $this->superAdminVerdicts[$principalType][$identifier],
+            );
+        }
 
         $this->unsetRelations($user, 'roles', 'permissions', 'groups');
     }
@@ -291,6 +299,10 @@ final class EffectivePermissionResolver
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
+        if ($identifier === null) {
+            return 0;
+        }
+
         return array_sum(array_map(count(...), $this->cache[$principalType][$identifier] ?? []))
             + count($this->superAdminVerdicts[$principalType][$identifier] ?? []);
     }
@@ -304,7 +316,7 @@ final class EffectivePermissionResolver
         $identifier = $this->identifierKey($user);
         $teamKey = $this->teamKey();
 
-        if (isset($this->cache[$principalType][$identifier][$user::class][$teamKey])) {
+        if ($identifier !== null && isset($this->cache[$principalType][$identifier][$user::class][$teamKey])) {
             return $this->cache[$principalType][$identifier][$user::class][$teamKey];
         }
 
@@ -337,12 +349,18 @@ final class EffectivePermissionResolver
             $roleNames[] = $this->roleCatalog->superAdminRoleName();
         }
 
-        return $this->cache[$principalType][$identifier][$user::class][$teamKey] = [
+        $result = [
             'permissions' => $isSuperAdmin ? $this->vocabulary->all() : $assignedPermissions,
             'assigned_permissions' => $assignedPermissions,
             'role_names' => $this->uniqueSortedStrings($roleNames),
             'role_ids' => $roleIds,
         ];
+
+        if ($identifier !== null) {
+            $this->cache[$principalType][$identifier][$user::class][$teamKey] = $result;
+        }
+
+        return $result;
     }
 
     /**
@@ -356,6 +374,15 @@ final class EffectivePermissionResolver
     public function holdsSuperAdminRole(Authenticatable $user): bool
     {
         return in_array($this->roleCatalog->superAdminRoleName(), $this->globalRoleNamesIgnoringTeamFilter($user), true);
+    }
+
+    /** @internal Erasure can be enabled without the package's role or group tables. */
+    public function holdsErasableSuperAdminRole(Authenticatable $user, bool $hasDirectGrants, bool $hasGroupGrants): bool
+    {
+        $role = $this->roleCatalog->superAdminRoleName();
+
+        return ($hasDirectGrants && in_array($role, $this->directGlobalRoleNamesIgnoringTeamFilter($user), true))
+            || ($hasGroupGrants && in_array($role, $this->roleNamesForIds($this->groupRoles->instanceRoleIdsFor($user), isGlobalOnly: true), true));
     }
 
     /**
@@ -404,6 +431,50 @@ final class EffectivePermissionResolver
         if ($this->groupRoles instanceof GroupRoleWriteSourceContract) {
             $this->groupRoles->lockMembershipsOf($user);
         }
+    }
+
+    /**
+     * Restrict native lookups to possible holders before loading and locking users.
+     * Product group sources may store assignments elsewhere and need a full sweep.
+     * The final verdict still checks exact role names, exclusivity and live windows.
+     *
+     * @param  Builder<Model>  $users
+     * @return Builder<Model>
+     *
+     * @internal
+     */
+    public function superAdminCandidates(Builder $users): Builder
+    {
+        if (! $this->groupRoles instanceof EloquentGroupRoleSource) {
+            return $users;
+        }
+
+        $user = $users->getModel();
+
+        if (! $user instanceof Authenticatable || $user->getKeyType() !== 'int') {
+            return $users;
+        }
+
+        $roles = $this->rolesRelationInEveryTeam($user);
+        $connection = $user->getConnection();
+
+        if (! $roles instanceof MorphToMany || $roles->getRelated()->getConnection() !== $connection) {
+            return $users;
+        }
+
+        $role = $roles->getRelated();
+        $possibleRoles = $connection->table($role->getTable())->where('name', $this->roleCatalog->superAdminRoleName());
+
+        if ($this->registrar->teams) {
+            $possibleRoles->whereNull($this->registrar->teamsKey);
+        }
+
+        $roleKeys = $possibleRoles->lockForUpdate()->pluck($role->getKeyName());
+        $direct = $connection->table($roles->getTable())->where($roles->getMorphType(), $user->getMorphClass())
+            ->whereIn($roles->getRelatedPivotKeyName(), $roleKeys)->lockForUpdate()->pluck($roles->getForeignPivotKeyName());
+        $groupMembers = $this->groupRoles->possibleInstanceHolders($user, array_values($roleKeys->all()));
+
+        return $users->whereIntegerInRaw($user->getQualifiedKeyName(), [...$direct->all(), ...$groupMembers]);
     }
 
     /**
@@ -593,7 +664,7 @@ final class EffectivePermissionResolver
         return $user::class;
     }
 
-    private function identifierKey(Authenticatable $user): string
+    private function identifierKey(Authenticatable $user): ?string
     {
         $identifier = $user->getAuthIdentifier();
 
@@ -601,7 +672,7 @@ final class EffectivePermissionResolver
             return (string) $identifier;
         }
 
-        return 'unknown';
+        return null;
     }
 
     /**

@@ -2,15 +2,20 @@
 
 The package owns and migrates `user_groups`, `user_group_user`,
 `user_group_role` and `principals` (see `docs/public-api.md`,
-Migrations). It never creates or edits Spatie's tables: Spatie's migration is
-published into each product and becomes the product's own file. This page is
-the normative shape of those product-owned tables. Products assert it with `Testing\AssertsRolesSchema`
+Migrations). Each product owns its published Spatie migration. The optional
+resource grants migration adds and backfills `roles.public_id` for legacy roles.
+Products assert their Spatie schema with `Testing\AssertsRolesSchema`
 (the `roles` columns) and `Testing\AssertsSpatieTeamSchema` (the team
 columns, A3).
 
-Timestamps are stored in UTC. Future-dated columns are `dateTime`; the
-package's own tables use `dateTime` for every date (see `docs/public-api.md`,
-Tables).
+The package stores and compares every managed timestamp as UTC `dateTime`,
+independently of `app.timezone`. Package model and group membership writes
+normalize input instants to UTC. Direct SQL writes must supply UTC values.
+The managed user foreign keys require a bigint users primary key.
+
+Provisioning `source` columns on `user_groups`, `user_group_user`, `principals`
+and resource grants use 96 characters with case-exact comparisons. Match
+organisations by immutable UUID.
 
 ## `roles`
 

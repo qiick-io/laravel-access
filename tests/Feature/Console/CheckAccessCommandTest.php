@@ -41,7 +41,8 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    foreach (['user_group_role', 'user_group_user', 'user_groups', 'principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'access_locks', 'migrations'] as $table) {
+    foreach (['resource_grant_terms', 'resource_grants', 'resource_grant_epochs', 'resource_grant_source_slots', 'resource_grant_registry',
+        'user_group_role', 'user_group_user', 'user_groups', 'principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'access_locks', 'migrations'] as $table) {
         Schema::dropIfExists($table);
     }
 });
@@ -51,6 +52,37 @@ it('passes on a configured and migrated install (F2)', function (): void {
         ->expectsOutputToContain('configuration, bindings and tables are ready')
         ->assertSuccessful();
 })->group('engines');
+
+it('detects stale provisioning and digest columns in the installed schema', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    (require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php')->up();
+    $driver = DB::connection()->getDriverName();
+    $columnType = static fn (int $length): string => match ($driver) {
+        'sqlite' => 'varchar',
+        'pgsql' => "character varying({$length})",
+        default => "varchar({$length})",
+    };
+
+    $schema = app(AccessSchemaService::class);
+    expect($schema->problems(DB::connection()->getSchemaBuilder(), true))->toBe([]);
+
+    foreach (['user_groups' => 'source', 'user_group_user' => 'source', 'principals' => 'source',
+        'resource_grants' => 'predicate_digest', 'resource_grant_epochs' => 'subject_key'] as $table => $column) {
+        Schema::table($table, static function (Blueprint $blueprint) use ($column, $driver): void {
+            // SQLite ignores varchar widths, so its drift is a different declared type.
+            $definition = $driver === 'sqlite' ? $blueprint->text($column) : $blueprint->string($column, $column === 'source' ? 16 : 64);
+            $definition->nullable($column === 'source')->change();
+        });
+    }
+
+    $this->artisan('access:check')
+        ->expectsOutput('Column [user_groups.source] must have type ['.$columnType(96).'].')
+        ->expectsOutput('Column [user_group_user.source] must have type ['.$columnType(96).'].')
+        ->expectsOutput('Column [principals.source] must have type ['.$columnType(96).'].')
+        ->expectsOutput('Column [resource_grants.predicate_digest] must have type ['.$columnType(512).'].')
+        ->expectsOutput('Column [resource_grant_epochs.subject_key] must have type ['.$columnType(512).'].')
+        ->assertFailed();
+})->group('engines', 'schema-validation');
 
 it('accepts a required lookup at the start of a composite index', function (): void {
     Schema::table('user_group_user', static function (Blueprint $table): void {

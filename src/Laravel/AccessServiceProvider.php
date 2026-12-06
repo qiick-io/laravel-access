@@ -24,6 +24,7 @@ use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
@@ -34,7 +35,6 @@ use Qiick\Access\GateBefore;
 use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\NoPrincipalNarrowingService;
-use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Principals\UserDeletionGuard;
 use Qiick\Access\SuperAdminGuard;
 use RuntimeException;
@@ -173,7 +173,7 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $this->app->bindIf(PrincipalNarrowingContract::class, NoPrincipalNarrowingService::class);
 
-        $this->app->singleton(PrincipalDirectory::class, function (Application $app): PrincipalDirectory {
+        $this->app->singleton(PrincipalDirectoryContract::class, function (Application $app): PrincipalDirectoryContract {
             return new EloquentPrincipalDirectory(
                 $app->make(DatabaseManager::class),
                 $app->make('events'),

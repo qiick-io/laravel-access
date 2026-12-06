@@ -16,6 +16,12 @@ use Qiick\Access\Data\ResourceTypeData;
  */
 final class ResourceGrantTermsService
 {
+    /** Version 1 hashes the exact canonical JSON bytes. */
+    public static function digest(string $canonical): string
+    {
+        return 'sha256:v1:'.hash('sha256', $canonical);
+    }
+
     /** @param array<string, mixed> $envelope
      * @return array{canonical: string, terms: list<array<string, scalar|null>>}
      */

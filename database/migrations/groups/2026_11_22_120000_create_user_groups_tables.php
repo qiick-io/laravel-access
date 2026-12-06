@@ -65,6 +65,8 @@ return new class extends Migration
         $caseExactCollation = match (true) {
             // isMaria() reads the server, also behind the mysql driver.
             $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            $connection->getDriverName() === 'pgsql' => 'C',
+            $connection->getDriverName() === 'sqlite' => 'BINARY',
             default => null,
         };
 
@@ -76,7 +78,7 @@ return new class extends Migration
             $table->json('metadata')->nullable();
             $table->uuid('organisation_id')->nullable()->index();
             $table->boolean('is_instance')->default(false);
-            $table->string('source', 16)->nullable();
+            $table->string('source', 96)->collation($caseExactCollation)->nullable();
             $table->uuid('source_connection_public_id')->nullable();
             $table->string('external_id')->nullable()->collation($caseExactCollation);
             $table->datetimes();
@@ -92,12 +94,12 @@ return new class extends Migration
         // is_instance only with a NULL organisation (AC17 / C75).
         AccessSchema::ensureConstraints();
 
-        Schema::create('user_group_user', function (Blueprint $table) use ($usersTable): void {
+        Schema::create('user_group_user', function (Blueprint $table) use ($usersTable, $caseExactCollation): void {
             $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
             $table->foreignId('user_id')->constrained($usersTable)->cascadeOnDelete();
             $table->dateTime('starts_at')->nullable();
             $table->dateTime('expires_at')->nullable()->index();
-            $table->string('source', 16)->nullable();
+            $table->string('source', 96)->collation($caseExactCollation)->nullable();
             $table->foreignId('granted_by')->nullable()->index()->constrained($usersTable)->nullOnDelete();
             $table->datetimes();
 

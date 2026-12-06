@@ -9,6 +9,7 @@ use DateTimeZone;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Qiick\Access\Data\ResourceGrantData;
 use Qiick\Access\Data\ResourceGrantInventoryData;
 use Qiick\Access\Data\ResourceScopeData;
@@ -30,7 +31,7 @@ final readonly class ResourceGrantInventoryService
     /** Look up a retained grant by its public UUID in one exact boundary. */
     public function find(string $publicId, string $organisationId): ?ResourceGrantInventoryData
     {
-        $grant = $this->grants($organisationId)->where('public_id', $publicId)->first();
+        $grant = $this->grants($organisationId)->where('resource_grants.public_id', $publicId)->first();
 
         return $grant === null ? null : self::snapshot($grant);
     }
@@ -44,10 +45,10 @@ final readonly class ResourceGrantInventoryService
      */
     public function forSource(string $organisationId, string $source, ?array $sourcePublicIds = null): Collection
     {
-        $grants = $this->grants($organisationId)->where('source', $source);
+        $grants = $this->grants($organisationId)->where('resource_grants.source', $source);
 
         if ($sourcePublicIds !== null) {
-            $grants->whereIn('source_public_id', $sourcePublicIds);
+            $grants->whereIn('resource_grants.source_public_id', $sourcePublicIds);
         }
 
         return $grants->get()->map(self::snapshot(...));
@@ -56,13 +57,23 @@ final readonly class ResourceGrantInventoryService
     /**
      * Read retained grants for the named subjects in one exact boundary, in issuance order.
      *
-     * @param  list<int|string>  $subjects
+     * @param  list<string>  $subjects
      * @return Collection<int, ResourceGrantInventoryData>
      */
     public function forSubjects(string $organisationId, GrantSubjectEnum $subjectKind, array $subjects): Collection
     {
-        return $this->grants($organisationId)->where('subject_kind', $subjectKind->value)
-            ->whereIn($subjectKind->column(), $subjects)->get()->map(self::snapshot(...));
+        if ($subjectKind !== GrantSubjectEnum::Audience) {
+            $subjects = array_filter($subjects, static fn (string $subject): bool => Str::isUuid($subject) && strtolower($subject) === $subject);
+        }
+
+        $column = match ($subjectKind) {
+            GrantSubjectEnum::Group => 'grant_group.public_id',
+            GrantSubjectEnum::Role => 'grant_role.public_id',
+            default => 'resource_grants.'.$subjectKind->column(),
+        };
+
+        return $this->grants($organisationId)->where('resource_grants.subject_kind', $subjectKind->value)
+            ->whereIn($column, $subjects)->get()->map(self::snapshot(...));
     }
 
     /**
@@ -92,20 +103,25 @@ final readonly class ResourceGrantInventoryService
 
     private function grants(string $organisationId): Builder
     {
+        $roles = config()->string('permission.table_names.roles', 'roles');
+
         return $this->database->connection()->table('resource_grants')->useWritePdo()
-            ->where('organisation_id', $organisationId === self::INSTANCE_BOUNDARY ? null : $organisationId)
-            ->orderBy('id');
+            ->leftJoin('user_groups as grant_group', 'grant_group.id', '=', 'resource_grants.user_group_id')
+            ->leftJoin($roles.' as grant_role', 'grant_role.id', '=', 'resource_grants.role_id')
+            ->select('resource_grants.*', 'grant_group.public_id as group_public_id', 'grant_role.public_id as role_public_id')
+            ->where('resource_grants.organisation_id', $organisationId === self::INSTANCE_BOUNDARY ? null : $organisationId)
+            ->orderBy('resource_grants.id');
     }
 
     /** @param stdClass $row A grant maintained by the package writer and schema constraints. */
     private static function snapshot(stdClass $row): ResourceGrantInventoryData
     {
-        /** @var stdClass&object{public_id: string, subject_kind: string, principal_id: string|null, user_group_id: int|null, role_id: int|null, audience: string|null, organisation_id: string|null, resource_type: string, scope_kind: string, scope_public_id: string|null, action_key: string, action_kind: string, action_version: int, effect: string, constraints: string, starts_at: string|null, expires_at: string|null, source: string, source_public_id: string|null, source_slot: int|null, source_revision: int|null, metadata: string|null, revoked_at: string|null, revocation_reason: string|null} $row */
+        /** @var stdClass&object{public_id: string, subject_kind: string, principal_id: string|null, group_public_id: string|null, role_public_id: string|null, audience: string|null, organisation_id: string|null, resource_type: string, scope_kind: string, scope_public_id: string|null, action_key: string, action_kind: string, action_version: int, effect: string, constraints: string, starts_at: string|null, expires_at: string|null, source: string, source_public_id: string|null, source_slot: int|null, source_revision: int|null, metadata: string|null, revoked_at: string|null, revocation_reason: string|null} $row */
         $kind = GrantSubjectEnum::from($row->subject_kind);
         $subject = match ($kind) {
             GrantSubjectEnum::Principal => $row->principal_id,
-            GrantSubjectEnum::Group => (int) $row->user_group_id,
-            GrantSubjectEnum::Role => (int) $row->role_id,
+            GrantSubjectEnum::Group => $row->group_public_id,
+            GrantSubjectEnum::Role => $row->role_public_id,
             GrantSubjectEnum::Audience => $row->audience,
         } ?? throw new UnexpectedValueException('The retained resource grant has no subject.');
         /** @var array<string, mixed> $constraints */

@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Store and compare package timestamps in UTC under any application timezone.
+- Refuse account erasure that would remove the last active super-admin. Native
+  recounts load possible holders instead of the full active user set.
+- Preserve the shared Spatie permission cache across queue and team boundaries.
 - Fence all grant-row inventory reads to an explicit boundary and allow a
   credential ceiling with only revoked arms to receive a rebind.
 - The shared group model guards provisioning and boundary fields in product
@@ -41,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** Resolve `Qiick\Access\Contracts\PrincipalDirectoryContract`
+  in place of `Qiick\Access\Principals\PrincipalDirectory`. Grant DTOs and
+  governance snapshots expose public IDs for group and role subjects.
+- The pre-RC create migrations widen provisioning sources and version-tag both
+  stored resource digests. Rebuild disposable beta databases with the updated
+  create migrations and run `access:check`. See [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta).
 - **Breaking:** `ResourceRoleDelegationContract::assertPrincipalActivation()`
   receives the existing principal's public UUID on reactivation and `null`
   on first creation. Update product adapters with the package upgrade.
@@ -80,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Breaking:** nothing deprecated ships in 1.0. `PrincipalDirectory::eraseUser()`
+- **Breaking:** nothing deprecated ships in 1.0. `PrincipalDirectoryContract::eraseUser()`
   is removed (users are deleted through the product's erasure orchestrator,
   which runs `AccessEraser`), and so is the externa compatibility gate:
   `Contracts\LegacyGateBeforeContract` and the config keys

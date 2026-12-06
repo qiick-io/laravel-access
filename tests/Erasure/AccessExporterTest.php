@@ -5,9 +5,9 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Erasure\AccessEraser;
 use Qiick\Access\Export\AccessExporter;
-use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -24,7 +24,7 @@ function seedExportSubject(): array
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $other = SpatieUser::query()->create(['email' => 'other@example.test']);
     $organisationId = (string) Str::uuid();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $member = $directory->forMember($user, $organisationId);
     $owned = $directory->createService('agent', $organisationId, 'Subject agent', $member, metadata: ['purpose' => 'reports']);
     DB::table('principals')->where('id', $owned->id)->update([
@@ -145,7 +145,7 @@ it('writes nothing while it exports', function (): void {
 
 it('keeps to the organisation scope the eraser honours', function (): void {
     ['user' => $user, 'organisationId' => $organisationId, 'principalIds' => $principalIds] = seedExportSubject();
-    $otherOrganisationPrincipal = app(PrincipalDirectory::class)->forMember($user, (string) Str::uuid());
+    $otherOrganisationPrincipal = app(PrincipalDirectoryContract::class)->forMember($user, (string) Str::uuid());
 
     $export = app(AccessExporter::class)->export((string) $user->getKey(), (string) Str::uuid(), organisationId: strtoupper($organisationId));
     $exportedPrincipalIds = array_column($export['principals']['rows'], 'id');
@@ -198,7 +198,7 @@ it('refuses the inputs the eraser refuses, naming the export', function (array $
 
 it('never treats a supplied public id as the person\'s principal', function (): void {
     ['user' => $user, 'other' => $other, 'organisationId' => $organisationId, 'principalIds' => $principalIds] = seedExportSubject();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $othersMember = $directory->forMember($other, $organisationId);
     $othersAgent = $directory->createService('agent', $organisationId, 'Other person\'s agent', $othersMember, metadata: ['note' => 'private to the other person']);
 
@@ -215,7 +215,7 @@ it('never treats a supplied public id as the person\'s principal', function (): 
 it('exports a record the person authored about another user as a reference only', function (): void {
     $this->travelTo(new DateTimeImmutable('2026-11-30T10:00:00Z'));
     ['user' => $user, 'other' => $other, 'organisationId' => $organisationId] = seedExportSubject();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     // The person creates an agent that belongs to another user.
     $othersAgent = $directory->createService('agent', $organisationId, 'Other person\'s agent', $directory->forMember($other, $organisationId), $user, ['owner_note' => 'private to the other person']);
 
@@ -237,7 +237,7 @@ it('exports a record the person authored about another user as a reference only'
 it('reports each of the person\'s principals once, even when one owns or created another', function (): void {
     ['user' => $user, 'organisationId' => $organisationId, 'principalIds' => $principalIds] = seedExportSubject();
     // A second membership the person's first principal also owns and created.
-    $second = app(PrincipalDirectory::class)->forMember($user, (string) Str::uuid());
+    $second = app(PrincipalDirectoryContract::class)->forMember($user, (string) Str::uuid());
     DB::table('principals')->where('id', $second->id)->update(['owner_principal_id' => $principalIds['member'], 'created_by' => $user->getKey(), 'created_at' => null]);
 
     $rows = collect(app(AccessExporter::class)->export((string) $user->getKey(), (string) Str::uuid())['principals']['rows']);

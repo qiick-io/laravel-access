@@ -31,6 +31,7 @@ interface ResourceGrantGovernanceContract
      * writes. An exception rolls back the complete operation.
      * Grant `create` and `revoke` run after the row change. `prune`, `erase`
      * and `group-grant-removal` run before deletion. Use the supplied connection.
+     * Snapshot subjects and user attribution use public identifiers.
      *
      * @param  array<array-key, mixed>|null  $before
      * @param  array<array-key, mixed>|null  $after

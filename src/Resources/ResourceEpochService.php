@@ -27,10 +27,10 @@ final class ResourceEpochService
         $this->primaries = new WeakMap;
     }
 
-    /** Generate a stable key without retaining an unhashed user identifier. */
+    /** Version the partition key independently of the grant row format. */
     public static function subject(string $kind, int|string $identity): string
     {
-        return hash('sha256', sprintf('%s:%s', $kind, $identity));
+        return 'sha256:v1:'.hash('sha256', sprintf('%s:%s', $kind, $identity));
     }
 
     /** Call under the Access write mutex and inside the domain transaction. */

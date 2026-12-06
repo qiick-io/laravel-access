@@ -14,19 +14,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Events\PrincipalCreatedEvent;
 use Qiick\Access\Events\PrincipalDeactivatedEvent;
 use Qiick\Access\Principals\Principal;
-use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Principals\UserDeletionGuard;
 use Qiick\Access\Principals\UserHasPrincipalsException;
 use Qiick\Access\Tests\Support\SpatieUser;
 
 /*
- * PrincipalDirectory on the configured engine, with the
+ * PrincipalDirectoryContract on the configured engine, with the
  * principal security cases of the checklist.
  */
 
@@ -39,7 +39,7 @@ function migratePrincipals(bool $isOrganisationRequired = false, array $instance
     config()->set('access.principals.instance_types', $instanceTypes);
 
     (require dirname(__DIR__, 3).'/database/migrations/principals/2026_11_24_100000_create_principals_table.php')->up();
-    app()->forgetInstance(PrincipalDirectory::class);
+    app()->forgetInstance(PrincipalDirectoryContract::class);
 }
 
 beforeEach(function (): void {
@@ -72,9 +72,9 @@ class ErasableUser extends User
     public $timestamps = false;
 }
 
-function directory(): PrincipalDirectory
+function directory(): PrincipalDirectoryContract
 {
-    return app(PrincipalDirectory::class);
+    return app(PrincipalDirectoryContract::class);
 }
 
 function member(int $id = 1): SpatieUser
@@ -267,7 +267,7 @@ function raceInChildProcesses(int $workers, Closure $work): array
 
         if ($childPid === 0) {
             try {
-                app()->forgetInstance(PrincipalDirectory::class);
+                app()->forgetInstance(PrincipalDirectoryContract::class);
                 // MariaDB checks its server version before the first query can
                 // reconnect the inherited, disconnected connection.
                 DB::reconnect()->getPdo();
@@ -887,7 +887,7 @@ function migratePrincipalsOnSideConnection(): void
     }
 
     config()->set('access.principals.model', PrincipalOnSideConnection::class);
-    app()->forgetInstance(PrincipalDirectory::class);
+    app()->forgetInstance(PrincipalDirectoryContract::class);
 }
 
 it('fails closed on an invalid principal model and ignores a non-Eloquent users model', function (): void {

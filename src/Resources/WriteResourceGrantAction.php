@@ -96,7 +96,7 @@ final readonly class WriteResourceGrantAction
     {
         $createdBy = $this->delegation->authorize($grant->organisationId, 'create', $isProvisioning);
         $resource = $this->registry->find($grant->resourceType);
-        $this->validate($database, $grant, $resource === null);
+        $subjectKey = $this->validate($database, $grant, $resource === null);
 
         if (! $isProvisioning) {
             $this->delegation->assertGrant($database, $grant, $createdBy);
@@ -126,7 +126,7 @@ final readonly class WriteResourceGrantAction
             'public_id' => $publicId,
             'organisation_id' => $grant->organisationId,
             'subject_kind' => $grant->subjectKind->value,
-            $grant->subjectKind->column() => $grant->subject,
+            $grant->subjectKind->column() => $subjectKey,
             'resource_type' => $grant->resourceType,
             'scope_kind' => $grant->scope->kind,
             'scope_public_id' => $grant->scope->publicId,
@@ -137,7 +137,7 @@ final readonly class WriteResourceGrantAction
             'schema_version' => 1,
             'constraints' => $encoded['canonical'],
             'term_count' => count($encoded['terms']),
-            'predicate_digest' => hash('sha256', $encoded['canonical']),
+            'predicate_digest' => ResourceGrantTermsService::digest($encoded['canonical']),
             'starts_at' => self::instant($grant->startsAt),
             'expires_at' => self::instant($grant->expiresAt),
             'source' => $grant->source,
@@ -159,8 +159,8 @@ final readonly class WriteResourceGrantAction
             $slot->update(['highest_applied_revision' => $grant->sourceRevision]);
         }
 
-        ResourceEpochService::advance($database, $grant->organisationId, $grant->subjectKind->value, $grant->subject);
-        $this->governance->record($database, 'create', null, [...$row, 'is_provisioning' => $isProvisioning]);
+        ResourceEpochService::advance($database, $grant->organisationId, $grant->subjectKind->value, $subjectKey);
+        $this->governance->record($database, 'create', null, ResourceGrantSnapshotService::governance($database, [...$row, 'is_provisioning' => $isProvisioning]));
         $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantCreatedEvent($publicId, $grant->organisationId, $grant->resourceType, $grant->actionKey)));
 
         return $publicId;
@@ -196,7 +196,8 @@ final readonly class WriteResourceGrantAction
         $changes = ['revoked_at' => $instant, 'revoked_by' => $revokedBy, 'revocation_reason' => $reason, 'updated_at' => $instant];
         $query->update($changes);
         ResourceEpochService::advance($database, $organisationId, $kind->value, $subject);
-        $this->governance->record($database, 'revoke', (array) $current, [...(array) $current, ...$changes]);
+        $this->governance->record($database, 'revoke', ResourceGrantSnapshotService::governance($database, (array) $current),
+            ResourceGrantSnapshotService::governance($database, [...(array) $current, ...$changes]));
         $database->afterCommit(fn () => $this->events->dispatch(new ResourceGrantRevokedEvent($publicId, $organisationId, $resourceType, $action, $reason)));
 
         return true;
@@ -215,7 +216,7 @@ final readonly class WriteResourceGrantAction
         return $slots->where($key);
     }
 
-    private function validate(Connection $database, ResourceGrantData $grant, bool $isReserved): void
+    private function validate(Connection $database, ResourceGrantData $grant, bool $isReserved): int|string
     {
         if ($grant->effect !== GrantEffectEnum::Allow
             || ($grant->startsAt !== null && $grant->expiresAt !== null && $grant->startsAt >= $grant->expiresAt)
@@ -224,15 +225,15 @@ final readonly class WriteResourceGrantAction
         }
 
         $this->validateSource($grant);
-        $subject = $this->validateSubject($database, $grant);
+        [$subjectKey, $principalType] = $this->validateSubject($database, $grant);
 
         if ($isReserved) {
             if ($grant->resourceType !== ResourceRegistryService::OWNER_EQUIVALENT || $grant->actionKey !== ResourceRegistryService::FOLLOW_OWNER
-                || $grant->bundleVersion !== null || $grant->scope->kind !== 'boundary' || $grant->constraints !== [] || $subject !== 'ceiling') {
+                || $grant->bundleVersion !== null || $grant->scope->kind !== 'boundary' || $grant->constraints !== [] || $principalType !== 'ceiling') {
                 throw new InvalidArgumentException('Invalid reserved owner-equivalent grant.');
             }
 
-            return;
+            return $subjectKey;
         }
 
         $resource = $this->registry->find($grant->resourceType);
@@ -245,11 +246,13 @@ final readonly class WriteResourceGrantAction
         }
 
         if (str_contains(json_encode($grant->constraints, JSON_THROW_ON_ERROR), '"access.role-binding"')
-            && ($subject !== 'ceiling' || ! array_key_exists('access.role-binding', $grant->constraints))) {
+            && ($principalType !== 'ceiling' || ! array_key_exists('access.role-binding', $grant->constraints))) {
             throw new InvalidArgumentException('Role binding is valid only on a ceiling grant.');
         }
 
         $this->validateScope($database, $resource, $grant);
+
+        return $subjectKey;
     }
 
     private function validateScope(Connection $database, ResourceTypeData $resource, ResourceGrantData $grant): void
@@ -321,34 +324,45 @@ final readonly class WriteResourceGrantAction
         }
     }
 
-    private function validateSubject(Connection $database, ResourceGrantData $grant): ?string
+    /** @return array{int|string, ?string} */
+    private function validateSubject(Connection $database, ResourceGrantData $grant): array
     {
         return match ($grant->subjectKind) {
-            GrantSubjectEnum::Principal => $this->principalType($database, $grant),
-            GrantSubjectEnum::Group => is_int($grant->subject) && $database->table('user_groups')->where('id', $grant->subject)
-                ->where('organisation_id', $grant->organisationId)->whereNull('deleted_at')->exists() ? null : throw new InvalidArgumentException('Invalid grant group.'),
-            GrantSubjectEnum::Role => is_int($grant->subject) && $this->hasRole($database, $grant) ? null : throw new InvalidArgumentException('Invalid grant role.'),
-            GrantSubjectEnum::Audience => is_string($grant->subject) && in_array($grant->subject, $this->registry->audiences, true) ? null : throw new InvalidArgumentException('Invalid grant audience.'),
+            GrantSubjectEnum::Principal => [$grant->subject, $this->principalType($database, $grant)],
+            GrantSubjectEnum::Group, GrantSubjectEnum::Role => [$this->resolveRoleOrGroup($database, $grant), null],
+            GrantSubjectEnum::Audience => in_array($grant->subject, $this->registry->audiences, true)
+                ? [$grant->subject, null] : throw new InvalidArgumentException('Invalid grant audience.'),
         };
     }
 
-    private function hasRole(Connection $database, ResourceGrantData $grant): bool
+    private function resolveRoleOrGroup(Connection $database, ResourceGrantData $grant): int|string
     {
-        $roles = $database->table(config()->string('permission.table_names.roles', 'roles'))->where('id', $grant->subject);
+        $table = ResourceGrantSnapshotService::subjectTable($grant->subjectKind);
+        $kind = $grant->subjectKind->value;
 
-        if (config('permission.teams') === true) {
+        if ($table === null || ! self::isUuid($grant->subject)) {
+            throw new InvalidArgumentException("Invalid grant {$kind}.");
+        }
+
+        $subjects = $database->table($table)->where('public_id', $grant->subject);
+
+        if ($grant->subjectKind === GrantSubjectEnum::Group) {
+            $subjects->where('organisation_id', $grant->organisationId)->whereNull('deleted_at');
+        } elseif (config('permission.teams') === true) {
             $team = config()->string('permission.column_names.team_foreign_key', 'team_id');
-            $roles->where(function (Builder $scoped) use ($team, $grant): void {
+            $subjects->where(function (Builder $scoped) use ($team, $grant): void {
                 $scoped->whereNull($team)->orWhere($team, $grant->organisationId);
             });
         }
 
-        return $roles->exists();
+        $key = $subjects->value('id');
+
+        return is_int($key) || is_string($key) ? $key : throw new InvalidArgumentException("Invalid grant {$kind}.");
     }
 
     private function principalType(Connection $database, ResourceGrantData $grant): string
     {
-        $type = is_string($grant->subject) && self::isUuid($grant->subject)
+        $type = self::isUuid($grant->subject)
             ? $database->table('principals')->where('id', $grant->subject)->where('organisation_id', $grant->organisationId)->whereNull('deactivated_at')->value('type')
             : null;
 

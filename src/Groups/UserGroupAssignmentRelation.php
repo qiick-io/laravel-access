@@ -24,6 +24,41 @@ use LogicException;
  */
 final class UserGroupAssignmentRelation extends BelongsToMany
 {
+    /** @param array<array-key, mixed> $record
+     * @return array<array-key, mixed>
+     */
+    protected function addTimestampsToAttachment(array $record, $exists = false): array
+    {
+        $fresh = now('UTC')->format($this->getParent()->getDateFormat());
+
+        if (! $exists && $this->hasPivotColumn($this->createdAt())) {
+            $record[$this->createdAt()] = $fresh;
+        }
+
+        if ($this->hasPivotColumn($this->updatedAt())) {
+            $record[$this->updatedAt()] = $fresh;
+        }
+
+        return $record;
+    }
+
+    /** @param array<array-key, mixed> $attributes
+     * @return array<array-key, mixed>
+     */
+    protected function castAttributes($attributes): array
+    {
+        // The bulk pivot path bypasses Eloquent date casts. Use the same
+        // format as the guarded pivot for dates supplied on that path.
+        $dateColumns = array_flip(['starts_at', 'expires_at', $this->createdAt(), $this->updatedAt()]);
+
+        foreach (array_intersect_key($attributes, $dateColumns) as $column => $value) {
+            $attributes[$column] = (new UserGroupAssignmentPivot)
+                ->setDateFormat($this->getParent()->getDateFormat())->fromDateTime($value);
+        }
+
+        return parent::castAttributes($attributes);
+    }
+
     /** Protect direct saves of team-scoped role pivots even without resource grants. */
     public function withGuardedPivot(): static
     {

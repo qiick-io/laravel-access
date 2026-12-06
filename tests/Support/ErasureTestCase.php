@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Tests\Support;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Spatie\Permission\PermissionRegistrar;
 
 /** Uses the real package and grant schema, with no enclosing test transaction. */
@@ -32,6 +34,14 @@ abstract class ErasureTestCase extends PackageTestCase
         $registrar->teams = true;
         $registrar->teamsKey = 'organisation_id';
         $registrar->forgetCachedPermissions();
+
+        app()->instance(ActiveUsersContract::class, new class implements ActiveUsersContract
+        {
+            public function query(): Builder
+            {
+                return SpatieUser::query();
+            }
+        });
     }
 
     protected function tearDown(): void

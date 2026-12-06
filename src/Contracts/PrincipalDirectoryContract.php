@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Principals;
+namespace Qiick\Access\Contracts;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Qiick\Access\Enums\DeactivationReasonEnum;
+use Qiick\Access\Principals\Principal;
 
 /**
  * Creates, finds and deactivates principals. Products call it
@@ -14,7 +15,7 @@ use Qiick\Access\Enums\DeactivationReasonEnum;
  *
  * @api
  */
-interface PrincipalDirectory
+interface PrincipalDirectoryContract
 {
     /**
      * The user's principal in an organisation (null: instance level).

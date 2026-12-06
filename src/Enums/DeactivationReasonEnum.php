@@ -7,6 +7,8 @@ namespace Qiick\Access\Enums;
 /**
  * Why a principal was deactivated. `Erased` is a GDPR
  * tombstone: such a principal is never reactivated.
+ * Deploy readers for a new reason before writing it. Older casts refuse
+ * to hydrate an unrecognized reason.
  *
  * @api
  */

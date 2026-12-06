@@ -62,6 +62,8 @@ return new class extends Migration
         // NO PAD keeps both letter case and trailing spaces significant.
         $caseExactCollation = match (true) {
             $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            $connection->getDriverName() === 'pgsql' => 'C',
+            $connection->getDriverName() === 'sqlite' => 'BINARY',
             default => null,
         };
 
@@ -76,7 +78,7 @@ return new class extends Migration
             $table->dateTime('expires_at')->nullable()->index();
             $table->dateTime('deactivated_at')->nullable()->index();
             $table->string('deactivation_reason', 32)->nullable();
-            $table->string('source', 16)->nullable();
+            $table->string('source', 96)->collation($caseExactCollation)->nullable();
             $table->uuid('source_connection_public_id')->nullable();
             $table->string('external_id')->nullable()->collation($caseExactCollation);
             $table->json('metadata')->nullable();

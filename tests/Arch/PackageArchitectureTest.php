@@ -18,3 +18,8 @@ arch('src never imports Illuminate Foundation types')
 arch('src never imports the product App namespace')
     ->expect('Qiick\Access')
     ->not->toUse('App');
+
+arch('all package interfaces end with Contract')
+    ->expect('Qiick\Access')
+    ->interfaces()
+    ->toHaveSuffix('Contract');
