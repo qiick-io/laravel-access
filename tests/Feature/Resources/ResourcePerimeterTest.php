@@ -2069,6 +2069,28 @@ it('omits user attribution when a textual product identifier is not a UUID', fun
     expect($governance->snapshots[0]['after'])->toHaveKey('created_by_public_id', null);
 });
 
+it('filters malformed and noncanonical public subjects before binding a UUID query', function (): void {
+    $grantId = createPerimeterGrant();
+    $inventory = app(ResourceGrantInventoryService::class);
+    $malformed = 'principal-slug';
+    $noncanonical = strtoupper(PERIMETER_PERSON);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    try {
+        $grants = $inventory->forSubjects(PERIMETER_ORGANISATION, GrantSubjectEnum::Principal, [$malformed, $noncanonical, PERIMETER_PERSON]);
+        $bindings = collect(DB::getQueryLog())->pluck('bindings')->flatten()->all();
+
+        expect($grants->pluck('publicId')->all())->toBe([$grantId])
+            ->and($bindings)->toContain(PERIMETER_PERSON)
+            ->and($bindings)->not->toContain($malformed)
+            ->and($bindings)->not->toContain($noncanonical);
+    } finally {
+        DB::disableQueryLog();
+    }
+});
+
 it('verifies and rebinds credential ceiling arms inside the product transaction', function (): void {
     $destination = (string) Str::uuid7();
     DB::table('principals')->insert(['id' => $destination, 'organisation_id' => PERIMETER_ORGANISATION,

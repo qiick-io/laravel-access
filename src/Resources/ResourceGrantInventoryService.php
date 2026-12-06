@@ -67,9 +67,10 @@ final readonly class ResourceGrantInventoryService
         }
 
         $column = match ($subjectKind) {
+            GrantSubjectEnum::Principal => 'resource_grants.principal_id',
             GrantSubjectEnum::Group => 'grant_group.public_id',
             GrantSubjectEnum::Role => 'grant_role.public_id',
-            default => 'resource_grants.'.$subjectKind->column(),
+            GrantSubjectEnum::Audience => 'resource_grants.audience',
         };
 
         return $this->grants($organisationId)->where('resource_grants.subject_kind', $subjectKind->value)
