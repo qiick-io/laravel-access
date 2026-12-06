@@ -16,6 +16,7 @@ use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
+use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\SpatieUser;
@@ -83,6 +84,84 @@ it('detects stale provisioning and digest columns in the installed schema', func
         ->expectsOutput('Column [resource_grant_epochs.subject_key] must have type ['.$columnType(512).'].')
         ->assertFailed();
 })->group('engines', 'schema-validation');
+
+it('detects an effect column with the wrong storage type or width', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    (require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php')->up();
+    $driver = DB::connection()->getDriverName();
+
+    $this->artisan('access:check')->assertSuccessful();
+
+    Schema::table('resource_grants', static function (Blueprint $table) use ($driver): void {
+        if ($driver === 'sqlite') {
+            $table->text('effect')->change();
+        } else {
+            $table->string('effect', 4)->change();
+        }
+    });
+
+    $type = match ($driver) {
+        'sqlite' => 'varchar',
+        'pgsql' => 'character varying(96)',
+        default => 'varchar(96)',
+    };
+
+    $this->artisan('access:check')
+        ->expectsOutput("Column [resource_grants.effect] must have type [{$type}].")
+        ->assertFailed();
+})->group('engines', 'schema-validation');
+
+it('detects the beta SQLite grant trigger even when effect is declared varchar', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    (require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php')->up();
+
+    $this->artisan('access:check')->assertSuccessful();
+
+    DB::statement('DROP TRIGGER access_grant_row_shape_update');
+    DB::statement("CREATE TRIGGER access_grant_shape_update BEFORE UPDATE ON resource_grants
+        WHEN NEW.effect NOT IN ('allow', 'deny') BEGIN SELECT RAISE(ABORT, 'Invalid resource grant shape'); END");
+
+    $this->artisan('access:check')
+        ->expectsOutput('Missing trigger [access_grant_row_shape_update] on [resource_grants].')
+        ->expectsOutputToContain('For a disposable beta database, run php artisan migrate:fresh --seed.')
+        ->assertFailed();
+})->skip(fn () => DB::connection()->getDriverName() !== 'sqlite', 'SQLite does not distinguish an enum from a string in its column metadata.')
+    ->group('engines', 'schema-validation');
+
+it('reports unknown effects written directly to resource grants', function (): void {
+    config()->set('access.resource_grants.enabled', true);
+    (require dirname(__DIR__, 3).'/database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php')->up();
+    $instant = now('UTC');
+    $grant = [
+        'subject_kind' => 'audience',
+        'audience' => 'fixture.everyone',
+        'resource_type' => 'fixture.item',
+        'scope_kind' => 'boundary',
+        'action_kind' => 'single',
+        'action_key' => 'read',
+        'action_version' => 1,
+        'constraints' => '{}',
+        'term_count' => 0,
+        'predicate_digest' => 'sha256:v1:'.hash('sha256', '{}'),
+        'source' => 'manual',
+        'created_at' => $instant,
+        'updated_at' => $instant,
+    ];
+
+    foreach (GrantEffectEnum::cases() as $effect) {
+        DB::table('resource_grants')->insert([...$grant, 'public_id' => (string) Str::uuid7(), 'effect' => $effect->value]);
+    }
+
+    $this->artisan('access:check')->assertSuccessful();
+
+    foreach (['future-effect-value', 'ALLOW', 'allow '] as $index => $effect) {
+        DB::table('resource_grants')->insert([...$grant, 'public_id' => (string) Str::uuid7(), 'effect' => $effect]);
+        $count = $index + 1;
+        $this->artisan('access:check')
+            ->expectsOutputToContain("Unrecognised values in [resource_grants.effect]. Affected row count is {$count}.")
+            ->assertFailed();
+    }
+})->group('engines');
 
 it('accepts a required lookup at the start of a composite index', function (): void {
     Schema::table('user_group_user', static function (Blueprint $table): void {
@@ -368,7 +447,7 @@ it('uses server constraint and index metadata from the configured writer', funct
         $diagnostics = implode("\n", $problems);
 
         expect($diagnostics)
-            ->toContain('Missing check constraint [access_grant_shape] on [resource_grants].')
+            ->toContain('Missing check constraint [access_grant_row_shape] on [resource_grants].')
             ->toContain('Missing index [access_grant_principal_id_active] on [resource_grants].')
             ->not->toContain('Missing check constraint [user_groups_instance_org_xor]')
             ->not->toContain('Missing foreign key');

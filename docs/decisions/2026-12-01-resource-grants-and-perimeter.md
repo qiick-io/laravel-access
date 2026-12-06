@@ -59,7 +59,8 @@ policy change, not a prerequisite to bringing a product onto this model.
 
 ### Reserved deny effect
 
-The database accepts the two reserved effect values `allow` and `deny`.
+The database stores effect values as strings. `GrantEffectEnum` defines
+the two recognised values `allow` and `deny`.
 Version 1.0 requires explicit `allow` on every new grant and rejects
 `deny` at the write boundary. An eligible unsupported effect causes
 a fail-closed read. Only a separately reviewed behavior change can

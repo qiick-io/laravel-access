@@ -108,8 +108,8 @@ final readonly class ResourceDelegationService
             $this->subjects->apply($authority, $actor, $human['id'], $human['user'], $instant, $alias, $proposed);
             $this->subjects->provenance($authority, $human['id'], $proposed->organisationId, $alias);
 
-            if ((clone $authority)->where("{$alias}.effect", 'deny')->exists()
-                || ! $this->hasCoveringGrant($database, $authority->where("{$alias}.effect", 'allow'), $proposed)) {
+            if ((clone $authority)->where("{$alias}.effect", '<>', GrantEffectEnum::Allow->value)->exists()
+                || ! $this->hasCoveringGrant($database, $authority->where("{$alias}.effect", GrantEffectEnum::Allow->value), $proposed)) {
                 throw new LogicException('The change exceeds the grantor’s live delegable resource authority.');
             }
         }
@@ -183,7 +183,7 @@ final readonly class ResourceDelegationService
     private function potential(Connection $database, ?string $boundary): Builder
     {
         return $database->table('resource_grants')->where('organisation_id', $boundary)
-            ->where('schema_version', 1)->where('effect', 'allow')->whereNull('revoked_at')
+            ->where('schema_version', 1)->where('effect', GrantEffectEnum::Allow->value)->whereNull('revoked_at')
             ->where(fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', now('UTC')->format('Y-m-d H:i:s')));
     }
 

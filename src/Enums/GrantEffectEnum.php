@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Enums;
 
-/** Effect values reserved in the grant schema. Only allow is writable in 1.0.
+/** Effect values recognised by the grant API. Only allow is writable in 1.0.
  *
  * @api
  */

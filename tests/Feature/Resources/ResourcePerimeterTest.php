@@ -781,6 +781,8 @@ it('refuses scheduled, corrupt, reserved and revoked rows as delegable authority
     $authority->update(['expires_at' => null, 'effect' => 'deny']);
     $currentGrant = createPerimeterGrant($limits);
     expect(fn () => $writer->create($grant))->toThrow(LogicException::class, $cannotProve);
+    $authority->update(['effect' => 'future-effect-value']);
+    expect(fn () => $writer->create($grant))->toThrow(LogicException::class, $cannotProve);
     $authority->update(['effect' => 'allow', 'constraints' => '{}']);
     expect(fn () => $writer->create($grant))->toThrow(LogicException::class, 'does not match its indexed terms');
     $authority->update(['constraints' => '[]']);
@@ -1570,15 +1572,22 @@ it('preserves scheduled roles and membership locks for a decorated group role so
     });
 });
 
-it('reserves deny in storage but refuses it at the write boundary and fails closed on a stored deny', function (): void {
+it('refuses deny at the write boundary and fails closed on a stored non-allow effect', function (string $storedEffect): void {
     expect(fn () => createPerimeterGrant(effect: GrantEffectEnum::Deny))->toThrow(InvalidArgumentException::class);
     $grant = createPerimeterGrant();
     expect(app(PerimeterEvaluatorService::class)->allows(perimeterRequest(), 1))->toBeTrue();
-    expect(fn () => DB::table('resource_grants')->where('public_id', $grant)->update(['effect' => 'unexpected']))->toThrow(QueryException::class);
-    DB::table('resource_grants')->where('public_id', $grant)->update(['effect' => 'deny']);
+    DB::table('resource_grants')->where('public_id', $grant)->update(['effect' => $storedEffect]);
     createPerimeterGrant();
-    expect(app(PerimeterEvaluatorService::class)->allows(perimeterRequest(), 1))->toBeFalse();
-});
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($evaluator->allows(perimeterRequest(), 1))->toBeFalse()
+        ->and($evaluator->allowsMany(perimeterRequest(), [1]))->toBe([])
+        ->and($evaluator->orderedKeys(perimeterRequest(), null, 10))->toBe([]);
+})->with([
+    'reserved deny' => GrantEffectEnum::Deny->value,
+    'unrecognised effect' => 'future-effect-value',
+    'case variant' => 'ALLOW',
+    'trailing space' => 'allow ',
+]);
 
 it('combines complete scoped grants before ranking and paginating without joining dimensions', function (): void {
     createPerimeterGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
@@ -1794,6 +1803,8 @@ it('intersects a live credential ceiling and supports explicitly following the o
     $profile->update(['effect' => 'deny', 'revoked_at' => $now]);
     createPerimeterGrant(subject: PERIMETER_CEILING, type: 'fixture.added', constraints: [], action: 'read');
     $profile->update(['revoked_at' => null]);
+    expect($evaluator->allows(perimeterRequest(type: 'fixture.added'), 1))->toBeFalse();
+    $profile->update(['effect' => 'future-effect-value']);
     expect($evaluator->allows(perimeterRequest(type: 'fixture.added'), 1))->toBeFalse();
     $profile->update(['effect' => 'allow']);
     DB::table('users')->where('id', 1)->update(['is_active' => false]);

@@ -16,6 +16,7 @@ use Qiick\Access\Data\PerimeterRequestData;
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
+use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\SuperAdminMutex;
 use RuntimeException;
 
@@ -139,7 +140,7 @@ final readonly class PerimeterEvaluatorService
     private function indexedPage(Builder $records, ResourceTypeData $resource, ?string $boundary, int|string|null $after, string $key, int $size, string $driver): Builder
     {
         $database = $records->getConnection();
-        $grantIds = $database->table(self::PAGE_GRANTS)->select('id')->where('effect', 'allow');
+        $grantIds = $database->table(self::PAGE_GRANTS)->select('id')->where('effect', GrantEffectEnum::Allow->value);
         $unanchored = $database->table('resource_grant_terms as access_branch')->selectRaw('1')
             ->whereIn('access_branch.grant_id', $grantIds);
         $branches = $records->newQuery();
@@ -628,12 +629,13 @@ final readonly class PerimeterEvaluatorService
         $this->subjects->provenance($grants, $principalId, $request->organisationId, ResourcePredicateService::GRANTS);
 
         $observeGrants?->__invoke((clone $grants)->select(['access_grant.id', 'access_grant.effect'])->distinct());
-        $records->whereNotExists((clone $grants)->where('access_grant.effect', 'deny'));
+        // Older readers fail closed on eligible effects added by newer code.
+        $records->whereNotExists((clone $grants)->where('access_grant.effect', '<>', GrantEffectEnum::Allow->value));
 
         // Select applicable subject witnesses before evaluating candidate
         // terms. Identical whole predicates shared by several roles or groups
         // need only one representative, without a PHP grant list or axis union.
-        $grants->where('access_grant.effect', 'allow');
+        $grants->where('access_grant.effect', GrantEffectEnum::Allow->value);
         $representatives = $this->memo?->representatives($grants) ?? PerimeterMemoService::groupRepresentatives($grants);
         $allowed = $records->getConnection()->table('resource_grants as access_grant')->selectRaw('1')
             ->joinSub($representatives, 'access_live_grants', 'access_live_grants.grant_id', '=', 'access_grant.id');
@@ -657,7 +659,7 @@ final readonly class PerimeterEvaluatorService
         $profile = $this->eligible($records, $request, $resource, $instant, ResourcePredicateService::GRANTS)
             ->where('access_grant.subject_kind', 'principal')->where('access_grant.principal_id', $ceiling);
         $this->subjects->provenance($profile, $ceiling, $actor->organisationId, ResourcePredicateService::GRANTS);
-        $records->whereNotExists((clone $profile)->where('access_grant.effect', 'deny'));
+        $records->whereNotExists((clone $profile)->where('access_grant.effect', '<>', GrantEffectEnum::Allow->value));
         $this->predicates->grantScope($profile, $resource);
         $hasRoleBinding = $database->table('resource_grant_terms')->useWritePdo()->where('constraint_name', 'access.role-binding')
             ->whereIn('grant_id', $database->table('resource_grants')->select('id')->where('principal_id', $ceiling)
@@ -670,7 +672,7 @@ final readonly class PerimeterEvaluatorService
         $this->predicates->terms($profile, $resource, hasVerifiedRoleBinding: $hasRoleBinding);
 
         $records->where(function (Builder $ceilings) use ($profile, $owner, $actor, $ceiling, $instant, $request): void {
-            $ceilings->whereExists($profile->where('access_grant.effect', 'allow'));
+            $ceilings->whereExists($profile->where('access_grant.effect', GrantEffectEnum::Allow->value));
 
             if ($owner !== null) {
                 $sameBoundary = $ceilings->getConnection()->table('resource_grants as owner_ceiling')->selectRaw('1')
@@ -681,13 +683,14 @@ final readonly class PerimeterEvaluatorService
                     ->where('subject_kind', 'principal');
                 $this->window($sameBoundary, 'owner_ceiling', $instant);
                 $this->subjects->provenance($sameBoundary, $ceiling, $request->organisationId, 'owner_ceiling');
-                $ceilings->orWhereExists($sameBoundary->where('effect', 'allow'));
+                $ceilings->orWhereExists($sameBoundary->where('effect', GrantEffectEnum::Allow->value));
             }
         });
 
         $unsupported = $database->table('resource_grants as access_reserved_ceiling')->selectRaw('1')
             ->where('organisation_id', $actor->organisationId)->where('principal_id', $ceiling)
-            ->where('resource_type', ResourceRegistryService::OWNER_EQUIVALENT)->where('effect', 'deny')->whereNull('revoked_at');
+            ->where('resource_type', ResourceRegistryService::OWNER_EQUIVALENT)
+            ->where('effect', '<>', GrantEffectEnum::Allow->value)->whereNull('revoked_at');
         $this->window($unsupported, 'access_reserved_ceiling', $instant);
         $records->whereNotExists($unsupported);
     }
@@ -704,12 +707,12 @@ final readonly class PerimeterEvaluatorService
                 ->where('access_bound_role.operator', 'equals')->where('access_bound_role.operand_type', 'uuid')
                 ->whereColumn('access_bound_role.value_uuid', 'access_roles.public_id')));
         $this->subjects->provenance($roleGrants, $ceiling, $actor->organisationId, 'access_selected');
-        $denied = (clone $roleGrants)->where('access_selected.effect', 'deny');
+        $denied = (clone $roleGrants)->where('access_selected.effect', '<>', GrantEffectEnum::Allow->value);
         $this->predicates->grantScope($roleGrants, $resource, 'access_selected');
         $this->predicates->terms($roleGrants, $resource, alias: 'access_selected');
         $profile->where(function (Builder $role) use ($binding, $roleGrants, $denied): void {
             $role->whereNotExists($binding)->orWhere(function (Builder $bound) use ($roleGrants, $denied): void {
-                $bound->whereNotExists($denied)->whereExists($roleGrants->where('access_selected.effect', 'allow'));
+                $bound->whereNotExists($denied)->whereExists($roleGrants->where('access_selected.effect', GrantEffectEnum::Allow->value));
             });
         });
     }

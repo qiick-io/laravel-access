@@ -106,8 +106,8 @@ $contracts = [
             'revoked_by' => [$usersTable, 'restrict'],
         ],
         'dates' => ['starts_at', 'expires_at', 'revoked_at', 'created_at', 'updated_at'],
-        'caseExact' => ['source', 'predicate_digest'],
-        'strings' => ['source' => 96, 'predicate_digest' => 512],
+        'caseExact' => ['source', 'predicate_digest', 'effect'],
+        'strings' => ['source' => 96, 'predicate_digest' => 512, 'effect' => 96],
     ],
     'resource_grant_terms' => [
         'required' => ['grant_id', 'branch', 'requirement', 'position', 'constraint_name', 'constraint_version', 'operator', 'operand_type'],
@@ -151,7 +151,7 @@ if ($hasPrincipalMigration && MigrationSettings::isOrganisationRequired()) {
 
 if ($hasResourceGrants) {
     $contracts[$rolesTable] = ['required' => ['public_id'], 'unique' => [['public_id']]];
-    $contracts['resource_grants']['constraint'] = 'access_grant_shape';
+    $contracts['resource_grants']['constraint'] = 'access_grant_row_shape';
 
     if ($connection instanceof MySqlConnection) {
         $contracts['resource_grants']['generated'] = ['is_live'];

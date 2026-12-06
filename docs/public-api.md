@@ -397,8 +397,8 @@ The package loads `resource_grants`, `resource_grant_terms`,
 `resource_grant_registry` with `access.resource_grants.migrations`
 enabled. Products retaining their own migrations use
 `access-resource-migrations` and disable the package migration loader.
-The `effect` column reserves `allow` and `deny`. The current writer
-rejects `deny` and a matching reserved effect fails closed on read.
+`GrantEffectEnum` defines `allow` and `deny`, stored as case-exact strings.
+The current writer accepts only `allow`. A matching effect other than `allow` fails closed on read.
 Activate a reviewed registry with `ActivateResourcePolicyAction`.
 Readers and writers using a different revision fail closed.
 `access:prune-resource-grants --dry-run` counts eligible rows.
