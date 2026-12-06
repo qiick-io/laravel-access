@@ -6,6 +6,7 @@ use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Laravel\SpatieTeamContext;
+use Qiick\Access\Laravel\SpatieTeamQueueBoundary;
 use Qiick\Access\Tests\Support\Jobs\CaptureTeamIdJob;
 use Qiick\Access\Tests\Support\Jobs\SwitchTeamJob;
 use Spatie\Permission\PermissionRegistrar;
@@ -47,6 +48,24 @@ beforeEach(function (): void {
 afterEach(function (): void {
     CaptureTeamIdJob::reset();
     Schema::dropIfExists('jobs');
+});
+
+it('preserves the shared permission cache across async job boundaries and team switches', function (): void {
+    $registrar = app(PermissionRegistrar::class);
+    $cache = $registrar->getCacheRepository();
+    $cache->put($registrar->cacheKey, ['warm'], 3600);
+    $boundary = app(SpatieTeamQueueBoundary::class);
+
+    $boundary->begin('database');
+    expect($cache->get($registrar->cacheKey))->toBe(['warm']);
+
+    app(TeamContextContract::class)->switchTo('org-A');
+    expect($cache->get($registrar->cacheKey))->toBe(['warm'])
+        ->and($registrar->getPermissionsTeamId())->toBe('org-A');
+
+    $boundary->end('database');
+    expect($cache->get($registrar->cacheKey))->toBe(['warm'])
+        ->and($registrar->getPermissionsTeamId())->toBeNull();
 });
 
 it('resets the Spatie team id between database queue workers so job 2 does not inherit job 1', function (): void {

@@ -93,7 +93,7 @@ Pre-1.0 products delete their own `create_principals_table` (or the
 `principals` block of a larger migration) and recreate the database.
 
 Products create and deactivate principals through
-`Qiick\Access\Principals\PrincipalDirectory` (bound by the provider), never
+`Qiick\Access\Contracts\PrincipalDirectoryContract` (bound by the provider), never
 by writing rows directly; the `Principal` model is fully guarded.
 
 - `forMember($user, $organisationId)`: the user's principal in an
@@ -116,7 +116,7 @@ by writing rows directly; the `Principal` model is fully guarded.
   deactivation time and keeps the user link so `forMember()` refuses to
   reactivate it after a restore. It deactivates owned principals and emits
   `PrincipalDeactivatedEvent` after commit so listeners can revoke credentials.
-  Products with a custom `PrincipalDirectory` implement the same transition;
+  Products with a custom `PrincipalDirectoryContract` implement the same transition;
 - `deactivate($principal, DeactivationReasonEnum)`: deactivates the principal,
   unless it already is (an erased tombstone is never rewritten), and every
   active principal it owns, in one transaction. `PrincipalDeactivatedEvent` (with
@@ -143,6 +143,12 @@ pass `organisationId` and keep the user row. Principals and group memberships
 are scoped to that organisation, as are Spatie grants when teams are enabled.
 Instance-level grants stay in effect during organisation offboarding.
 
+Before erasing the last active super-admin, assign the role to another active
+user. Full erasure of a holder uses `ActiveUsersContract` on the users
+connection and rolls back if that erasure would leave the instance without
+an active super-admin. Pass `$publicIds` from the subject's verified erasure
+snapshot. The eraser trusts those IDs when resuming an interrupted operation.
+
 Both modes scrub subject principals, unlink their creator and ownership
 references, deactivate owned accounts, remove membership and grant rows,
 and null `user_group_user.granted_by` where the subject granted another
@@ -154,7 +160,9 @@ verdicts and emits `Qiick\Access\Events\SubjectErasedEvent` with the report.
 Access evaluates the product's `TwoFactorPolicyContract` on each check. The product
 owns any cache its policy maintains, its activity records, and credential
 revocation. Keep the users, principals, group tables and Spatie grants on the
-default connection for the fleet eraser.
+default connection for the fleet eraser. Grants issued to other people retain
+their operational metadata when the grantor's attribution is cleared. Keep
+personal data out of grant metadata.
 
 **The owner ceiling behind a key**: the product's key
 authorizer checks the credential's own scopes, then
@@ -217,8 +225,8 @@ targets `access.users_table` when set, otherwise the table from
 group uses `is_instance = true` with `organisation_id` NULL; a CHECK forbids
 `is_instance = true` together with a non-null `organisation_id`.
 
-Set `user_group_user.starts_at` to schedule access. Convert `starts_at` and
-`expires_at` to UTC before writing them. Use `now('UTC')` for relative times
+Set `user_group_user.starts_at` to schedule access. Use UTC for `starts_at`
+and `expires_at` when writing directly to the query builder. Use `now('UTC')` for relative times
 and convert an input instant with
 `CarbonImmutable::instance($inputDateTime)->utc()` before passing it to
 the query builder. The start instant is inclusive and expiry is exclusive.
@@ -233,7 +241,7 @@ now so 1.0 freezes them; the sync itself (SCIM 2.0 provisioning, then an
 OIDC `groups` claim sync) comes after 1.0. Until then the package reads none
 of them, and leaving them null keeps today's behaviour.
 
-- `user_groups.source` (string(16), null = a local group) names the
+- `user_groups.source` (string(96), null = a local group) names the
   provider, for example `scim` or `oidc`.
 - `user_groups.source_connection_public_id` identifies the provider
   connection. A null UUID maps to the source's default connection slot.
@@ -245,7 +253,7 @@ of them, and leaving them null keeps today's behaviour.
   and organisation. Its index is (`organisation_key`, `source`,
   `source_connection_key`, `external_id`, `deletion_key`). Set the external
   ID together with a registered `source`.
-- `user_group_user.source` (string(16), null = granted locally) marks a
+- `user_group_user.source` (string(96), null = granted locally) marks a
   membership the provider manages, so a sync removes only its own rows.
 - `user_group_user.granted_by` (nullable, indexed foreign key to the users
   table, **null on delete**) names the user who granted the membership. The
@@ -341,6 +349,10 @@ unique index everywhere, and, where the product has them, `is_system` and
 `public_id`, so any other column the product adds to `roles` must be nullable
 or have a default; Spatie's own team column (`organisation_id`, null for a
 global role) already is.
+
+Supply `public_id` for bulk inserts and when creating roles with the resource
+grants feature disabled after migrating its schema. The resource grant provider
+generates the UUID on Eloquent creation while the feature is enabled.
 
 `EffectivePermissionResolver` applies group role ids from instance groups,
 legacy unscoped groups, and organisation groups matching the current

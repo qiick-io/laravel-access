@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use LogicException;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Contracts\ResourceRoleDelegationContract;
@@ -26,7 +27,7 @@ use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\SuperAdminMutex;
 
 /**
- * PrincipalDirectory over the package principals table.
+ * PrincipalDirectoryContract over the package principals table.
  *
  * Race safety: creation goes through createOrFirst(), so a concurrent insert
  * that wins the unique index (membership or instance singleton) is returned
@@ -38,7 +39,7 @@ use Qiick\Access\SuperAdminMutex;
  *
  * @phpstan-import-type PrincipalState from PrincipalNarrowingContract
  */
-final class EloquentPrincipalDirectory implements PrincipalDirectory
+final class EloquentPrincipalDirectory implements PrincipalDirectoryContract
 {
     public function __construct(
         private readonly DatabaseManager $database,
@@ -222,7 +223,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
 
             $principalQuery = $this->query()->whereKey($principal->id);
             $storedPrincipal = (clone $principalQuery)->lockForUpdate()->firstOrFail();
-            $cutoff = now();
+            $cutoff = now('UTC');
 
             if ($shouldMarkErased) {
                 if ($storedPrincipal->type !== 'user') {
@@ -243,7 +244,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             $changed = $principalQuery->update(['deactivated_at' => $cutoff, 'deactivation_reason' => $reason->value]);
             $activeDescendants = $ownedPrincipals->whereNull('deactivated_at');
             $this->query()->whereKey($activeDescendants->modelKeys())->update([
-                'deactivated_at' => now(),
+                'deactivated_at' => now('UTC'),
                 'deactivation_reason' => DeactivationReasonEnum::OwnerDeactivated->value,
             ]);
 
@@ -488,7 +489,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectory
             'source_connection_public_id' => null,
             'external_id' => null,
             'metadata' => null,
-            'deactivated_at' => $principal->deactivated_at ?? now(),
+            'deactivated_at' => $principal->deactivated_at ?? now('UTC'),
             'deactivation_reason' => $isSubject ? $reason : ($principal->deactivation_reason ?? $reason),
         ]);
 

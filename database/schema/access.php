@@ -27,7 +27,8 @@ $contracts = [
         ],
         'indexes' => [['organisation_id']],
         'dates' => ['created_at', 'updated_at', 'deleted_at'],
-        'caseExact' => ['external_id'],
+        'caseExact' => ['source', 'external_id'],
+        'strings' => ['source' => 96],
     ],
     'user_group_user' => [
         'required' => ['user_group_id', 'user_id'],
@@ -40,6 +41,8 @@ $contracts = [
             'granted_by' => [$usersTable, 'set null'],
         ],
         'dates' => ['starts_at', 'expires_at', 'created_at', 'updated_at'],
+        'caseExact' => ['source'],
+        'strings' => ['source' => 96],
     ],
     'user_group_role' => [
         'required' => ['user_group_id', 'role_id'],
@@ -72,7 +75,8 @@ $contracts = [
             'owner_principal_id' => ['principals', 'restrict'],
         ],
         'dates' => ['expires_at', 'deactivated_at', 'created_at', 'updated_at'],
-        'caseExact' => ['external_id'],
+        'caseExact' => ['source', 'external_id'],
+        'strings' => ['source' => 96],
     ],
     'resource_grants' => [
         'required' => [
@@ -102,6 +106,8 @@ $contracts = [
             'revoked_by' => [$usersTable, 'restrict'],
         ],
         'dates' => ['starts_at', 'expires_at', 'revoked_at', 'created_at', 'updated_at'],
+        'caseExact' => ['source', 'predicate_digest'],
+        'strings' => ['source' => 96, 'predicate_digest' => 512],
     ],
     'resource_grant_terms' => [
         'required' => ['grant_id', 'branch', 'requirement', 'position', 'constraint_name', 'constraint_version', 'operator', 'operand_type'],
@@ -125,13 +131,15 @@ $contracts = [
     'resource_grant_epochs' => [
         'required' => ['boundary_key', 'subject_key', 'version'],
         'primary' => ['boundary_key', 'subject_key'],
+        'caseExact' => ['subject_key'],
+        'strings' => ['subject_key' => 512],
     ],
 ];
 
 $driver = $connection->getDriverName();
 $caseExactCollation = $connection instanceof MySqlConnection
     ? ($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin')
-    : null;
+    : ($driver === 'pgsql' ? 'C' : null);
 
 if ($hasGroupMigrations) {
     $contracts['user_groups']['constraint'] = 'user_groups_instance_org_xor';
@@ -183,6 +191,15 @@ foreach ($contracts as &$contract) {
 
     $dateTimeType = $driver === 'pgsql' ? 'timestamp' : 'datetime';
     $contract['attributes'] += array_fill_keys($contract['dates'] ?? [], ['type_name' => $dateTimeType]);
+
+    foreach ($contract['strings'] ?? [] as $column => $length) {
+        // SQLite does not retain or enforce a varchar width.
+        $contract['attributes'][$column]['type'] = match ($driver) {
+            'sqlite' => 'varchar',
+            'pgsql' => "character varying({$length})",
+            default => "varchar({$length})",
+        };
+    }
 }
 unset($contract);
 

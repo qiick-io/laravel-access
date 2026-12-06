@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\Laravel\StoresUtcDatesTrait;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 
 /** The shared group identity, lifecycle and membership relations.
@@ -27,6 +28,7 @@ class UserGroup extends Model
 {
     use HasUuids;
     use SoftDeletes;
+    use StoresUtcDatesTrait;
 
     protected $table = 'user_groups';
 

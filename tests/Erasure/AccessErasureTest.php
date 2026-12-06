@@ -4,24 +4,27 @@ declare(strict_types=1);
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Erasure\AccessEraser;
 use Qiick\Access\Events\SubjectErasedEvent;
 use Qiick\Access\Principals\Principal;
-use Qiick\Access\Principals\PrincipalDirectory;
+use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Spatie\Permission\PermissionRegistrar;
 
 it('erases only the selected organisation and keeps the product user row', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $member = $directory->forMember($user, $organisationId);
     $otherMember = $directory->forMember($user, (string) Str::uuid());
     $directory->deactivate($member, DeactivationReasonEnum::Offboarded);
@@ -39,7 +42,7 @@ it('erases only the selected organisation and keeps the product user row', funct
 it('narrows an erased principal and its detached ceilings inside the fleet erasure transaction', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $member = $directory->forMember($user, $organisationId);
     $ceiling = $directory->createService('ceiling', $organisationId, 'Ceiling', $member);
     $unaffected = $directory->forMember($user, (string) Str::uuid());
@@ -116,10 +119,95 @@ it('preserves instance super-admin grants when erasing one organisation', functi
         ->and($resolver->isSuperAdmin($groupMember))->toBeTrue();
 
     $eraser->erase((string) $directMember->getKey(), (string) Str::uuid(), AccessEraser::DELETE);
-    $eraser->erase((string) $groupMember->getKey(), (string) Str::uuid(), AccessEraser::ANONYMISE);
 
-    expect($resolver->isSuperAdmin($directMember))->toBeFalse()
-        ->and($resolver->isSuperAdmin($groupMember))->toBeFalse();
+    expect(fn () => $eraser->erase((string) $groupMember->getKey(), (string) Str::uuid(), AccessEraser::ANONYMISE))
+        ->toThrow(LogicException::class, 'Access erasure would remove the last active super-admin.')
+        ->and($resolver->isSuperAdmin($directMember))->toBeFalse()
+        ->and($resolver->isSuperAdmin($groupMember))->toBeTrue();
+});
+
+it('rolls back erasure of the sole direct super-admin and keeps their principal and role', function (): void {
+    Event::fake([SubjectErasedEvent::class]);
+    $user = SpatieUser::query()->create(['email' => 'sole-admin@example.test']);
+    $organisation = (string) Str::uuid();
+    $principal = app(PrincipalDirectoryContract::class)->forMember($user, $organisation);
+    $role = DB::table('roles')->insertGetId(['name' => 'super-admin', 'guard_name' => 'web']);
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => $user->getMorphClass(),
+        'model_id' => $user->getKey(), 'organisation_id' => $organisation]);
+
+    $eraser = app(AccessEraser::class);
+    $publicId = (string) Str::uuid();
+
+    expect($eraser->erase((string) $user->getKey(), $publicId, AccessEraser::DELETE, dryRun: true)->stores['model_has_roles']['deleted'])->toBe(1)
+        ->and(fn () => $eraser->erase((string) $user->getKey(), $publicId, AccessEraser::DELETE))
+        ->toThrow(LogicException::class, 'Access erasure would remove the last active super-admin.')
+        ->and($principal->fresh()->user_id)->toBe($user->getKey())
+        ->and(DB::table('model_has_roles')->count())->toBe(1)
+        ->and(app(EffectivePermissionResolver::class)->isSuperAdmin($user))->toBeTrue();
+    Event::assertNotDispatched(SubjectErasedEvent::class);
+
+    app()->offsetUnset(ActiveUsersContract::class);
+    expect(fn () => $eraser->erase((string) $user->getKey(), $publicId, AccessEraser::DELETE))
+        ->toThrow(LogicException::class, 'Super-admin erasure requires the active users query on the erasure connection.');
+});
+
+it('keeps the native super-admin recount bounded as accounts without roles are added', function (): void {
+    DB::table('users')->insert(array_fill(0, 49, ['email' => null]));
+    $user = SpatieUser::query()->create(['email' => 'admin@example.test']);
+    $role = DB::table('roles')->insertGetId(['name' => 'super-admin', 'guard_name' => 'web']);
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => $user->getMorphClass(),
+        'model_id' => $user->getKey(), 'organisation_id' => (string) Str::uuid()]);
+    $guard = app(SuperAdminGuard::class);
+    $recountQueries = static function () use ($guard): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        try {
+            expect($guard->wouldLeaveNoActiveSuperAdmin(static fn () => DB::table('model_has_roles')->delete()))->toBeTrue();
+
+            return count(DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+    };
+
+    $small = $recountQueries();
+    DB::table('users')->insert(array_fill(0, 150, ['email' => null]));
+    $organisation = (string) Str::uuid();
+    $localRole = DB::table('roles')->insertGetId(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => $organisation]);
+    DB::table('model_has_roles')->insert(['role_id' => $localRole, 'model_type' => $user->getMorphClass(),
+        'model_id' => SpatieUser::query()->max('id'), 'organisation_id' => $organisation]);
+
+    expect($recountQueries())->toBe($small)
+        ->and($small)->toBeLessThan(30);
+
+    DB::table('model_has_roles')->delete();
+    DB::table('roles')->delete();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    try {
+        expect($guard->wouldLeaveNoActiveSuperAdmin(static fn () => null))->toBeFalse()
+            ->and(implode(' ', array_column(DB::getQueryLog(), 'query')))->not->toContain('user_group_user');
+    } finally {
+        DB::disableQueryLog();
+    }
+});
+
+it('keeps the active-user query intact when it cannot enumerate native direct roles', function (): void {
+    SpatieUser::query()->create(['email' => 'admin@example.test']);
+    $resolver = app(EffectivePermissionResolver::class);
+
+    foreach ([new class extends Model
+    {
+        protected $table = 'users';
+    }, new class extends User
+    {
+        protected $table = 'users';
+    }] as $model) {
+        $query = $model->newQuery();
+        expect($resolver->superAdminCandidates($query)->count())->toBe(1);
+    }
 });
 
 it('evicts the resolver verdicts on commit even when the caller still holds a loaded user model', function (): void {
@@ -177,7 +265,7 @@ it('evicts the resolver verdicts on commit even when the caller still holds a lo
 
 it('can commit the fleet erasure and the product user deletion together', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
-    $principal = app(PrincipalDirectory::class)->forMember($user, (string) Str::uuid());
+    $principal = app(PrincipalDirectoryContract::class)->forMember($user, (string) Str::uuid());
     $hasDispatched = false;
     Event::listen(SubjectErasedEvent::class, function () use ($user, &$hasDispatched): void {
         $hasDispatched = true;
@@ -196,7 +284,7 @@ it('can commit the fleet erasure and the product user deletion together', functi
 it('scrubs a snapshotted principal and a separate creator reference', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $member = $directory->forMember($user, $organisationId);
     $snapshotted = $directory->createService('agent', $organisationId, 'Subject agent', $member, metadata: ['note' => 'Subject agent']);
     $owned = $directory->createService('agent', $organisationId, 'Inactive agent', $member);
@@ -258,7 +346,7 @@ it('refuses principals on a connection that is not the default one', function ()
 it('matches upper-case organisation and principal ids', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $member = $directory->forMember($user, $organisationId);
     $otherMember = $directory->forMember($user, (string) Str::uuid());
 
@@ -305,7 +393,7 @@ final class ErasureSecondaryPrincipal extends Principal
 it('scrubs a principal named only by an upper-case public id', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
-    $agent = app(PrincipalDirectory::class)->createService('agent', $organisationId, 'Subject agent', null, metadata: ['note' => 'Subject agent']);
+    $agent = app(PrincipalDirectoryContract::class)->createService('agent', $organisationId, 'Subject agent', null, metadata: ['note' => 'Subject agent']);
 
     app(AccessEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), AccessEraser::DELETE, [strtoupper($agent->id)]);
 
@@ -313,7 +401,6 @@ it('scrubs a principal named only by an upper-case public id', function (): void
 });
 
 it('reports the membership store even when the product has no group tables', function (): void {
-    Schema::drop('user_group_role');
     Schema::drop('user_group_user');
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
 
@@ -321,6 +408,27 @@ it('reports the membership store even when the product has no group tables', fun
 
     expect($report->stores)->toHaveKey('user_group_user');
 });
+
+it('requires committed isolation for full erasure with only direct role grants', function (): void {
+    Schema::drop('user_group_user');
+    $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
+    $organisation = (string) Str::uuid();
+    $role = DB::table('roles')->insertGetId(['name' => 'member', 'guard_name' => 'web', 'organisation_id' => $organisation]);
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_type' => $user->getMorphClass(),
+        'model_id' => $user->getKey(), 'organisation_id' => $organisation]);
+    $eraser = app(AccessEraser::class);
+    $publicId = (string) Str::uuid();
+    DB::statement('PRAGMA read_uncommitted = 1');
+
+    try {
+        expect($eraser->erase((string) $user->getKey(), $publicId, AccessEraser::DELETE, dryRun: true)->stores['model_has_roles']['deleted'])->toBe(1)
+            ->and(fn () => $eraser->erase((string) $user->getKey(), $publicId, AccessEraser::DELETE))
+            ->toThrow(LogicException::class, 'could read uncommitted changes')
+            ->and($eraser->erase((string) $user->getKey(), $publicId, AccessEraser::DELETE, organisationId: $organisation)->stores['model_has_roles']['deleted'])->toBe(1);
+    } finally {
+        DB::statement('PRAGMA read_uncommitted = 0');
+    }
+})->skip(fn (): bool => DB::connection()->getDriverName() !== 'sqlite', 'SQLite isolation flag only');
 
 it('erases the grants of a uuid-keyed user named in upper case', function (): void {
     config()->set('auth.providers.users.model', ErasureUuidUser::class);
@@ -343,6 +451,7 @@ it('still unlinks permissions when the product has no role pivot or principals t
     $report = app(AccessEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), AccessEraser::DELETE);
 
     expect(DB::table('model_has_permissions')->count())->toBe(0)
+        ->and($report->stores['principals']['kept'])->toBe(0)
         ->and($report->stores['principals'])->toBe($report->stores['cleartext:principals.id']);
 });
 

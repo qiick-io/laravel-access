@@ -103,7 +103,7 @@ it('flushes Spatie permission cache when resetting the team for an async job', f
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->shouldReceive('getPermissionsTeamId')->never();
     $registrar->shouldReceive('setPermissionsTeamId')->once()->with(null);
-    $registrar->shouldReceive('forgetCachedPermissions')->once()->andReturn(true);
+    $registrar->shouldReceive('clearPermissionsCollection')->once();
 
     $this->app->instance(PermissionRegistrar::class, $registrar);
 

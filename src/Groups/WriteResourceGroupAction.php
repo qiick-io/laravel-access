@@ -17,6 +17,7 @@ use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Resources\ResourceDelegationService;
 use Qiick\Access\Resources\ResourceEpochService;
+use Qiick\Access\Resources\ResourceGrantSnapshotService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\SuperAdminMutex;
@@ -106,7 +107,7 @@ final readonly class WriteResourceGroupAction
             $grants = $database->table('resource_grants')->where('user_group_id', $storedGroup->getKey());
             $grants->lockForUpdate()->chunkById(100, function ($records) use ($database): void {
                 foreach ($records as $record) {
-                    $this->governance->record($database, 'group-grant-removal', (array) $record, null);
+                    $this->governance->record($database, 'group-grant-removal', ResourceGrantSnapshotService::governance($database, (array) $record), null);
                     $database->table('resource_grants')->where('id', $record->id)->delete();
                 }
             });
@@ -200,7 +201,7 @@ final readonly class WriteResourceGroupAction
 
     /**
      * Only authorization-relevant facts go to the restricted audit sink.
-     * Products map internal user keys to their pseudonymous audit subjects.
+     * Public identifiers keep database keys out of audit records.
      *
      * @return array<string, mixed>
      */
@@ -216,7 +217,7 @@ final readonly class WriteResourceGroupAction
             'organisation_id' => $group->organisation_id,
             'is_deleted' => $group->trashed(),
             'role_public_ids' => $roles->orderBy($roleId)->pluck($roleId)->all(),
-            'member_key' => $member?->getKey(),
+            'member_public_id' => ResourceGrantSnapshotService::userPublicId($group->getConnection(), $member?->getKey()),
             'membership' => $membership === null ? null : (array) $membership,
             'is_provisioning' => $isProvisioning,
         ];

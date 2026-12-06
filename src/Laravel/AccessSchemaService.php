@@ -13,7 +13,7 @@ use Qiick\Access\Resources\ResourceRegistryService;
  *
  * @internal
  *
- * @phpstan-type TableContract array{nullability: array<string, bool>, attributes: array<string, array<'generation'|'type_name'|'collation', string>>, primary?: list<string>, unique?: list<list<string>>, indexes?: list<list<string>>, namedIndexes?: list<string>, foreignKeys?: array<string, array{string, string}>, constraint?: string}
+ * @phpstan-type TableContract array{nullability: array<string, bool>, attributes: array<string, array<'generation'|'type'|'type_name'|'collation', string>>, primary?: list<string>, unique?: list<list<string>>, indexes?: list<list<string>>, namedIndexes?: list<string>, foreignKeys?: array<string, array{string, string}>, constraint?: string}
  */
 final class AccessSchemaService
 {

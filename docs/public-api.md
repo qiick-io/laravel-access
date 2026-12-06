@@ -39,6 +39,7 @@ individual members, constructor options and input values from the freeze.
 - `ListsAllGroupRolesContract` (interface)
 - `PerimeterActorResolverContract` (interface)
 - `PermissionVocabularyContract` (interface)
+- `PrincipalDirectoryContract` (interface)
 - `PrincipalNarrowingContract` (interface)
 - `ResourceConstraintCompilerContract` (interface)
 - `ResourceGrantGovernanceContract` (interface)
@@ -124,7 +125,6 @@ individual members, constructor options and input values from the freeze.
 - `EloquentPrincipalDirectory` (class)
 - `Principal` (class)
 - `PrincipalCeiling` (class)
-- `PrincipalDirectory` (interface)
 - `UserHasPrincipalsException` (class)
 
 ### `Qiick\Access\Resources`
@@ -235,6 +235,8 @@ grant-row read requires one exact `organisationId`. Pass
 instance grants. `null` is rejected. Collections are ordered by grant
 issuance, oldest first. These trusted server-side reads use the default
 write connection and apply no user policy.
+`ResourceGrantData::subject` and `forSubjects()` use public UUIDs for
+principals, groups and roles. An audience uses its registered name.
 Use `WriteResourceGrantAction::withinTransaction()` when reconciliation
 combines multiple reads or writes. It supplies the default connection with
 the Access writer lock held and verifies the registry revision before the
@@ -301,25 +303,26 @@ operation. The grant operations have these shapes and timing.
 | Operation | Before | After | Timing |
 | --- | --- | --- | --- |
 | `create` | `null` | Grant fields and `is_provisioning` | After inserting the row and terms and advancing the revision and epoch. A replay has no record. |
-| `revoke` | Original grant fields | Grant fields with `revoked_at`, `revoked_by`, `revocation_reason` and `updated_at` changed | After updating the row and epoch, while the retired row is still readable. An already-retired or missing row has no record. |
+| `revoke` | Original grant fields | Grant fields with `revoked_at`, `revoked_by_public_id`, `revocation_reason` and `updated_at` changed | After updating the row and epoch, while the retired row is still readable. An already-retired or missing row has no record. |
 | `prune`, `group-grant-removal` | Original grant fields | `null` | Before deleting the grant and its terms. |
 | `erase` | `public_id`, `organisation_id`, `source`, `source_public_id`, `source_slot` | `null` | Before deleting the grant and its terms. The reduced snapshot keeps predicates and subject identities out of erasure audit. |
 
 The grant fields include `public_id`, `organisation_id`, `subject_kind` and
-its subject key (`principal_id`, `user_group_id`, `role_id` or `audience`),
+`subject` (the corresponding public UUID or audience name),
 `resource_type`, `scope_kind`, `scope_public_id`, `action_kind`, `action_key`,
 `action_version`, `effect`, the JSON `constraints`, `starts_at`, `expires_at`,
-and `source`, `source_public_id`, `source_slot`, `source_revision`. Creation
-also carries `created_by`, `created_at` and `updated_at`. Use nullable fields
-as such and allow for integer representations from the SQL driver. A
+and `source`, `source_public_id`, `source_slot`, `source_revision`. Grant
+snapshots include `created_by_public_id`, `revoked_by_public_id`, `created_at`
+and `updated_at`. User attribution is null when no public UUID is available.
+Use nullable fields as such and allow for integer representations from the SQL driver. A
 replacement records `revoke` followed by `create` in one transaction.
 `ResourceGrantCreatedEvent` and `ResourceGrantRevokedEvent` are delivered
 after the outermost commit, independently of synchronous audit.
 
 Role and group `record()` calls use the corresponding unprefixed operation
-after writing. A role snapshot has `organisation_id`, `subject_key`,
+after writing. A role snapshot has `organisation_id`, `subject_public_id`,
 `is_provisioning` and `role_public_ids`. A group snapshot has `public_id`,
-`organisation_id`, `is_deleted`, `role_public_ids`, `member_key`, `membership`
+`organisation_id`, `is_deleted`, `role_public_ids`, `member_public_id`, `membership`
 (`starts_at` and `expires_at` or `null`) and `is_provisioning`. A forced
 deletion has a null after snapshot. `activate-registry` records before and
 after `revision` values after switching. `bypass` records a null before and
@@ -369,11 +372,13 @@ and deduplicates authorized keys before applying the page limit.
 Authorization SQL uses the current transaction connection. A reusable,
 nonlocking primary connection compares committed epochs for the reader's
 boundary and dependency subjects with the transaction snapshot. The probe
-reconnects if its connection drops. Instance-group membership and role changes
+reconnects if its connection drops. Budget one additional database session per
+worker and connection used for these freshness checks. Instance-group membership and role changes
 are checked for affected readers across tenant boundaries. A
 relevant change raises SQLSTATE `40001`. Retry the whole transaction to
 see the new policy. An unrelated subject or tenant leaves that snapshot
-valid. Reads leave the global write mutex unchanged. Use
+valid. Protected writes serialize on the instance-wide Access write mutex.
+Use
 `GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
 `PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
 restoration fails closed. Product queue payloads carry public record IDs.
@@ -400,6 +405,10 @@ Readers and writers using a different revision fail closed.
 The daily schedule is controlled by `access.resource_grants.schedule`.
 Retention defaults to 365 days and can be extended with
 `access.resource_grants.prune_days`.
+Expired memberships, soft-deleted groups, principal tombstones, epoch counters
+and source slot high-water marks remain in storage until the product explicitly
+retires them. Source slot marks continue to block stale replays after grant
+pruning.
 
 - **`Gate::before` order**:
   no user → abstain; a bound actor that is not the Gate user → abstain; an
@@ -506,11 +515,15 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.migrations.principals` | `true` | Load the package principals migration |
 | `access.migrations.locks` | `true` | Load the `access_locks` migration (the super-admin mutex SuperAdminGuard and ExclusiveSuperAdmin need) |
 | `access.principals.model` | `Principal::class` | Principal model (a subclass is allowed) |
-| `access.principals.types` | `user`, `service`, `agent` | Principal types the product uses |
+| `access.principals.types` | `user`, `service`, `agent`, `ceiling` | Principal types the product uses |
 | `access.principals.organisation_required` | `false` | Organisation CHECK on principals; read when the migration runs |
 | `access.principals.instance_types` | empty | Singleton instance-level types; read when the migration runs |
 | `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `user_group_user.granted_by`, `principals.user_id` and `principals.created_by`, and for the erasure check |
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
+| `access.resource_grants.enabled` | `false` | Enable the resource grant and perimeter integration |
+| `access.resource_grants.migrations` | `true` | Run the resource grant migrations when the integration is enabled |
+| `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365 |
+| `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
 | `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
 Environment variables: `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` (both
@@ -583,9 +596,9 @@ All freeze at `1.0.0` (forward-only afterwards).
 
 The package owns `user_groups`, `user_group_user`, `user_group_role`,
 `principals` and `access_locks` (the super-admin mutex row); their names are
-fixed. Spatie's tables stay Spatie's: the
-package never creates or alters them. Products own the columns they add to
-`roles` (`public_id`, …), asserted by `Testing\AssertsRolesSchema`.
+fixed. Products own the published Spatie tables. The optional resource grant
+migration adds or backfills `roles.public_id`. `Testing\AssertsRolesSchema`
+checks that public identifier and the product's role columns.
 
 - **Dates:** every date column of the four tables (`created_at`,
   `updated_at`, `deleted_at`, `starts_at`, `expires_at`, `deactivated_at`)
@@ -608,10 +621,11 @@ package never creates or alters them. Products own the columns they add to
   organisation and source connection. A null connection uses the source's
   default slot. The principal directory exports and clears these fields for
   subject and owned records during export and erasure respectively.
-- **Case-exact identifiers.** `user_groups.external_id` and `principals.external_id` use a NO PAD binary
+- **Case-exact identifiers.** `user_groups.external_id`, `principals.external_id`
+  and provisioning `source` columns use a NO PAD binary
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`),
   so `'abc'` and `'abc '` differ on every engine, as on PostgreSQL and
-  SQLite. The other string columns hold enum values or UUID text.
+  SQLite. Provisioning source names allow up to 96 characters.
 - **No `schema_version`:** no row stores a serialized payload or a
   fingerprint, and `metadata` is product-owned JSON the package never reads,
   so there is no row format to version (F8). See
@@ -665,9 +679,8 @@ From `1.0.0` the public API is everything this page lists. Code tagged
   a method to one breaks every implementation, so it is a major change. A new
   capability comes as a new optional interface the implementation may also
   implement, as `ListsAllGroupRolesContract` does for
-  `GroupRoleSourceContract`. `Principals\PrincipalDirectory` is *consumed
-  only* (the package implements it; products call it), so a new method there
-  is a minor change; products never implement it.
+  `GroupRoleSourceContract`. The package supplies the default implementation of
+  `PrincipalDirectoryContract`, which products can replace.
 - Migrations are forward-only after `1.0.0`: a schema change is a new
   migration, never an edit.
 - Before `1.0.0` (`0.x`), a minor may break; each break is recorded in

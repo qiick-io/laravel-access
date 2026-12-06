@@ -15,7 +15,7 @@ it('reads and sets the Spatie permissions team id', function (): void {
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->shouldReceive('getPermissionsTeamId')->once()->andReturn(7);
     $registrar->shouldReceive('setPermissionsTeamId')->once()->with(9);
-    $registrar->shouldReceive('forgetCachedPermissions')->once()->andReturn(true);
+    $registrar->shouldReceive('clearPermissionsCollection')->once();
 
     $guard = Mockery::mock(Guard::class);
     $guard->shouldReceive('user')->andReturn(null);
@@ -75,7 +75,7 @@ it('unsets roles and permissions on the authenticated user and flushes the resol
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->shouldReceive('setPermissionsTeamId')->once()->with('org-a');
-    $registrar->shouldReceive('forgetCachedPermissions')->once()->andReturn(true);
+    $registrar->shouldReceive('clearPermissionsCollection')->once();
 
     $guard = Mockery::mock(Guard::class);
     $guard->shouldReceive('user')->andReturn($user);
@@ -189,7 +189,7 @@ it('unsets relations on the AccessContext actor even when the default guard has 
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->shouldReceive('setPermissionsTeamId')->once()->with('org-b');
-    $registrar->shouldReceive('forgetCachedPermissions')->once()->andReturn(true);
+    $registrar->shouldReceive('clearPermissionsCollection')->once();
 
     $guard = Mockery::mock(Guard::class);
     $guard->shouldReceive('user')->andReturn($guardUser);
@@ -209,7 +209,7 @@ it('unsets relations on the AccessContext actor even when the default guard has 
 it('skips user work but still flushes the resolver when nobody is authenticated', function (): void {
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->shouldReceive('setPermissionsTeamId')->once()->with(null);
-    $registrar->shouldReceive('forgetCachedPermissions')->once()->andReturn(true);
+    $registrar->shouldReceive('clearPermissionsCollection')->once();
 
     $guard = Mockery::mock(Guard::class);
     $guard->shouldReceive('user')->andReturn(null);

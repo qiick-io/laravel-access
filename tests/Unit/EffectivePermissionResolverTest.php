@@ -12,6 +12,7 @@ use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\PermissionedFakeUser;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -798,9 +799,21 @@ it('deduplicates duplicate role names from the same user', function (): void {
         ->and($resolver->permissionsFor($user))->toBe(['can-show-users']);
 });
 
-it('falls back to unknown when the auth identifier is neither int nor string', function (): void {
-    $user = new class implements Authenticatable
+it('keeps permission verdicts isolated for users without scalar identifiers', function (): void {
+    $makeUser = static fn (mixed $identifier, array $permissionNames, array $roleNames = []): Authenticatable => new class($identifier, $permissionNames, $roleNames) implements Authenticatable
     {
+        public function __construct(private mixed $identifier, private array $permissionNames, private array $roleNames) {}
+
+        public function getAllPermissions(): array
+        {
+            return array_map(static fn (string $name) => new Permission(['name' => $name]), $this->permissionNames);
+        }
+
+        public function getRoleNames(): array
+        {
+            return $this->roleNames;
+        }
+
         public function getAuthIdentifierName(): string
         {
             return 'id';
@@ -808,7 +821,7 @@ it('falls back to unknown when the auth identifier is neither int nor string', f
 
         public function getAuthIdentifier(): mixed
         {
-            return ['nested' => true];
+            return $this->identifier;
         }
 
         public function getAuthPasswordName(): string
@@ -859,8 +872,22 @@ it('falls back to unknown when the auth identifier is neither int nor string', f
         $registrar,
     );
 
-    expect($resolver->roleNamesFor($user))->toBe([])
-        ->and($resolver->permissionsFor($user))->toBe([]);
+    $first = $makeUser(new ArrayObject(['first']), ['can-show-users'], ['super-admin']);
+    $second = $makeUser(new ArrayObject(['second']), []);
+    $unsaved = $makeUser(null, []);
+    $valid = $makeUser('unknown', ['can-edit-users']);
+    $emptyString = $makeUser('', ['can-view-roles']);
+
+    expect($resolver->permissionsFor($first))->toBe(['can-show-users'])
+        ->and($resolver->permissionsFor($second))->toBe([])
+        ->and($resolver->permissionsFor($valid))->toBe(['can-edit-users'])
+        ->and($resolver->permissionsFor($emptyString))->toBe(['can-view-roles'])
+        ->and($resolver->permissionsFor($unsaved))->toBe([])
+        ->and($resolver->cachedVerdictCount($first))->toBe(0)
+        ->and($resolver->isSuperAdmin($first))->toBeFalse();
+    $resolver->forget($first);
+    expect($resolver->cachedVerdictCount($valid))->toBeGreaterThan(0)
+        ->and($resolver->cachedVerdictCount($emptyString))->toBeGreaterThan(0);
 });
 
 it('bounds an owner ceiling by assigned permissions, or by the vocabulary for a super-admin', function (): void {

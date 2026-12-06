@@ -156,6 +156,32 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
             });
     }
 
+    /**
+     * A superset of possible instance holders. Include scheduled memberships so
+     * a start time crossing the recount cannot hide a valid candidate.
+     *
+     * @param  list<mixed>  $roleIds
+     * @return list<mixed>
+     *
+     * @internal
+     */
+    public function possibleInstanceHolders(Authenticatable $user, array $roleIds): array
+    {
+        $connectionName = $this->database->getDefaultConnection();
+
+        if ($roleIds === [] || ! $this->isGroupMember($user, $connectionName)) {
+            return [];
+        }
+
+        $members = $this->database->connection($connectionName)->table('user_group_user')
+            ->join('user_groups', 'user_groups.id', '=', 'user_group_user.user_group_id')
+            ->join('user_group_role', 'user_group_role.user_group_id', '=', 'user_groups.id')
+            ->where('user_groups.is_instance', true)->whereNull('user_groups.deleted_at')
+            ->whereIn('user_group_role.role_id', $roleIds)->lockForUpdate()->pluck('user_group_user.user_id');
+
+        return array_values($members->all());
+    }
+
     private static function whereInstanceGroup(Builder $query): void
     {
         $query->where('user_groups.is_instance', true);

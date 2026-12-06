@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Enums\DeactivationReasonEnum;
@@ -18,7 +19,6 @@ use Qiick\Access\Laravel\NoTeamContext;
 use Qiick\Access\Laravel\SpatieTeamContext;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\Principals\PrincipalCeiling;
-use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\UuidTeamPermissionMigration;
@@ -68,7 +68,7 @@ beforeEach(function (): void {
     $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $this->app->forgetInstance(PrincipalDirectory::class);
+    $this->app->forgetInstance(PrincipalDirectoryContract::class);
 
     Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
     Permission::create(['name' => FakePermissionEnum::CanEditUsers->value, 'guard_name' => 'web']);
@@ -113,9 +113,9 @@ function ceiling(): PrincipalCeiling
     return app(PrincipalCeiling::class);
 }
 
-function principals(): PrincipalDirectory
+function principals(): PrincipalDirectoryContract
 {
-    return app(PrincipalDirectory::class);
+    return app(PrincipalDirectoryContract::class);
 }
 
 it('allows what the user behind a membership principal holds in that organisation', function (): void {
@@ -214,7 +214,7 @@ it('works without organisations, as in a single-tenant product', function (): vo
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
     Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
-    $this->app->forgetInstance(PrincipalDirectory::class);
+    $this->app->forgetInstance(PrincipalDirectoryContract::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
     $user = SpatieUser::query()->create(['email' => 'single@example.com']);
     $user->givePermissionTo(FakePermissionEnum::CanShowUsers->value);

@@ -112,7 +112,7 @@ final readonly class CredentialCeilingService
             $encoded = $this->terms->encode($this->registry->find($grant->resourceType), $grant->constraints);
             $storedGrantId = $database->table('resource_grants')->useWritePdo()->where('public_id', $arm->publicId)
                 ->where('schema_version', 1)->where('term_count', count($encoded['terms']))
-                ->where('predicate_digest', hash('sha256', $encoded['canonical']))->value('id');
+                ->where('predicate_digest', ResourceGrantTermsService::digest($encoded['canonical']))->value('id');
 
             if ($storedGrantId === null) {
                 throw new RuntimeException('The credential ceiling predicate no longer matches its grant.');

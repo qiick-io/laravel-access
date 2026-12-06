@@ -79,7 +79,7 @@ DECLARATION_ONLY_FILES=(
   src/Data/ResourceRelationData.php
   src/Data/ResourceSourceData.php
   src/Data/ResourceTypeData.php
-  src/Principals/PrincipalDirectory.php
+  src/Contracts/PrincipalDirectoryContract.php
   src/Principals/UserHasPrincipalsException.php
   src/Resources/PerimeterMissingException.php
 )

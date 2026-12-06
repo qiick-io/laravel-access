@@ -15,12 +15,13 @@ use Qiick\Access\Enums\GrantSubjectEnum;
 final readonly class ResourceGrantData
 {
     /**
+     * @param  string  $subject  public UUID for a principal, group or role, or the registered audience name
      * @param  array<string, mixed>  $constraints
      * @param  array<string, scalar|null>  $metadata
      */
     public function __construct(
         public GrantSubjectEnum $subjectKind,
-        public int|string $subject,
+        public string $subject,
         public ?string $organisationId,
         public string $resourceType,
         public ResourceScopeData $scope,

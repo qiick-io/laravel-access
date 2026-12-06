@@ -65,7 +65,7 @@ return new class extends Migration
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->json('constraints');
             $table->unsignedSmallInteger('term_count');
-            $table->string('predicate_digest', 64)->collation($collation);
+            $table->string('predicate_digest', 512)->collation($collation);
             $table->dateTime('starts_at')->nullable();
             $table->dateTime('expires_at')->nullable()->index();
             $table->dateTime('revoked_at')->nullable();
@@ -122,7 +122,7 @@ return new class extends Migration
         });
         $schema->create('resource_grant_epochs', static function (Blueprint $table) use ($collation): void {
             $table->string('boundary_key', 36)->collation($collation);
-            $table->string('subject_key', 64)->collation($collation);
+            $table->string('subject_key', 512)->collation($collation);
             $table->unsignedBigInteger('version')->default(0);
             $table->primary(['boundary_key', 'subject_key'], 'access_grant_epoch_key');
         });

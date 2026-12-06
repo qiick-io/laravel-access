@@ -54,7 +54,9 @@ final readonly class SyncResourceRolesAction
             $this->roles->run($subject, static function () use ($subject, $roleIds): void {
                 $subject->syncRoles($roleIds);
             });
-            $subjectContext = ['organisation_id' => $organisationId, 'subject_key' => $subject->getKey(), 'is_provisioning' => $isProvisioning];
+            $subjectContext = ['organisation_id' => $organisationId,
+                'subject_public_id' => ResourceGrantSnapshotService::userPublicId($subject->getConnection(), $subject->getKey()),
+                'is_provisioning' => $isProvisioning];
             $after = $this->roleRelation($subject)->orderBy($column)->pluck($column)->all();
 
             if ($before !== $after) {

@@ -80,7 +80,7 @@ final class SpatieTeamQueueBoundary
 
         $registrar = $this->app->make(PermissionRegistrar::class);
         $registrar->setPermissionsTeamId($teamId);
-        $registrar->forgetCachedPermissions();
+        $registrar->clearPermissionsCollection();
     }
 
     private function resetTeamId(): void

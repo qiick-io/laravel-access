@@ -8,7 +8,7 @@ use Qiick\Access\Data\PrincipalData;
 use Qiick\Access\Enums\DeactivationReasonEnum;
 
 /**
- * Dispatched after PrincipalDirectory::deactivate() or markErased() commits,
+ * Dispatched after PrincipalDirectoryContract::deactivate() or markErased() commits,
  * including any transaction the caller wraps them in.
  * Products revoke the API keys of the principal and of every owned principal
  * in a listener (qiick/laravel-api-keys reason `owner`); the two packages stay

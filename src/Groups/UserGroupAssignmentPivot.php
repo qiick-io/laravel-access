@@ -6,6 +6,7 @@ namespace Qiick\Access\Groups;
 
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use LogicException;
+use Qiick\Access\Laravel\StoresUtcDatesTrait;
 
 /** Enforces the relation's write context when a pivot is persisted directly.
  *
@@ -13,6 +14,14 @@ use LogicException;
  */
 final class UserGroupAssignmentPivot extends Pivot
 {
+    use StoresUtcDatesTrait;
+
+    /** Keep the public pivot attributes as database strings while normalizing writes. */
+    public function setAttribute($key, $value)
+    {
+        return parent::setAttribute($key, in_array($key, ['starts_at', 'expires_at'], true) ? $this->fromDateTime($value) : $value);
+    }
+
     /** @param array{touch?: bool|null} $options */
     public function save(array $options = []): bool
     {

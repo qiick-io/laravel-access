@@ -24,6 +24,9 @@ Multiple complete grants for the same subject and scope can coexist.
 | `created_by`, `revoked_by`, `revocation_reason` | Nullable indexed FKs to configured users with delete restricted, plus a bounded registered reason code. System operations use null actors. Erasure clears both references on surviving rows. |
 | `metadata`, `created_at`, `updated_at` | Optional JSON metadata for approved operational labels. It has no authorization meaning and obeys the same privacy policy. UTC `dateTime` values record creation and revision of administrative state. |
 
+[Stored formats](stored-formats.md) defines the canonical constraint bytes,
+predicate digest and epoch key encodings.
+
 Authorizing fields and normalized terms are immutable. Changes create a new
 grant and revoke the old grant atomically. Hold the source lock for
 source-driven writes. Register each source as live or trace-only.

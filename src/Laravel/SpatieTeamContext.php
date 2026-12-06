@@ -12,7 +12,7 @@ use Spatie\Permission\PermissionRegistrar;
 
 /**
  * TeamContextContract backed by Spatie's permissions team id (C29).
- * switchTo sets the team id, flushes Spatie's permission cache, unsets the
+ * switchTo sets the team id, clears Spatie's in-memory permission collection, unsets the
  * actor user's roles/permissions relations (AccessContext owner when bound,
  * otherwise the default guard user), and flushes the package resolver cache.
  * AccessServiceProvider wires that flush; it never clears the bound actor.
@@ -46,7 +46,7 @@ final class SpatieTeamContext implements TeamContextContract
     public function switchTo(string|int|null $id): void
     {
         $this->registrar->setPermissionsTeamId($id);
-        $this->registrar->forgetCachedPermissions();
+        $this->registrar->clearPermissionsCollection();
 
         ($this->flushResolvedPermissions)();
 

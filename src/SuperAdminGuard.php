@@ -23,7 +23,7 @@ use RuntimeException;
  *
  * `wouldLeaveNoActiveSuperAdmin` first takes {@see SuperAdminMutex} (the one
  * mutex of every super-admin write, which also fails a stale snapshot as a
- * serialization failure), then `SELECT … FOR UPDATE` locks on the active-user
+ * serialization failure), then `SELECT … FOR UPDATE` locks on the candidate active-user
  * set and their role assignments, in a transaction on that set's
  * connection, so concurrent demotions cannot both commit to zero. The
  * recount uses locking (current) reads with resolver/relation caches
@@ -66,7 +66,7 @@ final class SuperAdminGuard
      * 1. the guard takes SuperAdminMutex;
      * 2. `$lock` takes the caller's own locks (the rows the write hangs on,
      *    the users it touches) with locking reads;
-     * 3. the guard locks every active user and their role assignments;
+     * 3. the guard locks candidate active users and their role assignments;
      * 4. `$authorize` re-checks the actor against the locked state; throwing
      *    refuses the write;
      * 5. the guard counts with locking reads, runs `$change`, counts again.
@@ -133,7 +133,7 @@ final class SuperAdminGuard
     }
 
     /**
-     * Locks every active user, then their role assignments, with locking reads
+     * Locks candidate active users, then their role assignments, with locking reads
      * only, so the first plain read (and the InnoDB snapshot) comes after.
      *
      * @return Collection<int, Authenticatable>
@@ -141,7 +141,7 @@ final class SuperAdminGuard
     private function lockActiveUsersAndRoles(): Collection
     {
         /** @var Collection<int, mixed> $activeUsers */
-        $activeUsers = $this->activeUsers->query()->lockForUpdate()->get();
+        $activeUsers = $this->resolver->superAdminCandidates($this->activeUsers->query())->lockForUpdate()->get();
         $activeUsers = $activeUsers->filter(static fn (mixed $user): bool => $user instanceof Authenticatable);
 
         foreach ($activeUsers as $user) {

@@ -55,7 +55,7 @@ final class UserDeletionGuard
      * checked where its rows live.
      *
      * @throws LogicException when access.principals.model is not Principal or a
-     *                        subclass: the guard fails closed, as PrincipalDirectory does
+     *                        subclass: the guard fails closed, as PrincipalDirectoryContract does
      */
     private function principalModel(): Principal
     {

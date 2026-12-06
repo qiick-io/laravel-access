@@ -109,7 +109,7 @@ final readonly class ResourceDelegationService
             $this->subjects->provenance($authority, $human['id'], $proposed->organisationId, $alias);
 
             if ((clone $authority)->where("{$alias}.effect", 'deny')->exists()
-                || ! $this->hasCoveringGrant($authority->where("{$alias}.effect", 'allow'), $proposed)) {
+                || ! $this->hasCoveringGrant($database, $authority->where("{$alias}.effect", 'allow'), $proposed)) {
                 throw new LogicException('The change exceeds the grantor’s live delegable resource authority.');
             }
         }
@@ -193,11 +193,11 @@ final readonly class ResourceDelegationService
         $rows = $potential->lazyById(100);
 
         foreach ($rows as $row) {
-            $this->assertGrant($database, $this->decode($row), $grantor);
+            $this->assertGrant($database, $this->decode($database, $row), $grantor);
         }
     }
 
-    private function hasCoveringGrant(Builder $authority, ResourceGrantData $proposed): bool
+    private function hasCoveringGrant(Connection $database, Builder $authority, ResourceGrantData $proposed): bool
     {
         $count = $authority->getConnection()->table('resource_grant_terms')->selectRaw('count(*)')
             ->whereColumn('grant_id', 'delegable_grant.id');
@@ -207,7 +207,7 @@ final readonly class ResourceDelegationService
         $rows = $authority->lazyById(100, 'delegable_grant.id', 'id');
 
         foreach ($rows as $row) {
-            if ($this->containment->covers($this->decode($row), $proposed)) {
+            if ($this->containment->covers($this->decode($database, $row), $proposed)) {
                 return true;
             }
         }
@@ -216,7 +216,7 @@ final readonly class ResourceDelegationService
     }
 
     /** @param StoredGrant $row */
-    private function decode(object $row): ResourceGrantData
+    private function decode(Connection $database, object $row): ResourceGrantData
     {
         $kind = GrantSubjectEnum::from($row->subject_kind);
         $subject = match ($kind) {
@@ -240,14 +240,14 @@ final readonly class ResourceDelegationService
         /** @var array<string, mixed> $constraints */
         $canonical = $this->terms->encode($this->registry->find($row->resource_type), $constraints)['canonical'];
 
-        if (! hash_equals($row->predicate_digest, hash('sha256', $canonical))) {
+        if (! hash_equals($row->predicate_digest, ResourceGrantTermsService::digest($canonical))) {
             throw new LogicException('A stored delegation predicate does not match its indexed terms.');
         }
 
         $zone = new DateTimeZone('UTC');
 
         return new ResourceGrantData(
-            $kind, $subject, $row->organisation_id, $row->resource_type, new ResourceScopeData($row->scope_kind, $row->scope_public_id),
+            $kind, ResourceGrantSnapshotService::subject($database, $kind, $subject), $row->organisation_id, $row->resource_type, new ResourceScopeData($row->scope_kind, $row->scope_public_id),
             $row->action_key, GrantEffectEnum::Allow, $constraints, $row->action_kind === 'bundle' ? $row->action_version : null,
             $row->starts_at === null ? null : new DateTimeImmutable($row->starts_at, $zone),
             $row->expires_at === null ? null : new DateTimeImmutable($row->expires_at, $zone),

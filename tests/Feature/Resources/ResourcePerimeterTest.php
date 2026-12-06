@@ -38,6 +38,7 @@ use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\Contracts\PerimeterActorResolverContract;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\PrincipalNarrowingContract;
 use Qiick\Access\Contracts\ResourceConstraintCompilerContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
@@ -71,7 +72,6 @@ use Qiick\Access\Groups\UserGroupPolicy;
 use Qiick\Access\Groups\WriteResourceGroupAction;
 use Qiick\Access\Laravel\ResourceAccessServiceProvider;
 use Qiick\Access\Principals\Principal;
-use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Resources\ActivateResourcePolicyAction;
 use Qiick\Access\Resources\CredentialCeilingService;
 use Qiick\Access\Resources\GuardsResourcePerimeterTrait;
@@ -79,6 +79,7 @@ use Qiick\Access\Resources\GuardsResourceRoleWritesTrait;
 use Qiick\Access\Resources\PerimeterBuilder;
 use Qiick\Access\Resources\PerimeterEvaluatorService;
 use Qiick\Access\Resources\PerimeterMissingException;
+use Qiick\Access\Resources\PerimeterSubjectsService;
 use Qiick\Access\Resources\ResourceDelegationService;
 use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceGrantContainmentService;
@@ -106,6 +107,7 @@ pest()->group('engines');
 
 const PERIMETER_ORGANISATION = 'a791c038-670c-4a46-9967-f6160aef638a';
 const PERIMETER_SIBLING = 'b791c038-670c-4a46-9967-f6160aef638a';
+const PERIMETER_USER = 'f791c038-670c-4a46-9967-f6160aef638a';
 const PERIMETER_PERSON = 'c791c038-670c-4a46-9967-f6160aef638a';
 const PERIMETER_CEILING = 'd791c038-670c-4a46-9967-f6160aef638a';
 const PERIMETER_PRODUCT = 'e791c038-670c-4a46-9967-f6160aef638a';
@@ -122,6 +124,7 @@ beforeEach(function (): void {
     Schema::create('users', static function (Blueprint $table): void {
         $table->id();
         $table->string('name');
+        $table->uuid('public_id')->nullable()->unique();
         $table->boolean('is_active')->default(true);
     });
     Schema::create('roles', static function (Blueprint $table): void {
@@ -156,7 +159,7 @@ beforeEach(function (): void {
         $table->string('operation');
     });
 
-    DB::table('users')->insert(['id' => 1, 'name' => 'Fixture subject']);
+    DB::table('users')->insert(['id' => 1, 'name' => 'Fixture subject', 'public_id' => PERIMETER_USER]);
     DB::table('principals')->insert([
         ['id' => PERIMETER_PERSON, 'organisation_id' => PERIMETER_ORGANISATION, 'type' => 'user', 'name' => 'Fixture person', 'user_id' => 1, 'owner_principal_id' => null],
         ['id' => PERIMETER_CEILING, 'organisation_id' => PERIMETER_ORGANISATION, 'type' => 'ceiling', 'name' => 'Fixture profile', 'user_id' => null, 'owner_principal_id' => PERIMETER_PERSON],
@@ -271,11 +274,103 @@ function perimeterFixtureRole(string $name, ?string $boundary = PERIMETER_ORGANI
     return (int) DB::table('roles')->insertGetId(['name' => $name, 'guard_name' => 'web', 'public_id' => (string) Str::uuid7(), 'organisation_id' => $boundary]);
 }
 
+function perimeterRolePublicId(int $role): string
+{
+    return (string) DB::table('roles')->where('id', $role)->value('public_id');
+}
+
 function perimeterEpoch(?string $boundary, string $kind, int|string $identity): int
 {
     return (int) DB::table('resource_grant_epochs')->where('boundary_key', $boundary ?? 'instance')
         ->where('subject_key', ResourceEpochService::subject($kind, $identity))->value('version');
 }
+
+it('stores UTC dates and agrees on principal expiry with a non-UTC application timezone', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    config()->set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+    $this->travelTo(new DateTimeImmutable('2026-07-12T11:00:00+02:00'));
+
+    try {
+        $directory = app(PrincipalDirectoryContract::class);
+        $principal = $directory->createService('service', PERIMETER_ORGANISATION, 'UTC principal');
+        $principal->forceFill(['expires_at' => '2026-07-12'])->save();
+        $dateOnly = (new Principal)->setDateFormat('Y-m-d')->setRawAttributes(['expires_at' => '2026-07-12']);
+        expect($principal->fresh()->getRawOriginal('expires_at'))->toBe('2026-07-12 00:00:00')
+            ->and($dateOnly->expires_at->toIso8601ZuluString())->toBe('2026-07-12T00:00:00Z');
+
+        $expiresAt = now()->subMinutes(30);
+        $principal->forceFill(['expires_at' => $expiresAt])->save();
+        $principal->refresh();
+
+        expect($expiresAt->format('P'))->toBe('+02:00')
+            ->and($principal->getRawOriginal('created_at'))->toBe('2026-07-12 09:00:00')
+            ->and($principal->getRawOriginal('expires_at'))->toBe('2026-07-12 08:30:00')
+            ->and($principal->expires_at->toIso8601ZuluString())->toBe('2026-07-12T08:30:00Z')
+            ->and($directory->isActive($principal->id))->toBeFalse()
+            ->and(Principal::query()->active()->whereKey($principal->id)->exists())->toBeFalse()
+            ->and(app(PerimeterSubjectsService::class)->chain(DB::connection(), $principal->id, PERIMETER_ORGANISATION, '2026-07-12 09:00:00'))->toBe([]);
+
+        $principal->forceFill(['expires_at' => '2026-07-12T11:30:00+02:00'])->save();
+        expect($principal->fresh()->getRawOriginal('expires_at'))->toBe('2026-07-12 09:30:00')
+            ->and($directory->isActive($principal->id))->toBeTrue()
+            ->and(Principal::query()->active()->whereKey($principal->id)->exists())->toBeTrue()
+            ->and(app(PerimeterSubjectsService::class)->chain(DB::connection(), $principal->id, PERIMETER_ORGANISATION, '2026-07-12 09:00:00'))->toHaveCount(1);
+
+        $directory->deactivate($principal, DeactivationReasonEnum::Admin);
+        expect($principal->fresh()->getRawOriginal('deactivated_at'))->toBe('2026-07-12 09:00:00');
+
+        $group = perimeterUserGroup();
+        $group->members()->attach(1, ['starts_at' => now(), 'expires_at' => new DateTimeImmutable('2026-07-12T12:00:00+02:00')]);
+        $membership = DB::table('user_group_user')->where('user_group_id', $group->id);
+        expect((array) $membership->first())->toMatchArray([
+            'starts_at' => '2026-07-12 09:00:00', 'expires_at' => '2026-07-12 10:00:00',
+            'created_at' => '2026-07-12 09:00:00', 'updated_at' => '2026-07-12 09:00:00',
+        ])->and($group->getRawOriginal('created_at'))->toBe('2026-07-12 09:00:00');
+
+        $explicitTimestampGroup = perimeterUserGroup();
+        $explicitTimestampGroup->members()->attach(1, ['created_at' => now()->subHour(), 'updated_at' => now()->subMinutes(30)]);
+        $explicitTimestamps = DB::table('user_group_user')->where('user_group_id', $explicitTimestampGroup->id)->first();
+        expect($explicitTimestamps->created_at)->toBe('2026-07-12 08:00:00')
+            ->and($explicitTimestamps->updated_at)->toBe('2026-07-12 08:30:00');
+
+        $directPivot = new UserGroupAssignmentPivot;
+        $directPivot->forceFill(['starts_at' => now(), 'expires_at' => now()->addHour()]);
+        expect($directPivot->getAttributes())->toMatchArray(['starts_at' => '2026-07-12 09:00:00', 'expires_at' => '2026-07-12 10:00:00']);
+
+        $group->delete();
+        expect($group->getRawOriginal('deleted_at'))->toBe('2026-07-12 09:00:00');
+
+        $this->travel(15)->minutes();
+        $explicitTimestampGroup->members()->updateExistingPivot(1, ['expires_at' => now()->addHour()]);
+        $updated = DB::table('user_group_user')->where('user_group_id', $explicitTimestampGroup->id)->first();
+        expect($updated->created_at)->toBe('2026-07-12 08:00:00')
+            ->and($updated->updated_at)->toBe('2026-07-12 09:15:00')
+            ->and($updated->expires_at)->toBe('2026-07-12 10:15:00');
+    } finally {
+        $this->travelBack();
+        date_default_timezone_set($previousTimezone);
+    }
+});
+
+it('retains the full provisioning source and tagged hash envelopes', function (): void {
+    $source = str_pad('microsoft-entra-id.', 96, 'a');
+    $group = perimeterUserGroup();
+    $group->forceFill(['source' => $source, 'external_id' => 'group'])->save();
+    $group->members()->attach(1, ['source' => $source]);
+    $principal = Principal::query()->findOrFail(PERIMETER_PERSON);
+    $principal->forceFill(['source' => $source, 'external_id' => 'person'])->save();
+
+    $grantId = createPerimeterGrant();
+    $digest = DB::table('resource_grants')->where('public_id', $grantId)->value('predicate_digest');
+    $epoch = DB::table('resource_grant_epochs')->where('boundary_key', PERIMETER_ORGANISATION)->value('subject_key');
+
+    expect($group->fresh()->source)->toBe($source)
+        ->and($group->members()->sole()->pivot->source)->toBe($source)
+        ->and($principal->fresh()->source)->toBe($source)
+        ->and($digest)->toBe('sha256:v1:'.hash('sha256', '{}'))
+        ->and($epoch)->toBe('sha256:v1:'.hash('sha256', 'principal:'.PERIMETER_PERSON));
+});
 
 it('gives groups stable public identity and exposes scheduled member and role metadata', function (): void {
     $group = perimeterUserGroup(PERIMETER_ORGANISATION);
@@ -369,7 +464,7 @@ it('checks group authority again for enrollment, role sync and restoration', fun
     $audit = collect(app(ResourceGrantGovernanceContract::class)->snapshots)->keyBy('operation');
     expect($audit['group-membership']['before'])->toMatchArray([
         'public_id' => $group->public_id, 'organisation_id' => PERIMETER_ORGANISATION,
-        'member_key' => 1, 'membership' => null, 'is_provisioning' => true,
+        'member_public_id' => PERIMETER_USER, 'membership' => null, 'is_provisioning' => true,
     ])
         ->and($audit['group-membership']['after']['membership'])->toBe(['starts_at' => '2026-04-04 06:00:00', 'expires_at' => '2026-04-08 06:00:00'])
         ->and($audit['group-role-sync']['before']['role_public_ids'])->toBe([])
@@ -390,7 +485,7 @@ it('keeps group grant retirement and audited deletion atomic', function (): void
     $group = perimeterUserGroup();
     $this->app->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
     app(WriteResourceGrantAction::class)->create(new ResourceGrantData(
-        GrantSubjectEnum::Group, $group->id, PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow,
+        GrantSubjectEnum::Group, $group->public_id, PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow,
     ), isProvisioning: true);
     $action = app(WriteResourceGroupAction::class);
     app(ResourceGrantGovernanceContract::class)->shouldRefuse = true;
@@ -526,9 +621,9 @@ it('keeps raw Spatie role pivots outside guarded transaction ownership', functio
         ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(1)
         ->and(DB::table('perimeter_audit_fixtures')->pluck('operation')->all())->toBe(['role-sync']);
     $audit = app(ResourceGrantGovernanceContract::class)->snapshots[0];
-    expect($audit['before'])->toMatchArray(['subject_key' => 1, 'organisation_id' => PERIMETER_ORGANISATION,
+    expect($audit['before'])->toMatchArray(['subject_public_id' => PERIMETER_USER, 'organisation_id' => PERIMETER_ORGANISATION,
         'role_public_ids' => [DB::table('roles')->where('id', $original)->value('public_id')], 'is_provisioning' => true])
-        ->and($audit['after'])->toMatchArray(['subject_key' => 1, 'organisation_id' => PERIMETER_ORGANISATION,
+        ->and($audit['after'])->toMatchArray(['subject_public_id' => PERIMETER_USER, 'organisation_id' => PERIMETER_ORGANISATION,
             'role_public_ids' => [DB::table('roles')->where('id', $role)->value('public_id')], 'is_provisioning' => true]);
 });
 
@@ -577,7 +672,7 @@ it('enforces live package delegation even when the product governance hook appro
     $writer = app(WriteResourceGrantAction::class);
     $group = perimeterUserGroup();
     $limits = ['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]];
-    $target = ['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->id];
+    $target = ['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id];
     expect(fn () => $writer->create(proposedPerimeterGrant($target)))->toThrow(LogicException::class, 'authenticated human grantor');
     $governance->grantor = 1;
     expect(fn () => $writer->create(proposedPerimeterGrant($target)))->toThrow(LogicException::class, 'exceeds the grantor’s live delegable resource authority');
@@ -611,8 +706,8 @@ it('denies narrow admin self-enrollment and restoration into a wider group and p
     $writer = app(WriteResourceGrantAction::class);
     $limits = ['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]];
     createPerimeterGrant($limits);
-    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $broad->id]), isProvisioning: true);
-    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $narrow->id, 'constraints' => $limits]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $broad->public_id]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $narrow->public_id, 'constraints' => $limits]), isProvisioning: true);
     app(ResourceGrantGovernanceContract::class)->grantor = 1;
     $groups = app(WriteResourceGroupAction::class);
     expect(fn () => $groups->addMember($broad, $member))->toThrow(LogicException::class, 'exceeds the grantor’s live delegable resource authority')
@@ -724,7 +819,7 @@ it('checks new direct and group role assignments against the live package perime
     $writer = app(WriteResourceGrantAction::class);
 
     foreach ([$broadRole => [], $narrowRole => $limits] as $role => $constraints) {
-        $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role, 'constraints' => $constraints]), isProvisioning: true);
+        $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role), 'constraints' => $constraints]), isProvisioning: true);
     }
 
     DB::table('users')->insert(['id' => 2, 'name' => 'Role recipient']);
@@ -764,8 +859,8 @@ it('checks every role and group an enrolled principal can reach in its own bound
         'name' => 'Prospective principal', 'type' => 'user', 'user_id' => 2,
     ]);
     $writer = app(WriteResourceGrantAction::class);
-    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role]), isProvisioning: true);
-    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->id]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role)]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id]), isProvisioning: true);
     $pivot = DB::table('model_has_roles');
     $pivot->insert(['role_id' => $role, 'model_id' => 2, 'model_type' => $member->getMorphClass(), 'organisation_id' => PERIMETER_SIBLING]);
     createPerimeterGrant(['fixture.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'support']]);
@@ -808,7 +903,7 @@ it('checks prospective audience and existing principal grants before enrollment 
     $expectedCalls = Mockery::mock(ResourceRoleDelegationContract::class);
     $expectedCalls->shouldReceive('assertPrincipalActivation')->twice();
     $this->app->instance(ResourceRoleDelegationContract::class, $expectedCalls);
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     expect(fn () => $directory->forMember($member, PERIMETER_ORGANISATION))->toThrow(LogicException::class, 'exceeds the grantor')
         ->and(DB::table('principals')->where('user_id', 2)->count())->toBe(0);
     $authority = createPerimeterGrant();
@@ -826,7 +921,7 @@ it('keeps delegated validity inside both the live membership and the grantor pri
     $this->travelTo($start);
     $group = perimeterUserGroup();
     $writer = app(WriteResourceGrantAction::class);
-    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->id]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id]), isProvisioning: true);
     $group->members()->attach(1, ['expires_at' => $start->addHour()]);
     app(ResourceGrantGovernanceContract::class)->grantor = 1;
     expect(fn () => $writer->create(proposedPerimeterGrant()))->toThrow(LogicException::class, 'exceeds the grantor')
@@ -1651,7 +1746,7 @@ it('treats a tagged empty allowlist and an incomplete term projection as denial'
 it('reads role and scheduled group memberships live in the requested boundary', function (): void {
     $role = DB::table('roles')->insertGetId(['name' => 'reader', 'guard_name' => 'web', 'public_id' => (string) Str::uuid7(), 'organisation_id' => null]);
     app(WriteResourceGrantAction::class)->create(new ResourceGrantData(
-        GrantSubjectEnum::Role, $role, PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'reader', GrantEffectEnum::Allow, bundleVersion: 1,
+        GrantSubjectEnum::Role, perimeterRolePublicId($role), PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'reader', GrantEffectEnum::Allow, bundleVersion: 1,
     ), isProvisioning: true);
     DB::table('model_has_roles')->insert(['role_id' => $role, 'model_id' => 1, 'model_type' => SpatieUser::class, 'organisation_id' => PERIMETER_SIBLING]);
     $evaluator = app(PerimeterEvaluatorService::class);
@@ -1722,8 +1817,8 @@ it('rolls back a revoke when the mirror or durable audit fails and does not rest
         ->and(app(PerimeterEvaluatorService::class)->allows(perimeterRequest(), 1))->toBeFalse();
 });
 
-it('rejects invalid grant shapes without writing a grant, term, source slot or audit', function (array $overrides, string $message): void {
-    expect(fn () => app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant($overrides), isProvisioning: true))->toThrow(InvalidArgumentException::class, $message)
+it('rejects invalid grant shapes without writing a grant, term, source slot or audit', function (array $overrides, string $message, string $exceptionClass = InvalidArgumentException::class): void {
+    expect(fn () => app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant($overrides), isProvisioning: true))->toThrow($exceptionClass, $message)
         ->and(DB::table('resource_grants')->count())->toBe(0)
         ->and(DB::table('resource_grant_terms')->count())->toBe(0)
         ->and(DB::table('resource_grant_source_slots')->count())->toBe(0)
@@ -1734,15 +1829,15 @@ it('rejects invalid grant shapes without writing a grant, term, source slot or a
     'empty window' => [['startsAt' => new DateTimeImmutable('2026-01-01 UTC'), 'expiresAt' => new DateTimeImmutable('2026-01-01 UTC')], 'Invalid grant boundary, window or effect.'],
     'descending window' => [['startsAt' => new DateTimeImmutable('2026-01-03 UTC'), 'expiresAt' => new DateTimeImmutable('2026-01-01 UTC')], 'Invalid grant boundary, window or effect.'],
     'principal needs UUID' => [['subject' => 'a-person'], 'Invalid grant principal.'],
-    'principal needs string' => [['subject' => 1], 'Invalid grant principal.'],
+    'principal needs string' => [['subject' => 1], 'must be of type string', TypeError::class],
     'principal UUID is lowercase' => [['subject' => strtoupper(PERIMETER_PERSON)], 'Invalid grant principal.'],
     'principal missing' => [['subject' => PERIMETER_PRODUCT], 'Invalid grant principal.'],
     'principal in another boundary' => [['organisationId' => PERIMETER_SIBLING], 'Invalid grant principal.'],
-    'group needs numeric ID' => [['subjectKind' => GrantSubjectEnum::Group, 'subject' => '22'], 'Invalid grant group.'],
-    'group missing' => [['subjectKind' => GrantSubjectEnum::Group, 'subject' => 22], 'Invalid grant group.'],
-    'role needs numeric ID' => [['subjectKind' => GrantSubjectEnum::Role, 'subject' => '22'], 'Invalid grant role.'],
-    'role missing' => [['subjectKind' => GrantSubjectEnum::Role, 'subject' => 22], 'Invalid grant role.'],
-    'audience needs key' => [['subjectKind' => GrantSubjectEnum::Audience, 'subject' => 22], 'Invalid grant audience.'],
+    'group requires public UUID' => [['subjectKind' => GrantSubjectEnum::Group, 'subject' => '22'], 'Invalid grant group.'],
+    'group missing' => [['subjectKind' => GrantSubjectEnum::Group, 'subject' => PERIMETER_PRODUCT], 'Invalid grant group.'],
+    'role requires public UUID' => [['subjectKind' => GrantSubjectEnum::Role, 'subject' => '22'], 'Invalid grant role.'],
+    'role missing' => [['subjectKind' => GrantSubjectEnum::Role, 'subject' => PERIMETER_PRODUCT], 'Invalid grant role.'],
+    'audience needs key' => [['subjectKind' => GrantSubjectEnum::Audience, 'subject' => 22], 'must be of type string', TypeError::class],
     'audience missing' => [['subjectKind' => GrantSubjectEnum::Audience, 'subject' => 'staff'], 'Invalid grant audience.'],
     'unknown resource' => [['resourceType' => 'missing'], 'Invalid reserved owner-equivalent grant.'],
     'reserved special action' => [['resourceType' => 'access.owner-equivalent', 'subject' => PERIMETER_CEILING], 'Invalid reserved owner-equivalent grant.'],
@@ -1825,7 +1920,7 @@ it('atomically replaces a newer source revision while preserving prior identity 
         ->and($second->source_slot)->toBe(65535)->and((int) $second->source_revision)->toBe(2)
         ->and(json_decode($second->metadata, true, flags: JSON_THROW_ON_ERROR))->toBe(['managed' => true])
         ->and($second->constraints)->toBe('{}')->and($first->metadata)->toBeNull()
-        ->and($second->predicate_digest)->toBe(hash('sha256', '{}'))
+        ->and($second->predicate_digest)->toBe('sha256:v1:'.hash('sha256', '{}'))
         ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(3)
         ->and((int) DB::table('resource_grant_source_slots')->value('highest_applied_revision'))->toBe(2);
     $revokeAudit = collect($governance->snapshots)->last(static fn (array $snapshot): bool => $snapshot['operation'] === 'revoke');
@@ -1833,9 +1928,9 @@ it('atomically replaces a newer source revision while preserving prior identity 
         ->and($governance->snapshots[0]['after'])->toMatchArray([
             'public_id' => $firstId, 'source_revision' => 1, 'schema_version' => 1, 'is_provisioning' => true,
         ])->and($revokeAudit['before'])->toMatchArray([
-            'public_id' => $firstId, 'revoked_at' => null, 'revoked_by' => null,
+            'public_id' => $firstId, 'revoked_at' => null, 'revoked_by_public_id' => null,
         ])->and($revokeAudit['after'])->toMatchArray([
-            'public_id' => $firstId, 'revoked_at' => $first->revoked_at, 'revoked_by' => 1, 'revocation_reason' => 'revision-change',
+            'public_id' => $firstId, 'revoked_at' => $first->revoked_at, 'revoked_by_public_id' => PERIMETER_USER, 'revocation_reason' => 'revision-change',
         ]);
     Event::assertDispatchedTimes(ResourceGrantCreatedEvent::class, 2);
     Event::assertDispatched(ResourceGrantCreatedEvent::class, static fn (ResourceGrantCreatedEvent $event): bool => $event->publicId === $secondId && $event->organisationId === PERIMETER_ORGANISATION && $event->resourceType === 'fixture.item' && $event->action === 'read');
@@ -1919,18 +2014,27 @@ it('fences grant inventory rows to an organisation or an explicit instance bound
     expect($inventory->sourceSlots('fixture.import', PERIMETER_PRODUCT))->toBe([PERIMETER_PRODUCT => [0 => 1, 1 => 1, 2 => 1]]);
 });
 
-it('returns normalised subject keys for each inventory lane', function (): void {
+it('round trips public subject identifiers through inventory and governance', function (): void {
     $registry = app(ResourceRegistryService::class);
     $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService($registry->types(), audiences: ['public']));
     $group = perimeterUserGroup();
     $role = perimeterFixtureRole('inventory-role');
     $inventory = app(ResourceGrantInventoryService::class);
+    $writer = app(WriteResourceGrantAction::class);
+    $governance = app(ResourceGrantGovernanceContract::class);
+    $governance->grantor = 1;
+
+    if (! Schema::hasColumn('resource_grants', 'is_live')) {
+        // MySQL adds an internal generated column to the row read at revoke.
+        Schema::table('resource_grants', static fn (Blueprint $table) => $table->boolean('is_live')->default(true));
+    }
 
     $grantIds = [];
 
-    foreach ([[GrantSubjectEnum::Group, $group->id], [GrantSubjectEnum::Role, $role], [GrantSubjectEnum::Audience, 'public']] as [$kind, $subject]) {
+    foreach ([[GrantSubjectEnum::Principal, PERIMETER_PERSON], [GrantSubjectEnum::Group, $group->public_id],
+        [GrantSubjectEnum::Role, perimeterRolePublicId($role)], [GrantSubjectEnum::Audience, 'public']] as [$kind, $subject]) {
         $grant = proposedPerimeterGrant(['subjectKind' => $kind, 'subject' => $subject]);
-        $publicId = app(WriteResourceGrantAction::class)->create($grant, isProvisioning: true);
+        $publicId = $writer->create($grant, isProvisioning: true);
         $grantIds[$publicId] = $grant;
     }
 
@@ -1938,7 +2042,52 @@ it('returns normalised subject keys for each inventory lane', function (): void 
 
     foreach ($grantIds as $publicId => $grant) {
         expect($inventory->find($publicId, PERIMETER_ORGANISATION)?->grant)->toEqual($grant);
-        expect($inventory->find($publicId, PERIMETER_ORGANISATION)?->grant->subject)->toBe($grant->subject);
+        expect($inventory->forSubjects(PERIMETER_ORGANISATION, $grant->subjectKind, [$grant->subject])->pluck('publicId')->all())->toBe([$publicId])
+            ->and($inventory->forSubjects(PERIMETER_SIBLING, $grant->subjectKind, [$grant->subject]))->toBeEmpty()
+            ->and($writer->revoke($publicId, PERIMETER_ORGANISATION, 'retired'))->toBeTrue();
+
+        $snapshot = collect($governance->snapshots)->last();
+
+        foreach ([$snapshot['before'], $snapshot['after']] as $state) {
+            expect($state)->toMatchArray(['public_id' => $publicId, 'subject_kind' => $grant->subjectKind->value, 'subject' => $grant->subject,
+                'created_by_public_id' => PERIMETER_USER])
+                ->and(array_intersect(['id', 'principal_id', 'user_group_id', 'role_id', 'audience', 'created_by', 'revoked_by', 'is_live'], array_keys($state)))->toBe([]);
+        }
+
+        expect($snapshot['before']['revoked_by_public_id'])->toBeNull()
+            ->and($snapshot['after']['revoked_by_public_id'])->toBe(PERIMETER_USER);
+    }
+});
+
+it('omits user attribution when a textual product identifier is not a UUID', function (): void {
+    Schema::table('users', static fn (Blueprint $table) => $table->string('public_id', 36)->nullable()->change());
+    DB::table('users')->where('id', 1)->update(['public_id' => 'legacy-user-key']);
+    $governance = app(ResourceGrantGovernanceContract::class);
+    $governance->grantor = 1;
+    createPerimeterGrant();
+
+    expect($governance->snapshots[0]['after'])->toHaveKey('created_by_public_id', null);
+});
+
+it('filters malformed and noncanonical public subjects before binding a UUID query', function (): void {
+    $grantId = createPerimeterGrant();
+    $inventory = app(ResourceGrantInventoryService::class);
+    $malformed = 'principal-slug';
+    $noncanonical = strtoupper(PERIMETER_PERSON);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    try {
+        $grants = $inventory->forSubjects(PERIMETER_ORGANISATION, GrantSubjectEnum::Principal, [$malformed, $noncanonical, PERIMETER_PERSON]);
+        $bindings = collect(DB::getQueryLog())->pluck('bindings')->flatten()->all();
+
+        expect($grants->pluck('publicId')->all())->toBe([$grantId])
+            ->and($bindings)->toContain(PERIMETER_PERSON)
+            ->and($bindings)->not->toContain($malformed)
+            ->and($bindings)->not->toContain($noncanonical);
+    } finally {
+        DB::disableQueryLog();
     }
 });
 
@@ -2058,11 +2207,11 @@ it('validates source slots, reason names and grants scoped to a team', function 
         ->and(DB::table('resource_grants')->where('public_id', $identity)->value('revoked_at'))->toBeNull();
 
     $role = perimeterFixtureRole('sibling', PERIMETER_SIBLING);
-    $roleGrant = proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role]);
+    $roleGrant = proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role)]);
     expect(fn () => $writer->create($roleGrant, isProvisioning: true))->toThrow(InvalidArgumentException::class, 'Invalid grant role.');
     DB::table('roles')->where('id', $role)->update(['organisation_id' => null]);
     expect($writer->create($roleGrant, isProvisioning: true))->not->toBeNull();
-    $instanceGrant = proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => $role, 'organisationId' => null]);
+    $instanceGrant = proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role), 'organisationId' => null]);
     expect(fn () => $writer->create($instanceGrant, isProvisioning: true))
         ->toThrow(InvalidArgumentException::class, 'Invalid registered grant action, boundary or scope.');
     config()->set('permission.teams', false);
@@ -2417,7 +2566,7 @@ it('intersects a role-bound credential with the selected live role policy', func
     $role = DB::table('roles')->insertGetId(['name' => 'limited-reader', 'guard_name' => 'web', 'public_id' => $roleUuid, 'organisation_id' => PERIMETER_ORGANISATION]);
     createPerimeterGrant();
     $roleGrant = app(WriteResourceGrantAction::class)->create(new ResourceGrantData(
-        GrantSubjectEnum::Role, $role, PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow,
+        GrantSubjectEnum::Role, perimeterRolePublicId($role), PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow,
         ['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]],
     ), isProvisioning: true);
     $ceilingGrant = createPerimeterGrant(ResourceGrantData::roleBinding($roleUuid), subject: PERIMETER_CEILING);
@@ -2437,7 +2586,7 @@ it('intersects a role-bound credential with the selected live role policy', func
     $candidate->update(['source' => 'manual', 'source_public_id' => null, 'source_slot' => null, 'source_revision' => null]);
     expect($evaluator->allows(perimeterRequest(), 1))->toBeTrue();
     $reservedDeny = app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
-        'subjectKind' => GrantSubjectEnum::Role, 'subject' => $role,
+        'subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role),
     ]), isProvisioning: true);
     DB::table('resource_grants')->where('public_id', $reservedDeny)
         ->update(['effect' => 'deny', 'scope_kind' => 'product', 'scope_public_id' => PERIMETER_SIBLING]);
@@ -2872,12 +3021,12 @@ it('resolves group and role subjects through live memberships and exact team and
     $role = perimeterFixtureRole('editor');
     $group = perimeterUserGroup();
     $writer = app(WriteResourceGrantAction::class);
-    $grant = static fn (GrantSubjectEnum $subject, int $subjectId, string $area): ResourceGrantData => new ResourceGrantData(
+    $grant = static fn (GrantSubjectEnum $subject, string $subjectId, string $area): ResourceGrantData => new ResourceGrantData(
         $subject, $subjectId, PERIMETER_ORGANISATION, 'fixture.item', new ResourceScopeData('boundary'), 'read', GrantEffectEnum::Allow,
         ['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => [$area]]],
     );
-    $writer->create($grant(GrantSubjectEnum::Group, $group->id, 'support'), isProvisioning: true);
-    $writer->create($grant(GrantSubjectEnum::Role, $role, 'policy'), isProvisioning: true);
+    $writer->create($grant(GrantSubjectEnum::Group, $group->public_id, 'support'), isProvisioning: true);
+    $writer->create($grant(GrantSubjectEnum::Role, perimeterRolePublicId($role), 'policy'), isProvisioning: true);
     $service = app(PerimeterEvaluatorService::class);
     $authorized = static fn (): array => $service->allowsMany(perimeterRequest(), [1, 2, 3, 4]);
     expect($authorized())->toBe([]);
@@ -2932,7 +3081,7 @@ it('allows installation-level administrator role grants only through the instanc
     ]));
     app(PerimeterActorResolverContract::class)->actor = new PerimeterActorData($principal, null, 'web');
     app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
-        'subjectKind' => GrantSubjectEnum::Role, 'subject' => $role, 'organisationId' => null, 'resourceType' => 'instance.file',
+        'subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role), 'organisationId' => null, 'resourceType' => 'instance.file',
     ]), isProvisioning: true);
     $service = app(PerimeterEvaluatorService::class);
     $request = perimeterRequest('instance.file', organisationId: null);
@@ -3039,7 +3188,7 @@ it('exports and anonymizes attribution without exposing another subject or cross
         'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 3, 'sourceRevision' => 1,
     ]), isProvisioning: true);
     $grantForGroup = static fn (UserGroup $group): ?string => app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
-        'subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->id, 'organisationId' => $group->organisation_id,
+        'subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id, 'organisationId' => $group->organisation_id,
     ]), isProvisioning: true);
     $created = $grantForGroup($tenantGroup);
     $revoked = $grantForGroup($tenantGroup);
@@ -3111,7 +3260,7 @@ it('exports and anonymizes attribution without exposing another subject or cross
 });
 
 it('rolls back principal narrowing, descendant epochs and mirror writes together', function (DeactivationReasonEnum $reason): void {
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $principal = Principal::query()->findOrFail(PERIMETER_PERSON);
     $ceiling = Principal::query()->findOrFail(PERIMETER_CEILING);
     $inactive = $directory->createService('service', PERIMETER_ORGANISATION, 'Already inactive', $ceiling);
@@ -3203,7 +3352,7 @@ it('proves delegation before creating or reactivating a member principal and aud
         ->with($member, PERIMETER_ORGANISATION, PERIMETER_PERSON)
         ->andReturnUsing(static fn () => throw new LogicException('Delegation was revoked.'), static fn () => null);
     $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     expect($directory->forMember($member, PERIMETER_ORGANISATION, isProvisioning: true)->id)->toBe(PERIMETER_PERSON);
     $lockVersion = (int) DB::table('access_locks')->where('name', 'super_admin')->value('version');
     $new = $directory->forMember($member, PERIMETER_SIBLING, isProvisioning: true);
@@ -3237,7 +3386,7 @@ it('proves delegation before creating or reactivating a member principal and aud
 
 it('does not activate or deactivate a resource principal from an uncommitted view', function (): void {
     config()->set('access.resource_grants.enabled', true);
-    $directory = app(PrincipalDirectory::class);
+    $directory = app(PrincipalDirectoryContract::class);
     $member = SpatieUser::query()->findOrFail(1);
     $principal = Principal::query()->findOrFail(PERIMETER_PERSON);
     DB::statement('PRAGMA read_uncommitted = 1');
