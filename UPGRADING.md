@@ -31,21 +31,29 @@ bcrypt or fails to read one:
    only after every process older than the preparation release is drained,
    and restart web and queue processes again.
 
-To roll back, go to the preparation release, never further. The guarantee
-covers ordinary sign-in only: it reads both hashes and rehashes nothing.
-Password writes during a rollback (reset, change, admin edit, a forced
-rehash through `logoutOtherDevices()`) store bcrypt again, with its 72-byte
-limit, so pause them while the rollback lasts; each such account moves back
-to Argon2id at its next sign-in after the adoption release is restored. A
-rollback past the preparation release would reject or downgrade every hash
-written after the adoption.
+**Pause password writes while old and new processes overlap.** The guarantee
+covers ordinary sign-in only: a preparation process reads both hashes and
+rehashes nothing. A password write on a preparation process (reset, change,
+admin edit, a forced rehash through `logoutOtherDevices()`) stores bcrypt,
+with its 72-byte limit, and the adoption release then refuses a long one.
+So pause those writes for as long as preparation and adoption processes run
+side by side: during a rolling adoption deploy until every preparation
+process is drained, and for the whole of a rollback. Alternatively, drain
+every preparation process before any adoption process serves traffic.
 
-**Legacy passwords over 72 bytes.** A bcrypt hash is accepted only for a
-submitted password of at most 72 bytes with no NUL byte: longer input would
-prove only its first 72 bytes. A user whose old password is longer can no
-longer sign in with it and resets it through the normal password-reset flow;
-keep that flow reachable without signing in (and without a verified email
-gate in front of it).
+To roll back, go to the preparation release, never further; each account
+written during the rollback moves back to Argon2id at its next sign-in after
+the adoption release is restored. A rollback past the preparation release
+would reject or downgrade every hash written after the adoption.
+
+**Legacy passwords of 72 bytes or more.** A bcrypt hash is accepted only for
+a submitted password of fewer than 72 bytes with no NUL byte. bcrypt hashed
+only the first 72 bytes, so a match on 72 bytes or more cannot prove the
+original had nothing after them, and rehashing it would replace the user's
+real password with that prefix. A user whose old password is 72 bytes or
+longer can no longer sign in with it and resets it through the normal
+password-reset flow; keep that flow reachable without signing in (and
+without a verified email gate in front of it).
 
 **In each product:**
 
@@ -80,7 +88,7 @@ gate in front of it).
 6. Run `php artisan access:check` on every host: it fails if PHP lacks
    Argon2id, if another hasher is effective or if the costs are too low.
 
-Nothing is migrated: bcrypt hashes of passwords up to 72 bytes keep
+Nothing is migrated: bcrypt hashes of passwords under 72 bytes keep
 verifying and move to Argon2id at each user's next successful sign-in.
 
 **Externa 1.x adoption notes.** Externa is the one product with real users.
@@ -97,8 +105,8 @@ verifying and move to Argon2id at each user's next successful sign-in.
 - Add an app-owned `config/hashing.php` (or provider overrides) for the
   preparation release, as above.
 - Route the super-admin seeder through `validatedHash()`, and keep the
-  password-reset route reachable for users whose legacy password is longer
-  than 72 bytes.
+  password-reset route reachable for users whose legacy password is 72 bytes
+  or longer.
 - Wire the breach-check toggle to a setting of its own; version 1.5 has none.
 
 The package now needs Laravel 12.6 or later on the 12 line

@@ -10,13 +10,15 @@ use Illuminate\Hashing\Argon2IdHasher as LaravelArgon2IdHasher;
  * Laravel's `argon2id` hashing driver with one change: it also verifies bcrypt
  * hashes, so passwords stored before the move to Argon2id keep working.
  *
- * A bcrypt hash is accepted only for a submitted password of at most 72 bytes
- * with no NUL byte. bcrypt reads only the first 72 bytes, and PHP's verifier
- * stops at a NUL, so a match on any other input would prove only a prefix and
- * the rehash would store the rest, typos included. With those inputs refused,
- * every legacy match proves the complete secret, so the ordinary rehash on
- * sign-in and the forced one (logoutOtherDevices()) are both safe. A user
- * whose legacy password is longer resets it through the normal reset flow.
+ * A bcrypt hash is accepted only for a submitted password of fewer than 72
+ * bytes with no NUL byte. bcrypt hashed only the first 72 bytes of the
+ * original, and PHP's verifier stops at a NUL, so a match on 72 bytes or more
+ * cannot prove the original had no suffix, and the rehash would replace it
+ * with that prefix or with whatever was typed after it. A shorter match proves
+ * the complete original: a longer one would have matched only at 72 bytes. So
+ * the ordinary rehash on sign-in and the forced one (logoutOtherDevices()) are
+ * both safe. A user whose legacy password is 72 bytes or longer resets it
+ * through the normal reset flow.
  *
  * New hashes are always Argon2id (make() is Laravel's). A bcrypt hash is legacy
  * only: needsRehash() is true for it, so with `hashing.rehash_on_login` the
@@ -43,7 +45,7 @@ final class Argon2IdHasher extends LaravelArgon2IdHasher
 
         $isAccepted = match ($this->info($hashedValue)['algoName']) {
             'argon2id' => true,
-            'bcrypt' => strlen($value) <= 72 && ! str_contains($value, "\0"),
+            'bcrypt' => strlen($value) < 72 && ! str_contains($value, "\0"),
             default => false,
         };
 

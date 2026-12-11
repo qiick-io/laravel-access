@@ -17,11 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an opt-in Have I Been Pwned range check (`access.passwords.breach_check`),
   with messages and length guidance in en, de and it.
 - Argon2id password hashing: the provider sets `hashing.driver` to
-  `argon2id`, and legacy bcrypt hashes still verify, for passwords of at
-  most 72 bytes without a NUL byte, and are rehashed on the next sign-in;
-  longer legacy passwords are reset. `access:check` probes both hash writers
+  `argon2id`, and legacy bcrypt hashes still verify, for passwords under 72
+  bytes without a NUL byte, and are rehashed on the next sign-in; legacy
+  passwords of 72 bytes or more are reset. `access:check` probes both hash writers
   (the manager driver and the `Hasher` binding) with a hash round trip at the
-  OWASP cost baseline, and warns in production about a
+  OWASP cost baseline that the `hashed` cast must accept, and warns in production about a
   `Password::defaults()` that breaks the policy. `medium` and `weak` need
   `access.passwords.mfa_required`, the rule refuses hash-shaped passwords and
   `PasswordPolicyService::validatedHash()` covers writers outside form

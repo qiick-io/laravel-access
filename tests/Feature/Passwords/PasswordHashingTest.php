@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Hashing\Hasher;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Support\Facades\Auth;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Laravel\AccessServiceProvider;
 use Qiick\Access\Passwords\Argon2IdHasher;
+use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Tests\Support\SpatieUser;
 
 /*
@@ -92,7 +94,7 @@ it('rehashes a legacy bcrypt password to Argon2id on the next successful sign-in
         ->and(Hash::check('lantern-meadows', $stored))->toBeTrue();
 });
 
-it('refuses a legacy bcrypt match on more than 72 bytes or with a NUL byte, so only a complete secret migrates', function (string $stored, string $submitted): void {
+it('refuses a legacy bcrypt match on 72 bytes or more or with a NUL byte, so only a complete secret migrates', function (string $stored, string $submitted): void {
     $legacy = password_hash($stored, PASSWORD_BCRYPT);
     DB::table('users')->insert(['email' => 'ada@example.test', 'password' => $legacy]);
 
@@ -103,12 +105,14 @@ it('refuses a legacy bcrypt match on more than 72 bytes or with a NUL byte, so o
 })->with([
     'the original, 80 bytes' => [str_repeat('lantern-meadows-', 5), str_repeat('lantern-meadows-', 5)],
     'the original, 73 bytes' => [str_repeat('a', 73), str_repeat('a', 73)],
+    'the original, exactly 72 bytes' => [str_repeat('a', 72), str_repeat('a', 72)],
+    'the first 72 bytes of a longer original' => [str_repeat('lantern-meadows-', 5), substr(str_repeat('lantern-meadows-', 5), 0, 72)],
     'a typo after byte 72' => [str_repeat('lantern-meadows-', 5), str_repeat('lantern-meadows-', 4).'lantern-TYPO'],
     'a NUL byte' => ['lantern', "lantern\0meadows"],
 ]);
 
-it('migrates a legacy bcrypt password of exactly 72 bytes', function (): void {
-    $password = str_repeat('a', 72);
+it('migrates a legacy bcrypt password of 71 bytes', function (): void {
+    $password = str_repeat('a', 71);
     DB::table('users')->insert(['email' => 'ada@example.test', 'password' => password_hash($password, PASSWORD_BCRYPT)]);
 
     expect(Auth::attempt(['email' => 'ada@example.test', 'password' => $password]))->toBeTrue()
@@ -155,3 +159,29 @@ it('fills a partly published hashing.argon with Laravel\'s costs, not the bare h
     'partial' => [['memory' => 32768, 'verify' => true], ['memory' => 32768, 'threads' => 1, 'time' => 4, 'verify' => true]],
     'missing' => [null, ['memory' => 65536, 'threads' => 1, 'time' => 4]],
 ]);
+
+it('writes hashes the hashed cast accepts, and hashes plaintext through the cast with Argon2id', function (): void {
+    $model = new class extends Model
+    {
+        protected $table = 'users';
+
+        protected $guarded = [];
+
+        public $timestamps = false;
+
+        protected function casts(): array
+        {
+            return ['password' => 'hashed'];
+        }
+    };
+
+    $hash = app(PasswordPolicyService::class)->validatedHash('lantern-meadows');
+    $model->newInstance(['email' => 'ada@example.test', 'password' => $hash])->save();
+    $model->newInstance(['email' => 'bob@example.test', 'password' => 'lantern-meadows'])->save();
+    $stored = DB::table('users')->pluck('password', 'email');
+
+    expect($stored['ada@example.test'])->toBe($hash)
+        ->and(Hash::info($stored['bob@example.test'])['algoName'])->toBe('argon2id')
+        ->and(Hash::check('lantern-meadows', $stored['bob@example.test']))->toBeTrue()
+        ->and(Hash::verifyConfiguration(app(Hasher::class)->make('lantern-meadows')))->toBeTrue();
+});

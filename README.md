@@ -123,17 +123,19 @@ password hash, so no product keeps its own copy.
   replaces each one with Argon2id at the next successful sign-in. Nothing ever
   writes a bcrypt hash: new hashes are Argon2id and the `hashed` cast refuses
   any other algorithm. No other algorithm verifies.
-- **The 72-byte boundary.** bcrypt reads only the first 72 bytes and PHP's
-  verifier stops at a NUL byte, so a match on longer input proves only a
-  prefix. A legacy bcrypt hash is therefore accepted only for a submitted
-  password of at most 72 bytes with no NUL byte; anything else fails. Every
-  accepted legacy match then proves the complete secret, so both the rehash on
-  sign-in and the forced one (`Auth::logoutOtherDevices()`) store the right
-  Argon2id hash. A user whose legacy password is longer than 72 bytes resets
-  it through the normal password-reset flow.
+- **The 72-byte boundary.** bcrypt hashed only the first 72 bytes of the
+  original and PHP's verifier stops at a NUL byte, so a match on 72 bytes or
+  more cannot prove the original had nothing after them. A legacy bcrypt hash
+  is therefore accepted only for a submitted password of fewer than 72 bytes
+  with no NUL byte; anything else fails. Every accepted legacy match then
+  proves the complete original, so both the rehash on sign-in and the forced
+  one (`Auth::logoutOtherDevices()`) store the right Argon2id hash. A user
+  whose legacy password is 72 bytes or longer resets it through the normal
+  password-reset flow.
 - **Check.** `access:check` fails without Argon2id support, when
   `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, when
-  the effective manager driver or the `Hasher` binding is not the package's,
+  the effective manager driver or the `Hasher` binding is not the package's
+  or writes hashes the `hashed` cast refuses,
   and when an Argon2id hash made with the effective costs cannot be made (no
   Argon2id in PHP, invalid costs), does not verify, or uses costs below the
   OWASP baseline. It runs on the CLI's PHP: check

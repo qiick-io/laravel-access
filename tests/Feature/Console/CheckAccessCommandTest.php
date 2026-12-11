@@ -938,6 +938,15 @@ it('probes the Hasher binding too, not only its class', function (): void {
         ->assertFailed();
 });
 
+it('fails when the Hasher binding makes hashes the hashed cast refuses', function (): void {
+    // Each writer is healthy alone; the manager's cast check refuses costs above its own.
+    app()->instance(Hasher::class, new Argon2IdHasher(['memory' => 98304, 'threads' => 1, 'time' => 4]));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('The Hasher binding makes hashes the `hashed` cast refuses (memory 98304 KiB, time 4, above hashing.argon); bind the Hasher contract to the manager\'s driver.')
+        ->assertFailed();
+});
+
 it('reports an unknown hashing driver through its own diagnostic', function (): void {
     config()->set('hashing.driver', 'scrypt');
     Hash::forgetDrivers();

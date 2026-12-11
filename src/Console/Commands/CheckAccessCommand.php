@@ -116,8 +116,9 @@ final class CheckAccessCommand extends Command
     {
         try {
             // Both write hashes: Hash::make() goes through the manager, injected services through the binding.
+            $manager = $this->getLaravel()->make(HashManager::class);
             $writers = [
-                'The hash manager driver' => $this->getLaravel()->make(HashManager::class)->driver(),
+                'The hash manager driver' => $manager->driver(),
                 'The Hasher binding' => $this->getLaravel()->make(Hasher::class),
             ];
         } catch (Throwable $exception) {
@@ -126,7 +127,7 @@ final class CheckAccessCommand extends Command
 
         foreach ($writers as $writer => $hasher) {
             $problem = $hasher instanceof Argon2IdHasher
-                ? $this->probe($hasher, $writer)
+                ? $this->probe($hasher, $writer, $manager)
                 : "{$writer} is not the package's Argon2id driver; remove the product binding or Hash::extend() that replaces it.";
 
             if ($problem !== null) {
@@ -137,8 +138,12 @@ final class CheckAccessCommand extends Command
         return [];
     }
 
-    /** A test hash must be made and verify, at OWASP's Argon2id baseline: 19 MiB of memory and two passes. */
-    private function probe(Argon2IdHasher $hasher, string $writer): ?string
+    /**
+     * A test hash must be made and verify, at OWASP's Argon2id baseline: 19 MiB
+     * of memory and two passes, and the manager must accept it the way
+     * Eloquent's `hashed` cast does, or saving a hash from this writer throws.
+     */
+    private function probe(Argon2IdHasher $hasher, string $writer, HashManager $manager): ?string
     {
         try {
             $hash = $hasher->make(self::PROBE_PASSWORD);
@@ -150,8 +155,13 @@ final class CheckAccessCommand extends Command
         /** @var array{memory_cost: int, time_cost: int} $options password_get_info() of an Argon2id hash */
         $options = $hasher->info($hash)['options'];
 
-        return $hasher->check(self::PROBE_PASSWORD, $hash) && $options['memory_cost'] >= 19456 && $options['time_cost'] >= 2 ? null
-            : "{$writer} hashes with memory {$options['memory_cost']} KiB and time {$options['time_cost']}; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.";
+        if (! $hasher->check(self::PROBE_PASSWORD, $hash) || $options['memory_cost'] < 19456 || $options['time_cost'] < 2) {
+            return "{$writer} hashes with memory {$options['memory_cost']} KiB and time {$options['time_cost']}; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.";
+        }
+
+        // @phpstan-ignore argument.type (Laravel documents an array; the cast passes the hash string, as here)
+        return $manager->isHashed($hash) && $manager->verifyConfiguration($hash) ? null
+            : "{$writer} makes hashes the `hashed` cast refuses (memory {$options['memory_cost']} KiB, time {$options['time_cost']}, above hashing.argon); bind the Hasher contract to the manager's driver.";
     }
 
     /**
