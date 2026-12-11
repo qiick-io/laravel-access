@@ -255,13 +255,9 @@ jobs:
     container:
       image: php:8.4-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
     steps:
-      - name: Checkout
-        if: needs.package-matrix.outputs.docs-only != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Composer
+      # Git first: without it, checkout falls back to an archive that
+      # leaves out the export-ignored tests.
+      - name: Install Git and Composer
         if: needs.package-matrix.outputs.docs-only != 'true'
         env:
           COMPOSER_VERSION: 2.11.3
@@ -272,6 +268,12 @@ jobs:
           curl -fsSL -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
           echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
           chmod +x /usr/local/bin/composer
+
+      - name: Checkout
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Require SQLite before 3.46
         if: needs.package-matrix.outputs.docs-only != 'true'
