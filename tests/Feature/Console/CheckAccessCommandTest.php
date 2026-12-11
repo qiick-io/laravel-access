@@ -47,6 +47,9 @@ beforeEach(function (): void {
     // The test case creates it for every test; here the package migration does.
     Schema::dropIfExists('access_locks');
     $this->artisan('migrate')->assertSuccessful();
+    // Each run probes both hash writers; the OWASP baseline the probe accepts is about
+    // seven times cheaper than Laravel's 64 MiB and time 4, which slowed every mutation run.
+    config()->set('hashing.argon', ['memory' => 19456, 'threads' => 1, 'time' => 2]);
 });
 
 afterEach(function (): void {
@@ -329,6 +332,20 @@ it('rejects live schema drift after the migration was recorded (F2)', function (
             });
         },
         'Missing primary index on [access_locks.name].',
+    ],
+    'group pivot primary key' => [
+        static function (): void {
+            // A beta pivot: the pair is only unique, which managed MySQL refuses to create.
+            Schema::drop('user_group_role');
+            Schema::create('user_group_role', static function (Blueprint $table): void {
+                $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
+                $table->foreignId('role_id')->index()->constrained('roles')->cascadeOnDelete();
+                $table->dateTime('created_at')->nullable();
+                $table->dateTime('updated_at')->nullable();
+                $table->unique(['user_group_id', 'role_id']);
+            });
+        },
+        'Missing primary index on [user_group_role.user_group_id, role_id].',
     ],
     'wrong foreign key target' => [
         static function (): void {
@@ -966,8 +983,8 @@ it('fails on Argon2id costs below the OWASP baseline', function (array $argon, s
 
     $this->artisan('access:check')->expectsOutputToContain($problem)->assertFailed();
 })->with([
-    [['memory' => 19455], 'The hash manager driver hashes with memory 19455 KiB and time 4; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
-    [['time' => 1], 'The hash manager driver hashes with memory 65536 KiB and time 1; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+    [['memory' => 19455], 'The hash manager driver hashes with memory 19455 KiB and time 2; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+    [['time' => 1], 'The hash manager driver hashes with memory 19456 KiB and time 1; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
 ]);
 
 it('accepts the OWASP baseline costs', function (): void {

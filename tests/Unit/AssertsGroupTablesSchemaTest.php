@@ -131,14 +131,14 @@ function createGroupTablesWithNameUniqueness(string $nameUniqueness): void
         $table->string('source')->nullable();
         $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
         $table->timestamps();
-        $table->unique(['user_group_id', 'user_id']);
+        $table->primary(['user_group_id', 'user_id']);
         $table->index('user_id');
     });
     Schema::create('user_group_role', function (Blueprint $table): void {
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->unsignedBigInteger('role_id');
         $table->timestamps();
-        $table->unique(['user_group_id', 'role_id']);
+        $table->primary(['user_group_id', 'role_id']);
         $table->index('role_id');
         $table->foreign('role_id')->references('id')->on('roles')->cascadeOnDelete();
     });
@@ -282,7 +282,7 @@ function createGroupTablesBreaking(string $break): void
         if (! $isBroken('user_group_user', 'missing', 'user_group_id') && ! $isBroken('user_group_user', 'missing', 'user_id')) {
             $isBroken('user_group_user', 'plain', 'user_group_id,user_id')
                 ? $table->index(['user_group_id', 'user_id'])
-                : $table->unique(['user_group_id', 'user_id']);
+                : ($isBroken('user_group_user', 'surrogate', 'id') ? $table->unique(['user_group_id', 'user_id']) : $table->primary(['user_group_id', 'user_id']));
         }
 
         if (! $isBroken('user_group_user', 'unindexed', 'user_id') && ! $isBroken('user_group_user', 'missing', 'user_id')) {
@@ -326,7 +326,7 @@ function createGroupTablesBreaking(string $break): void
         if (! $isBroken('user_group_role', 'missing', 'user_group_id') && ! $isBroken('user_group_role', 'missing', 'role_id')) {
             $isBroken('user_group_role', 'plain', 'user_group_id,role_id')
                 ? $table->index(['user_group_id', 'role_id'])
-                : $table->unique(['user_group_id', 'role_id']);
+                : ($isBroken('user_group_role', 'surrogate', 'id') ? $table->unique(['user_group_id', 'role_id']) : $table->primary(['user_group_id', 'role_id']));
         }
 
         if (! $isBroken('user_group_role', 'unindexed', 'role_id') && ! $isBroken('user_group_role', 'missing', 'role_id')) {

@@ -297,3 +297,34 @@ it('stores every group date as DATETIME, never the 2038-bound TIMESTAMP', functi
     expect($dateColumnTypes)->toHaveCount(9)
         ->and(array_unique(array_values($dateColumnTypes)))->toBe(['datetime']);
 })->group('engines');
+
+it('keys every group table with a primary key, as managed MySQL requires', function (): void {
+    // Laravel Cloud's MySQL sets sql_require_primary_key: a keyless pivot stops the first deploy.
+    $connection = app('db')->connection();
+    $isMysql = $connection->getDriverName() === 'mysql';
+
+    if ($isMysql) {
+        $connection->statement('SET SESSION sql_require_primary_key = ON');
+    }
+
+    try {
+        (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    } finally {
+        // The connection outlives this test, and other fixtures create keyless tables.
+        if ($isMysql) {
+            $connection->statement('SET SESSION sql_require_primary_key = OFF');
+        }
+    }
+
+    $primaryKeys = [];
+
+    foreach (['user_groups', 'user_group_user', 'user_group_role'] as $table) {
+        $primaryKeys[$table] = collect(Schema::getIndexes($table))->firstWhere('primary', true)['columns'] ?? null;
+    }
+
+    expect($primaryKeys)->toBe([
+        'user_groups' => ['id'],
+        'user_group_user' => ['user_group_id', 'user_id'],
+        'user_group_role' => ['user_group_id', 'role_id'],
+    ]);
+})->group('engines');
