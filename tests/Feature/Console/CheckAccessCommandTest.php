@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Validation\Rule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Data\ResourceAttributeData;
@@ -18,6 +20,7 @@ use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
 use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Laravel\AccessSchemaService;
+use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
@@ -815,4 +818,89 @@ it('lists an STI holder with a direct super-admin and another role from a group 
     $this->artisan('access:check')
         ->expectsOutputToContain("User [{$member->id}] holds super-admin together with other roles")
         ->assertFailed();
+});
+
+it('requires Argon2id hashing with rehash on sign-in and a known password policy', function (string $key, mixed $value, string $problem): void {
+    config()->set($key, $value);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain($problem)
+        ->assertFailed();
+})->with([
+    ['hashing.driver', 'bcrypt', 'hashing.driver must be argon2id; the package sets it, so remove the product override.'],
+    ['hashing.rehash_on_login', false, 'hashing.rehash_on_login must be true, or legacy bcrypt hashes are never replaced with Argon2id.'],
+    ['access.passwords.policy', 'lax', 'access.passwords.policy must be strong, medium or weak.'],
+    ['access.passwords.policy', null, 'access.passwords.policy must be strong, medium or weak.'],
+]);
+
+it('accepts rehash_on_login left out of the hashing config', function (): void {
+    config()->set('hashing', array_diff_key(config('hashing'), ['rehash_on_login' => true]));
+
+    $this->artisan('access:check')->assertSuccessful();
+});
+
+it('warns in production when Password::defaults() breaks NIST SP 800-63B-4, without failing', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => Password::min(12)->max(63)->mixedCase()->numbers()->rules(['string']));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Password::defaults() accepts 12 characters; NIST SP 800-63B-4 asks for 15 when the password is the only factor.')
+        ->expectsOutputToContain('Password::defaults() refuses passwords over 63 characters; NIST SP 800-63B-4 asks to allow at least 64.')
+        ->expectsOutputToContain('Password::defaults() has composition rules, which NIST SP 800-63B-4 forbids; use PasswordPolicyService::rule().')
+        ->expectsOutputToContain('Password::defaults() skips the common-password blocklist; use PasswordPolicyService::rule().')
+        ->assertSuccessful();
+});
+
+it('names each composition rule and accepts the boundaries', function (string $composition): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule()->max(64)->{$composition}());
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('has composition rules')
+        ->doesntExpectOutputToContain('accepts 15 characters')
+        ->doesntExpectOutputToContain('refuses passwords over')
+        ->doesntExpectOutputToContain('skips the common-password blocklist')
+        ->assertSuccessful();
+})->with(['mixedCase', 'letters', 'numbers', 'symbols']);
+
+it('stays quiet in production on the package policy and outside production on any rule', function (): void {
+    $this->artisan('access:check')->doesntExpectOutputToContain('Password::defaults()')->assertSuccessful();
+
+    Password::defaults(fn (): Password => Password::min(6)->symbols());
+
+    $this->artisan('access:check')->doesntExpectOutputToContain('Password::defaults()')->assertSuccessful();
+
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule()->max(null));
+
+    $this->artisan('access:check')->doesntExpectOutputToContain('Password::defaults()')->assertSuccessful();
+});
+
+it('warns in production when Password::defaults() is a legacy Rule object', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Rule => new class implements Rule
+    {
+        public function passes($attribute, $value): bool
+        {
+            return true;
+        }
+
+        public function message(): string
+        {
+            return '';
+        }
+    });
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Password::defaults() is not a Password rule, so the NIST SP 800-63B-4 policy cannot be checked.')
+        ->assertSuccessful();
+});
+
+it('warns in production when Password::defaults() cannot be built', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => throw new RuntimeException('broken'));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Password::defaults() cannot be built; see access.passwords.policy above.')
+        ->assertSuccessful();
 });

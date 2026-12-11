@@ -7,16 +7,21 @@ namespace Qiick\Access\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Validation\Rules\Password;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Enums\GrantEffectEnum;
+use Qiick\Access\Enums\PasswordPolicyEnum;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
+use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Resources\ResourceRegistryService;
+use Qiick\Access\Rules\CommonPasswordRule;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Throwable;
+use ValueError;
 
 /**
  * `access:check` (fleet convention F2): the deploy pipeline and the product's
@@ -45,7 +50,11 @@ final class CheckAccessCommand extends Command
             $problems[] = $exception->getMessage();
         }
 
-        $problems = [...$problems, ...$this->tableProblems($config, $database, $schemaChecks)];
+        $problems = [...$problems, ...$this->passwordProblems($config), ...$this->tableProblems($config, $database, $schemaChecks)];
+
+        foreach ($this->getLaravel()->isProduction() ? $this->passwordRuleWarnings() : [] as $warning) {
+            $this->warn(OutputFormatter::escape($warning));
+        }
 
         // Only once the tables are there: the listing reads them.
         if ($problems === []) {
@@ -71,6 +80,79 @@ final class CheckAccessCommand extends Command
         }
 
         return self::FAILURE;
+    }
+
+    /**
+     * Argon2id is the fleet's hashing decision, and legacy bcrypt hashes move
+     * to it only through the rehash on sign-in.
+     *
+     * @return list<string>
+     */
+    private function passwordProblems(ConfigRepository $config): array
+    {
+        $problems = [];
+
+        if (! defined('PASSWORD_ARGON2ID')) {
+            $problems[] = 'PHP lacks Argon2id support (PASSWORD_ARGON2ID): build PHP with libargon2 or libsodium before serving sign-ins.';
+        }
+
+        if ($config->get('hashing.driver') !== 'argon2id') {
+            $problems[] = 'hashing.driver must be argon2id; the package sets it, so remove the product override.';
+        }
+
+        if ($config->get('hashing.rehash_on_login', true) !== true) {
+            $problems[] = 'hashing.rehash_on_login must be true, or legacy bcrypt hashes are never replaced with Argon2id.';
+        }
+
+        try {
+            $this->getLaravel()->make(PasswordPolicyService::class)->configuredPolicy();
+        } catch (ValueError) {
+            $problems[] = 'access.passwords.policy must be strong, medium or weak.';
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Warnings, not failures: a product may let its administrators choose a
+     * shorter policy. Only a rule that breaks NIST SP 800-63B-4 is named.
+     *
+     * @return list<string>
+     */
+    private function passwordRuleWarnings(): array
+    {
+        try {
+            $rule = Password::default();
+        } catch (Throwable) {
+            return ['Password::defaults() cannot be built; see access.passwords.policy above.'];
+        }
+
+        if (! $rule instanceof Password) {
+            return ['Password::defaults() is not a Password rule, so the NIST SP 800-63B-4 policy cannot be checked.'];
+        }
+
+        /** @var array{min: int, max: int|null, mixedCase: bool, letters: bool, numbers: bool, symbols: bool, customRules: array<mixed>} $applied */
+        $applied = $rule->appliedRules();
+        $warnings = [];
+
+        if ($applied['min'] < PasswordPolicyEnum::Strong->minLength()) {
+            $warnings[] = "Password::defaults() accepts {$applied['min']} characters; NIST SP 800-63B-4 asks for ".PasswordPolicyEnum::Strong->minLength().' when the password is the only factor.';
+        }
+
+        // NIST SP 800-63B-4: verifiers SHOULD permit at least 64 characters.
+        if ($applied['max'] !== null && $applied['max'] < 64) {
+            $warnings[] = "Password::defaults() refuses passwords over {$applied['max']} characters; NIST SP 800-63B-4 asks to allow at least 64.";
+        }
+
+        if ($applied['mixedCase'] || $applied['letters'] || $applied['numbers'] || $applied['symbols']) {
+            $warnings[] = 'Password::defaults() has composition rules, which NIST SP 800-63B-4 forbids; use PasswordPolicyService::rule().';
+        }
+
+        if (array_filter($applied['customRules'], static fn (mixed $custom): bool => $custom instanceof CommonPasswordRule) === []) {
+            $warnings[] = 'Password::defaults() skips the common-password blocklist; use PasswordPolicyService::rule().';
+        }
+
+        return $warnings;
     }
 
     /**

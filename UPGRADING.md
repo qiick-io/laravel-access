@@ -10,6 +10,33 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Shared password policy and Argon2id
+
+The package now registers the fleet password rule and hashes with Argon2id.
+Each product:
+
+1. Deletes its own password rules, blocklist and `PwnedPasswordVerifierService`
+   (or the `UncompromisedVerifier` binding), and its 72-byte rule: Argon2id has
+   no byte limit.
+2. Accepts the package `Password::defaults()`, or, when it has an
+   administrator setting for the policy or the breach check, registers it
+   again with `PasswordPolicyService::rule($policy, $isBreachCheckEnabled)`
+   (see the README). Settings that stored composition flags drop them.
+3. Keeps every Fortify action and form request on `Password::defaults()`, and
+   shows `PasswordPolicyService::guidance()` under new-password fields.
+4. Removes any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override.
+   Existing bcrypt hashes keep working and move to Argon2id at each user's
+   next successful sign-in; keep `hashing.rehash_on_login` on. Test fixtures
+   that store a literal bcrypt hash through the `hashed` cast must use
+   `Hash::make()` instead.
+5. Runs `php artisan access:check` on the deploy host: it fails if PHP lacks
+   Argon2id.
+
+Nothing is migrated and no hash is lost. To roll a product back to a release
+without this package version, set `hashing.bcrypt.verify` to `false` there, so
+Laravel's bcrypt driver still verifies the Argon2id hashes of users who signed
+in after the upgrade.
+
 ### Narrower resource read relations
 
 Products with a perimeter view spanning several record types can register

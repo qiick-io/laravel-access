@@ -45,6 +45,9 @@ package test covers only part of it.
 | P7 | A user deleted from `users` leaves no live `user` principal | `Feature/Principals/PrincipalDirectoryTest` › reports a principal active only when it, and every owner up the chain, is (P4, P7); `Feature/PrincipalsMigrationTest` › refuses to delete a user who still has a principal, and keeps principals when their owner or creator goes | Covered |
 | P8 | No ownership cycle; the owner chain stops at eight | `Feature/Principals/PrincipalDirectoryTest` › refuses an owner whose chain is cyclic or deeper than eight (P8); › accepts an owner chain of seven and refuses one of eight with the exact message (P8) | Covered |
 | P9 | Config and schema never drift | `Feature/AssertsPrincipalsSchemaTest` › fails when the config requires organisations but the schema does not enforce them (P2, P9); › fails when a declared instance type is not a singleton (P3, P9) | Covered |
+| PW1 | Passwords follow NIST SP 800-63B-4: length only (15 by default, counted in characters), at least 64 allowed, no composition rules, the local blocklist always, Have I Been Pwned only when turned on | `Feature/Passwords/PasswordPolicyTest` | Covered |
+| PW2 | New hashes are Argon2id; legacy bcrypt hashes verify and are rehashed on sign-in; no other algorithm verifies and nothing stores a bcrypt hash | `Feature/Passwords/PasswordHashingTest` | Covered |
+| PW3 | `access:check` fails without Argon2id, rehash on sign-in or a known policy, and warns about a non-compliant `Password::defaults()` in production | `Feature/Console/CheckAccessCommandTest` | Covered |
 
 Frozen behaviour in [public-api.md](public-api.md) and its tests: the
 vocabulary ceiling (`Feature/Principals/PrincipalCeilingTest`,
