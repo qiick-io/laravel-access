@@ -73,30 +73,26 @@ final class ResourcePredicateService
             ->whereColumn('access_requirement.grant_id', 'access_term.grant_id')->whereColumn('access_requirement.branch', 'access_term.branch');
         $matches = $database->table('resource_grant_terms as access_term')
             ->selectRaw('1')->whereColumn('access_term.grant_id', "{$prefix}.id")
+            // Flat alternatives: AND binds tighter than OR and this group
+            // encloses every OR. SQLite before 3.46 has a fixed parser stack.
             ->where(function (Builder $matches) use ($resource, $hasVerifiedRoleBinding): void {
-                $matches->where(function (Builder $constant): void {
-                    $this->constant($constant);
-                });
+                $this->constant($matches);
 
                 if ($hasVerifiedRoleBinding) {
-                    $matches->orWhere(function (Builder $role): void {
-                        $role->where('access_term.constraint_name', 'access.role-binding')->where('access_term.constraint_version', 1)
-                            ->where('access_term.operator', 'equals')->where('access_term.operand_type', 'uuid');
-                    });
+                    $matches->orWhere('access_term.constraint_name', 'access.role-binding')->where('access_term.constraint_version', 1)
+                        ->where('access_term.operator', 'equals')->where('access_term.operand_type', 'uuid');
                 }
 
                 foreach ($resource->attributes as $name => $attribute) {
-                    $matches->orWhere(function (Builder $constraint) use ($name, $attribute, $resource): void {
-                        $constraint->where('access_term.constraint_name', $name)->where('access_term.constraint_version', $attribute->version);
+                    $matches->orWhere('access_term.constraint_name', $name)->where('access_term.constraint_version', $attribute->version);
 
-                        if ($attribute->relation === null) {
-                            $this->comparison($constraint, $attribute, self::RECORDS.'.'.$attribute->column);
-                        } else {
-                            $related = $this->relation($constraint, $resource, $attribute->relation);
-                            $this->comparison($related, $attribute, "access_related.{$attribute->column}");
-                            $constraint->whereExists($related);
-                        }
-                    });
+                    if ($attribute->relation === null) {
+                        $this->comparison($matches, $attribute, self::RECORDS.'.'.$attribute->column);
+                    } else {
+                        $related = $this->relation($matches, $resource, $attribute->relation);
+                        $this->comparison($related, $attribute, "access_related.{$attribute->column}");
+                        $matches->whereExists($related);
+                    }
                 }
             })
             ->groupBy('access_term.grant_id', 'access_term.branch')
@@ -143,17 +139,31 @@ final class ResourcePredicateService
 
     private function comparison(Builder $query, ResourceAttributeData $attribute, string $column): void
     {
+        // One operator needs no OR group, which keeps the SQL shallow for
+        // SQLite before 3.46.
+        if (count($attribute->operators) === 1) {
+            [$operator] = $attribute->operators;
+            $query->where('access_term.operator', $operator)->where('access_term.operand_type', $this->operandType($attribute, $operator));
+            $this->operator($query, $attribute, $operator, $column);
+
+            return;
+        }
+
         $query->where(function (Builder $operations) use ($attribute, $column): void {
             $operations->whereRaw('1 = 0');
 
+            // Each operator() predicate joins its alternative with AND only.
             foreach ($attribute->operators as $operator) {
-                $operations->orWhere(function (Builder $operation) use ($operator, $attribute, $column): void {
-                    $operation->where('access_term.operator', $operator)
-                        ->where('access_term.operand_type', in_array($operator, ['empty', 'not_empty'], true) ? 'none' : $attribute->operandType);
-                    $this->operator($operation, $attribute, $operator, $column);
-                });
+                $operations->orWhere('access_term.operator', $operator)
+                    ->where('access_term.operand_type', $this->operandType($attribute, $operator));
+                $this->operator($operations, $attribute, $operator, $column);
             }
         });
+    }
+
+    private function operandType(ResourceAttributeData $attribute, string $operator): string
+    {
+        return in_array($operator, ['empty', 'not_empty'], true) ? 'none' : $attribute->operandType;
     }
 
     private function operator(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void
@@ -196,8 +206,8 @@ final class ResourcePredicateService
         $query->whereRaw(new RegisteredSqlExpression(match ($operator) {
             'equals' => "{$actualExact} = {$value}",
             'not_equals' => "({$actual} IS NULL OR {$actualExact} <> {$value})",
-            'prefix' => "({$actualExact} = {$value} OR ({$prefix}))",
-            'not_prefix' => "({$actual} IS NULL OR NOT ({$actualExact} = {$value} OR ({$prefix})))",
+            'prefix' => "({$actualExact} = {$value} OR {$prefix})",
+            'not_prefix' => "({$actual} IS NULL OR NOT ({$actualExact} = {$value} OR {$prefix}))",
             'empty' => $attribute->operandType === 'text' ? "({$actual} IS NULL OR trim({$actual}) = '')" : "{$actual} IS NULL",
             'not_empty' => $attribute->operandType === 'text' ? "({$actual} IS NOT NULL AND trim({$actual}) <> '')" : "{$actual} IS NOT NULL",
             'less_than' => "{$actualExact} < {$value}",
@@ -229,9 +239,7 @@ final class ResourcePredicateService
         $query->where(function (Builder $levels) use ($attribute, $operator, $column): void {
             foreach ($attribute->order as $rank => $level) {
                 $covered = $operator === 'at_most' ? array_slice($attribute->order, 0, $rank + 1) : array_slice($attribute->order, $rank);
-                $levels->orWhere(function (Builder $bound) use ($column, $level, $covered): void {
-                    $bound->where('access_term.value_text', $level)->whereIn(new RegisteredSqlExpression($column), $covered);
-                });
+                $levels->orWhere('access_term.value_text', $level)->whereIn(new RegisteredSqlExpression($column), $covered);
             }
         });
     }

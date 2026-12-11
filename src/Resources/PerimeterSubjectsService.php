@@ -163,39 +163,37 @@ final readonly class PerimeterSubjectsService
 
     public function apply(Builder $grants, PerimeterActorData $actor, string $principalId, int|string|null $userId, string $instant, string $alias, ?ResourceGrantData $delegation = null): void
     {
+        // SQLite before 3.46 has a fixed parser stack, so the alternatives stay
+        // flat: AND binds tighter than OR, and this group encloses every OR.
+        // Each witness is one IN subquery rather than an EXISTS in an EXISTS.
         $grants->where(function (Builder $subjects) use ($actor, $principalId, $userId, $instant, $alias, $delegation): void {
-            $subjects->where(function (Builder $direct) use ($principalId, $alias): void {
-                $direct->where("{$alias}.subject_kind", 'principal')->where("{$alias}.principal_id", $principalId);
-            });
+            $subjects->where("{$alias}.subject_kind", 'principal')->where("{$alias}.principal_id", $principalId);
 
             if ($userId !== null) {
-                $subjects->orWhere(function (Builder $group) use ($actor, $userId, $instant, $alias, $delegation): void {
-                    $group->where("{$alias}.subject_kind", 'group')->whereExists(
-                        $this->groups($group, $actor, $userId, $instant, $delegation)->whereColumn('member_groups.id', "{$alias}.user_group_id"),
-                    );
-                });
-                $subjects->orWhere(function (Builder $role) use ($actor, $userId, $instant, $alias, $delegation): void {
-                    $role->where("{$alias}.subject_kind", 'role')->whereExists(
-                        $this->role($role, $actor, $alias)->where(function (Builder $witness) use ($actor, $userId, $instant, $delegation): void {
-                            $witness->whereExists($this->directRoles($witness, $actor, $userId))
-                                ->orWhereExists($this->groups($witness, $actor, $userId, $instant, $delegation)
-                                    ->join('user_group_role', 'user_group_role.user_group_id', '=', 'member_groups.id')
-                                    ->whereColumn('user_group_role.role_id', 'access_roles.id')
-                                    ->where(function (Builder $assignment): void {
-                                        $assignment->where('access_roles.name', '<>', $this->roleCatalog->superAdminRoleName())
-                                            ->orWhere('member_groups.is_instance', true);
-                                    }));
-                        }),
-                    );
-                });
+                $subjects->orWhere("{$alias}.subject_kind", 'group')->whereIn(
+                    "{$alias}.user_group_id",
+                    $this->groups($subjects, $actor, $userId, $instant, $delegation)->select('member_groups.id'),
+                );
+                $subjects->orWhere("{$alias}.subject_kind", 'role')->whereIn(
+                    "{$alias}.role_id",
+                    $this->actorRoles($this->directRoles($subjects, $actor, $userId), $actor),
+                );
+                $subjects->orWhere("{$alias}.subject_kind", 'role')->whereIn(
+                    "{$alias}.role_id",
+                    $this->actorRoles($this->groups($subjects, $actor, $userId, $instant, $delegation)
+                        ->join('user_group_role', 'user_group_role.user_group_id', '=', 'member_groups.id')
+                        ->whereColumn('user_group_role.role_id', 'access_roles.id')
+                        ->where(function (Builder $assignment): void {
+                            $assignment->where('access_roles.name', '<>', $this->roleCatalog->superAdminRoleName())
+                                ->orWhere('member_groups.is_instance', true);
+                        }), $actor),
+                );
             }
 
             $audiences = array_intersect($actor->audiences, $this->registry->audiences);
 
             if ($audiences !== [] && $delegation === null) {
-                $subjects->orWhere(function (Builder $audience) use ($audiences, $alias): void {
-                    $audience->where("{$alias}.subject_kind", 'audience')->whereIn("{$alias}.audience", $audiences);
-                });
+                $subjects->orWhere("{$alias}.subject_kind", 'audience')->whereIn("{$alias}.audience", $audiences);
             }
         });
     }
@@ -207,6 +205,15 @@ final readonly class PerimeterSubjectsService
             ->whereColumn('access_roles.id', "{$alias}.role_id")->where('access_roles.guard_name', $actor->guard);
 
         return $this->scopeRole($query, $actor);
+    }
+
+    /** Lists the live roles behind assignments correlated with access_roles.id. */
+    private function actorRoles(Builder $assignments, PerimeterActorData $actor): Builder
+    {
+        $roles = config()->string('permission.table_names.roles', 'roles');
+
+        return $this->scopeRole($assignments->select('access_roles.id')->crossJoin("{$roles} as access_roles")
+            ->where('access_roles.guard_name', $actor->guard), $actor);
     }
 
     private function scopeRole(Builder $query, PerimeterActorData $actor): Builder
