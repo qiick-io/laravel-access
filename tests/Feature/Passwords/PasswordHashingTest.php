@@ -92,31 +92,41 @@ it('rehashes a legacy bcrypt password to Argon2id on the next successful sign-in
         ->and(Hash::check('lantern-meadows', $stored))->toBeTrue();
 });
 
-it('keeps a legacy bcrypt hash matched by 72 bytes or more, so a typo after byte 72 is never stored', function (string $submitted): void {
-    $original = str_repeat('lantern-meadows-', 5);
-    $legacy = password_hash($original, PASSWORD_BCRYPT);
+it('refuses a legacy bcrypt match on more than 72 bytes or with a NUL byte, so only a complete secret migrates', function (string $stored, string $submitted): void {
+    $legacy = password_hash($stored, PASSWORD_BCRYPT);
     DB::table('users')->insert(['email' => 'ada@example.test', 'password' => $legacy]);
 
-    expect(Auth::attempt(['email' => 'ada@example.test', 'password' => $submitted]))->toBeTrue()
-        ->and(DB::table('users')->value('password'))->toBe($legacy)
-        ->and(Hash::check($original, $legacy))->toBeTrue();
+    expect(password_verify($submitted, $legacy))->toBeTrue()
+        ->and(Hash::check($submitted, $legacy))->toBeFalse()
+        ->and(Auth::attempt(['email' => 'ada@example.test', 'password' => $submitted]))->toBeFalse()
+        ->and(DB::table('users')->value('password'))->toBe($legacy);
 })->with([
-    'the original, 80 bytes' => str_repeat('lantern-meadows-', 5),
-    'a typo after byte 72' => str_repeat('lantern-meadows-', 4).'lantern-TYPO',
-    'exactly the first 72 bytes' => substr(str_repeat('lantern-meadows-', 5), 0, 72),
+    'the original, 80 bytes' => [str_repeat('lantern-meadows-', 5), str_repeat('lantern-meadows-', 5)],
+    'the original, 73 bytes' => [str_repeat('a', 73), str_repeat('a', 73)],
+    'a typo after byte 72' => [str_repeat('lantern-meadows-', 5), str_repeat('lantern-meadows-', 4).'lantern-TYPO'],
+    'a NUL byte' => ['lantern', "lantern\0meadows"],
 ]);
 
-it('still rehashes a legacy bcrypt hash matched by 71 bytes', function (): void {
-    $password = str_repeat('a', 71);
-    $legacy = password_hash($password, PASSWORD_BCRYPT);
+it('migrates a legacy bcrypt password of exactly 72 bytes', function (): void {
+    $password = str_repeat('a', 72);
+    DB::table('users')->insert(['email' => 'ada@example.test', 'password' => password_hash($password, PASSWORD_BCRYPT)]);
 
-    expect(Hash::check($password, $legacy))->toBeTrue()
-        ->and(Hash::needsRehash($legacy))->toBeTrue();
+    expect(Auth::attempt(['email' => 'ada@example.test', 'password' => $password]))->toBeTrue()
+        ->and(Hash::info((string) DB::table('users')->value('password'))['algoName'])->toBe('argon2id');
+});
 
-    $other = password_hash(str_repeat('b', 72), PASSWORD_BCRYPT);
+it('stores Argon2id on a forced rehash after a valid legacy match', function (): void {
+    DB::table('users')->insert(['email' => 'ada@example.test', 'password' => password_hash('lantern-meadows', PASSWORD_BCRYPT)]);
+    config()->set('hashing.rehash_on_login', false);
 
-    expect(Hash::check(str_repeat('c', 72), $other))->toBeFalse()
-        ->and(Hash::needsRehash($other))->toBeTrue();
+    expect(Auth::attempt(['email' => 'ada@example.test', 'password' => 'lantern-meadows']))->toBeTrue()
+        ->and(Hash::info((string) DB::table('users')->value('password'))['algoName'])->toBe('bcrypt');
+
+    Auth::logoutOtherDevices('lantern-meadows');
+    $stored = (string) DB::table('users')->value('password');
+
+    expect(Hash::info($stored)['algoName'])->toBe('argon2id')
+        ->and(Hash::check('lantern-meadows', $stored))->toBeTrue();
 });
 
 it('replaces a driver and a Hasher contract resolved before the package', function (): void {

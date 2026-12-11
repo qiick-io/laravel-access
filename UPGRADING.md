@@ -14,23 +14,38 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 The package now registers the fleet password rule and hashes with Argon2id.
 
-**Deploy in two releases**, so no process ever rewrites an Argon2id hash as
+**Deploy in two releases**, so no sign-in ever rewrites an Argon2id hash as
 bcrypt or fails to read one:
 
 1. **Preparation release**, on the current package version: set
    `hashing.bcrypt.verify` to `false` (Laravel's bcrypt driver then also
    verifies Argon2id) and `hashing.rehash_on_login` to `false` (an old process
-   never rehashes a new hash back to bcrypt). Deploy it, then restart every
-   web and queue process (`php artisan queue:restart`, `octane:reload`,
-   `horizon:terminate`) and rebuild the config cache.
+   never rehashes a new hash back to bcrypt at sign-in). A product without
+   its own `config/hashing.php` (Externa 1.x has none) adds one, or sets both
+   values from its own provider, for this release. Rebuild and verify the
+   config cache before any worker starts or traffic is served, deploy, then
+   restart every web and queue process (`php artisan queue:restart`,
+   `octane:reload`, `horizon:terminate`).
 2. **Adoption release**, with this package version: remove both overrides
    (the package sets the driver; rehash on sign-in must be on again). Deploy
-   only after every process of the preparation release is drained, and
-   restart web and queue processes again.
+   only after every process older than the preparation release is drained,
+   and restart web and queue processes again.
 
-To roll back, go to the preparation release, never further: it reads both
-hashes and rehashes nothing. A rollback past it would reject or downgrade
-every hash written after the adoption.
+To roll back, go to the preparation release, never further. The guarantee
+covers ordinary sign-in only: it reads both hashes and rehashes nothing.
+Password writes during a rollback (reset, change, admin edit, a forced
+rehash through `logoutOtherDevices()`) store bcrypt again, with its 72-byte
+limit, so pause them while the rollback lasts; each such account moves back
+to Argon2id at its next sign-in after the adoption release is restored. A
+rollback past the preparation release would reject or downgrade every hash
+written after the adoption.
+
+**Legacy passwords over 72 bytes.** A bcrypt hash is accepted only for a
+submitted password of at most 72 bytes with no NUL byte: longer input would
+prove only its first 72 bytes. A user whose old password is longer can no
+longer sign in with it and resets it through the normal password-reset flow;
+keep that flow reachable without signing in (and without a verified email
+gate in front of it).
 
 **In each product:**
 
@@ -41,8 +56,11 @@ every hash written after the adoption.
    settings, register it again with
    `PasswordPolicyService::rule($policy, $isBreachCheckEnabled, $isMfaRequired)`
    (see the README). Settings that stored composition flags drop them. A
-   `medium` or `weak` policy needs MFA required for every password sign-in;
-   a product whose setting allows password-only sign-in moves to `strong`.
+   `medium` or `weak` policy needs the password sign-in path itself to
+   challenge a second factor for every account; a product that cannot
+   guarantee that uses `strong`, and a product that later allows
+   password-only sign-in asks users with a shorter password to change it
+   first.
 3. Route every password writer through validation and an explicit hash:
    - registration, invitation acceptance and first-run setup;
    - password reset (Fortify `ResetUserPassword`);
@@ -55,18 +73,33 @@ every hash written after the adoption.
    else calls `validatedHash()`. Never assign a value that came from outside
    to a `hashed` cast without one of the two: the cast stores a hash-shaped
    string as it is.
-4. Show `PasswordPolicyService::guidance()` under new-password fields, and
-   after a successful sign-in prompt for a password change while
-   `Hash::info($user->password)['algoName']` is still `bcrypt` (a legacy
-   password of 72 bytes or more is never rehashed silently).
+4. Show `PasswordPolicyService::guidance()` under new-password fields.
 5. Remove any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override in
    the adoption release. Test fixtures that store a literal bcrypt hash
    through the `hashed` cast use `Hash::make()` instead.
 6. Run `php artisan access:check` on every host: it fails if PHP lacks
    Argon2id, if another hasher is effective or if the costs are too low.
 
-Nothing is migrated and no hash is lost: bcrypt hashes keep verifying and
-move to Argon2id at each user's next successful sign-in.
+Nothing is migrated: bcrypt hashes of passwords up to 72 bytes keep
+verifying and move to Argon2id at each user's next successful sign-in.
+
+**Externa 1.x adoption notes.** Externa is the one product with real users.
+
+- Use the `strong` policy. Its project "two-factor required" setting is not
+  a valid `$isMfaRequired`: Fortify's password login challenges only a
+  confirmed TOTP, and the middleware accepts an enrolled passkey, so a user
+  with a passkey and no TOTP signs in with the password alone. `medium` or
+  `weak` become possible only once password sign-in challenges TOTP or a
+  passkey for every account; passkey enrolment alone is not enough.
+- Its released default policy (`weak`, 6 characters) goes away; existing
+  short passwords keep working until changed, since the rule applies to new
+  passwords only.
+- Add an app-owned `config/hashing.php` (or provider overrides) for the
+  preparation release, as above.
+- Route the super-admin seeder through `validatedHash()`, and keep the
+  password-reset route reachable for users whose legacy password is longer
+  than 72 bytes.
+- Wire the breach-check toggle to a setting of its own; version 1.5 has none.
 
 The package now needs Laravel 12.6 or later on the 12 line
 (`Password::appliedRules()`).

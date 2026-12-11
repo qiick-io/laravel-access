@@ -73,22 +73,25 @@ password hash, so no product keeps its own copy.
 - **Policies.** `access.passwords.policy` is `strong` (15, the default),
   `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when
   the password is never the only factor, so `medium` and `weak` need
-  `access.passwords.mfa_required` set to `true`, declaring that every password
-  sign-in also asks for a second factor: boot fails without it, and `rule()`
-  throws for those policies when the product passes `$isMfaRequired` false.
+  `access.passwords.mfa_required` set to `true`: boot fails without it, and
+  `rule()` throws for those policies when the product passes `$isMfaRequired`
+  false. Set it, or pass `true`, only when the password sign-in path itself
+  always challenges a second factor (TOTP or passkey) for every account. A
+  setting that only asks users to enrol, or accepts an enrolled passkey
+  without challenging it at password sign-in, does not qualify.
   Boot also fails on an unknown policy and on a switch that is not a boolean.
 - **Have I Been Pwned.** Off by default. `access.passwords.breach_check`
   turns on the k-anonymity range check: the first five characters of the
   password's SHA-1 hash go to `api.pwnedpasswords.com` with padding, with a
   three-second timeout; an outage accepts the password and logs the status
-  only. A product that has an administrator setting registers the rule again
-  in its own provider, which boots after the package:
+  only. A product that has administrator settings registers the rule again
+  in its own provider, which boots after the package, with values it owns:
 
   ```php
   Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule(
       PasswordPolicyEnum::from($settings->passwordPolicy()),
-      $settings->isPasswordRejectCompromised(),
-      $settings->isTwoFactorRequired(),
+      $isBreachCheckEnabled, // the product's opt-in setting, false by default
+      $isSecondFactorChallengedAtEveryPasswordSignIn, // see Policies above
   ));
   ```
 
@@ -120,12 +123,14 @@ password hash, so no product keeps its own copy.
   replaces each one with Argon2id at the next successful sign-in. Nothing ever
   writes a bcrypt hash: new hashes are Argon2id and the `hashed` cast refuses
   any other algorithm. No other algorithm verifies.
-- **The 72-byte boundary.** bcrypt reads only the first 72 bytes, so a match
-  on a submitted password of 72 bytes or more proves only that prefix. Such a
-  hash is not rehashed: doing so would save whatever followed byte 72, typos
-  included. It stays bcrypt until the user changes or resets the password. A
-  product prompts for that change when `Hash::info($user->password)['algoName']`
-  is still `bcrypt` after a successful sign-in.
+- **The 72-byte boundary.** bcrypt reads only the first 72 bytes and PHP's
+  verifier stops at a NUL byte, so a match on longer input proves only a
+  prefix. A legacy bcrypt hash is therefore accepted only for a submitted
+  password of at most 72 bytes with no NUL byte; anything else fails. Every
+  accepted legacy match then proves the complete secret, so both the rehash on
+  sign-in and the forced one (`Auth::logoutOtherDevices()`) store the right
+  Argon2id hash. A user whose legacy password is longer than 72 bytes resets
+  it through the normal password-reset flow.
 - **Check.** `access:check` fails without Argon2id support, when
   `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, when
   the effective manager driver or the `Hasher` binding is not the package's,

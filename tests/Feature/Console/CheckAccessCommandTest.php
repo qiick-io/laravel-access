@@ -917,7 +917,7 @@ it('fails when another driver replaces the package Argon2id driver, whatever the
     Hash::forgetDrivers();
 
     $this->artisan('access:check')
-        ->expectsOutputToContain("The effective password hasher is not the package's Argon2id driver")
+        ->expectsOutputToContain("The hash manager driver is not the package's Argon2id driver; remove the product binding or Hash::extend() that replaces it.")
         ->assertFailed();
 });
 
@@ -925,7 +925,27 @@ it('fails when the Hasher contract is bound to another hasher', function (): voi
     app()->instance(Hasher::class, new BcryptHasher);
 
     $this->artisan('access:check')
-        ->expectsOutputToContain("The effective password hasher is not the package's Argon2id driver")
+        ->expectsOutputToContain("The Hasher binding is not the package's Argon2id driver")
+        ->assertFailed();
+});
+
+it('probes the Hasher binding too, not only its class', function (): void {
+    // The package's class with its constructor defaults: 1 MiB of memory.
+    app()->instance(Hasher::class, new Argon2IdHasher);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('The Hasher binding hashes with memory 1024 KiB and time 2; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.')
+        ->assertFailed();
+});
+
+it('reports an unknown hashing driver through its own diagnostic', function (): void {
+    config()->set('hashing.driver', 'scrypt');
+    Hash::forgetDrivers();
+    app()->forgetInstance('hash.driver');
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('hashing.driver must be argon2id; the package sets it, so remove the product override.')
+        ->expectsOutputToContain('The configured hashing driver cannot be built: Driver [scrypt] not supported.')
         ->assertFailed();
 });
 
@@ -935,8 +955,8 @@ it('fails on Argon2id costs below the OWASP baseline', function (array $argon, s
 
     $this->artisan('access:check')->expectsOutputToContain($problem)->assertFailed();
 })->with([
-    [['memory' => 19455], 'Argon2id with hashing.argon (memory 19455 KiB, time 4) must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
-    [['time' => 1], 'Argon2id with hashing.argon (memory 65536 KiB, time 1) must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+    [['memory' => 19455], 'The hash manager driver hashes with memory 19455 KiB and time 4; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+    [['time' => 1], 'The hash manager driver hashes with memory 65536 KiB and time 1; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
 ]);
 
 it('accepts the OWASP baseline costs', function (): void {
@@ -950,5 +970,5 @@ it('fails when Argon2id cannot hash with the configured costs', function (): voi
     config()->set('hashing.argon', [...config('hashing.argon'), 'time' => 0]);
     Hash::forgetDrivers();
 
-    $this->artisan('access:check')->expectsOutputToContain('Argon2id cannot hash with hashing.argon (build PHP with libargon2 or libsodium): Argon2 hashing not supported.')->assertFailed();
+    $this->artisan('access:check')->expectsOutputToContain('The hash manager driver cannot hash with Argon2id (build PHP with libargon2 or libsodium, check hashing.argon): Argon2 hashing not supported.')->assertFailed();
 });

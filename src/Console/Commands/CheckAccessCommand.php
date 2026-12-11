@@ -114,26 +114,44 @@ final class CheckAccessCommand extends Command
      */
     private function hasherProblems(): array
     {
-        $manager = $this->getLaravel()->make(HashManager::class);
-        $hasher = $manager->driver();
-
-        if (! $hasher instanceof Argon2IdHasher || ! $this->getLaravel()->make(Hasher::class) instanceof Argon2IdHasher) {
-            return ['The effective password hasher is not the package\'s Argon2id driver; remove the product binding or Hash::extend() that replaces it.'];
+        try {
+            // Both write hashes: Hash::make() goes through the manager, injected services through the binding.
+            $writers = [
+                'The hash manager driver' => $this->getLaravel()->make(HashManager::class)->driver(),
+                'The Hasher binding' => $this->getLaravel()->make(Hasher::class),
+            ];
+        } catch (Throwable $exception) {
+            return ['The configured hashing driver cannot be built: '.$exception->getMessage()];
         }
 
+        foreach ($writers as $writer => $hasher) {
+            $problem = $hasher instanceof Argon2IdHasher
+                ? $this->probe($hasher, $writer)
+                : "{$writer} is not the package's Argon2id driver; remove the product binding or Hash::extend() that replaces it.";
+
+            if ($problem !== null) {
+                return [$problem];
+            }
+        }
+
+        return [];
+    }
+
+    /** A test hash must be made and verify, at OWASP's Argon2id baseline: 19 MiB of memory and two passes. */
+    private function probe(Argon2IdHasher $hasher, string $writer): ?string
+    {
         try {
             $hash = $hasher->make(self::PROBE_PASSWORD);
         } catch (Throwable $exception) {
             // PHP without PASSWORD_ARGON2ID lands here too: "Argon2 hashing not supported."
-            return ['Argon2id cannot hash with hashing.argon (build PHP with libargon2 or libsodium): '.$exception->getMessage()];
+            return "{$writer} cannot hash with Argon2id (build PHP with libargon2 or libsodium, check hashing.argon): ".$exception->getMessage();
         }
 
         /** @var array{memory_cost: int, time_cost: int} $options password_get_info() of an Argon2id hash */
         $options = $hasher->info($hash)['options'];
 
-        // A test hash must verify, at OWASP's Argon2id baseline: 19 MiB of memory and two passes.
-        return $hasher->check(self::PROBE_PASSWORD, $hash) && $options['memory_cost'] >= 19456 && $options['time_cost'] >= 2 ? []
-            : ["Argon2id with hashing.argon (memory {$options['memory_cost']} KiB, time {$options['time_cost']}) must verify a test hash and meet the OWASP baseline of 19456 KiB and 2."];
+        return $hasher->check(self::PROBE_PASSWORD, $hash) && $options['memory_cost'] >= 19456 && $options['time_cost'] >= 2 ? null
+            : "{$writer} hashes with memory {$options['memory_cost']} KiB and time {$options['time_cost']}; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.";
     }
 
     /**
