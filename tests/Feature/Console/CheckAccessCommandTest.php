@@ -3,14 +3,20 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Hashing\Hasher;
+use Illuminate\Contracts\Validation\Rule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Hashing\Argon2IdHasher as LaravelArgon2IdHasher;
+use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Data\ResourceAttributeData;
@@ -18,6 +24,8 @@ use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
 use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Laravel\AccessSchemaService;
+use Qiick\Access\Passwords\Argon2IdHasher;
+use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
@@ -815,4 +823,161 @@ it('lists an STI holder with a direct super-admin and another role from a group 
     $this->artisan('access:check')
         ->expectsOutputToContain("User [{$member->id}] holds super-admin together with other roles")
         ->assertFailed();
+});
+
+it('requires Argon2id hashing with rehash on sign-in and a known password policy', function (string $key, mixed $value, string $problem): void {
+    config()->set($key, $value);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain($problem)
+        ->assertFailed();
+})->with([
+    ['hashing.driver', 'bcrypt', 'hashing.driver must be argon2id; the package sets it, so remove the product override.'],
+    ['hashing.rehash_on_login', false, 'hashing.rehash_on_login must be true, or legacy bcrypt hashes are never replaced with Argon2id.'],
+    ['access.passwords.policy', 'lax', 'access.passwords.policy must be strong, medium or weak.'],
+    ['access.passwords.policy', null, 'access.passwords.policy must be strong, medium or weak.'],
+]);
+
+it('accepts rehash_on_login left out of the hashing config', function (): void {
+    config()->set('hashing', array_diff_key(config('hashing'), ['rehash_on_login' => true]));
+
+    $this->artisan('access:check')->assertSuccessful();
+});
+
+it('warns in production when Password::defaults() breaks NIST SP 800-63B-4, without failing', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => Password::min(12)->max(63)->mixedCase()->numbers()->rules(['string']));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Password::defaults() accepts 12 characters; NIST SP 800-63B-4 asks for 15 when the password is the only factor.')
+        ->expectsOutputToContain('Password::defaults() refuses passwords over 63 characters; NIST SP 800-63B-4 asks to allow at least 64.')
+        ->expectsOutputToContain('Password::defaults() has composition rules, which NIST SP 800-63B-4 forbids; use PasswordPolicyService::rule().')
+        ->expectsOutputToContain('Password::defaults() skips the common-password blocklist; use PasswordPolicyService::rule().')
+        ->assertSuccessful();
+});
+
+it('names each composition rule and accepts the boundaries', function (string $composition): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule()->max(64)->{$composition}());
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('has composition rules')
+        ->doesntExpectOutputToContain('accepts 15 characters')
+        ->doesntExpectOutputToContain('refuses passwords over')
+        ->doesntExpectOutputToContain('skips the common-password blocklist')
+        ->assertSuccessful();
+})->with(['mixedCase', 'letters', 'numbers', 'symbols']);
+
+it('stays quiet in production on the package policy and outside production on any rule', function (): void {
+    $this->artisan('access:check')->doesntExpectOutputToContain('Password::defaults()')->assertSuccessful();
+
+    Password::defaults(fn (): Password => Password::min(6)->symbols());
+
+    $this->artisan('access:check')->doesntExpectOutputToContain('Password::defaults()')->assertSuccessful();
+
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule()->max(null));
+
+    $this->artisan('access:check')->doesntExpectOutputToContain('Password::defaults()')->assertSuccessful();
+});
+
+it('warns in production when Password::defaults() is a legacy Rule object', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Rule => new class implements Rule
+    {
+        public function passes($attribute, $value): bool
+        {
+            return true;
+        }
+
+        public function message(): string
+        {
+            return '';
+        }
+    });
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Password::defaults() is not a Password rule, so the NIST SP 800-63B-4 policy cannot be checked.')
+        ->assertSuccessful();
+});
+
+it('warns in production when Password::defaults() cannot be built', function (): void {
+    app()->detectEnvironment(fn (): string => 'production');
+    Password::defaults(fn (): Password => throw new RuntimeException('broken'));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('Password::defaults() cannot be built; see access.passwords.policy above.')
+        ->assertSuccessful();
+});
+
+it('fails when another driver replaces the package Argon2id driver, whatever the config says', function (): void {
+    // The Hasher contract stays the package's, so only the manager check can catch it.
+    expect(app(Hasher::class))->toBeInstanceOf(Argon2IdHasher::class);
+    Hash::extend('argon2id', fn (): LaravelArgon2IdHasher => new LaravelArgon2IdHasher);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain("The hash manager driver is not the package's Argon2id driver; remove the product binding or Hash::extend() that replaces it.")
+        ->assertFailed();
+});
+
+it('fails when the Hasher contract is bound to another hasher', function (): void {
+    app()->instance(Hasher::class, new BcryptHasher);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain("The Hasher binding is not the package's Argon2id driver")
+        ->assertFailed();
+});
+
+it('probes the Hasher binding too, not only its class', function (): void {
+    // The package's class with its constructor defaults: 1 MiB of memory.
+    app()->instance(Hasher::class, new Argon2IdHasher);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('The Hasher binding hashes with memory 1024 KiB and time 2; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.')
+        ->assertFailed();
+});
+
+it('fails when the Hasher binding makes hashes the hashed cast refuses', function (): void {
+    // Each writer is healthy alone; the manager's cast check refuses costs above its own.
+    app()->instance(Hasher::class, new Argon2IdHasher(['memory' => 98304, 'threads' => 1, 'time' => 4]));
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('The Hasher binding makes hashes the `hashed` cast refuses (memory 98304 KiB, time 4, above hashing.argon); bind the Hasher contract to the manager\'s driver.')
+        ->assertFailed();
+});
+
+it('reports an unknown hashing driver through its own diagnostic', function (): void {
+    config()->set('hashing.driver', 'scrypt');
+    Hash::forgetDrivers();
+    app()->forgetInstance('hash.driver');
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain('hashing.driver must be argon2id; the package sets it, so remove the product override.')
+        ->expectsOutputToContain('The configured hashing driver cannot be built: Driver [scrypt] not supported.')
+        ->assertFailed();
+});
+
+it('fails on Argon2id costs below the OWASP baseline', function (array $argon, string $problem): void {
+    config()->set('hashing.argon', [...config('hashing.argon'), ...$argon]);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')->expectsOutputToContain($problem)->assertFailed();
+})->with([
+    [['memory' => 19455], 'The hash manager driver hashes with memory 19455 KiB and time 4; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+    [['time' => 1], 'The hash manager driver hashes with memory 65536 KiB and time 1; it must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+]);
+
+it('accepts the OWASP baseline costs', function (): void {
+    config()->set('hashing.argon', ['memory' => 19456, 'threads' => 1, 'time' => 2]);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')->assertSuccessful();
+});
+
+it('fails when Argon2id cannot hash with the configured costs', function (): void {
+    config()->set('hashing.argon', [...config('hashing.argon'), 'time' => 0]);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')->expectsOutputToContain('The hash manager driver cannot hash with Argon2id (build PHP with libargon2 or libsodium, check hashing.argon): Argon2 hashing not supported.')->assertFailed();
 });

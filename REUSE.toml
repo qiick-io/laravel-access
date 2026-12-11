@@ -5,3 +5,9 @@ path = ["**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 qiick.io"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["resources/data/common-passwords.txt", "resources/data/common-passwords.LICENSE"]
+precedence = "override"
+SPDX-FileCopyrightText = "2018 Daniel Miessler (SecLists)"
+SPDX-License-Identifier = "MIT"

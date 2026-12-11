@@ -10,15 +10,18 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Hashing\HashManager;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 use Qiick\Access\Console\Commands\CheckAccessCommand;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\ActorResolverContract;
@@ -33,6 +36,9 @@ use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
 use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
+use Qiick\Access\Passwords\Argon2IdHasher;
+use Qiick\Access\Passwords\PasswordPolicyService;
+use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\NoPrincipalNarrowingService;
 use Qiick\Access\Principals\UserDeletionGuard;
@@ -71,6 +77,7 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerPermissions();
         $this->registerPrincipals();
         $this->registerGuards();
+        $this->registerPasswords();
 
         if ($this->app->make(ConfigRepository::class)->get('access.resource_grants.enabled') === true) {
             $this->app->register(ResourceAccessServiceProvider::class);
@@ -212,9 +219,48 @@ final class AccessServiceProvider extends ServiceProvider
         });
     }
 
+    /**
+     * The fleet password policy and Argon2id hashing (NIST SP 800-63B-4, decided
+     * fleet-wide). Hashing is the fleet's choice, not a product setting, so the
+     * driver is set here; Laravel's `hashing.argon` costs apply. The package's
+     * argon2id driver also verifies legacy bcrypt hashes, which the next sign-in
+     * rehashes (`hashing.rehash_on_login`).
+     */
+    private function registerPasswords(): void
+    {
+        $config = $this->app->make(ConfigRepository::class);
+        $config->set('hashing.driver', 'argon2id');
+        // A partly published hashing.argon would fall back to ArgonHasher's bare
+        // defaults (1 MiB); Laravel's shipped costs (64 MiB, 1 thread, 4 passes)
+        // fill the missing keys.
+        $argon = $config->get('hashing.argon');
+        $config->set('hashing.argon', ['memory' => 65536, 'threads' => 1, 'time' => 4, ...(is_array($argon) ? $argon : [])]);
+
+        $this->callAfterResolving('hash', function (HashManager $hash): void {
+            $hash->extend('argon2id', function (Application $app): Argon2IdHasher {
+                $options = $app->make(ConfigRepository::class)->get('hashing.argon');
+
+                return new Argon2IdHasher(is_array($options) ? $options : []);
+            });
+            // A provider that resolved a driver before this one would keep
+            // Laravel's own; drop it, and the Hasher contract singleton built on it.
+            $hash->forgetDrivers();
+            $this->app->forgetInstance('hash.driver');
+        });
+
+        $this->app->extend(UncompromisedVerifier::class, static function (mixed $verifier, Application $app): PwnedPasswordVerifierService {
+            return $app->make(PwnedPasswordVerifierService::class);
+        });
+    }
+
     public function boot(): void
     {
         $config = $this->app->make(ConfigRepository::class);
+
+        $this->loadTranslationsFrom(__DIR__.'/../../lang', 'access');
+        // Packages boot before the product's providers, so a product's own
+        // Password::defaults() call replaces this one.
+        Password::defaults(static fn (): Password => Container::getInstance()->make(PasswordPolicyService::class)->rule());
 
         $this->app->make(AccessBootChecks::class)->assert();
         $this->app->booted(function (): void {

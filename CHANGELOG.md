@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- One fleet password policy (NIST SP 800-63B-4): `PasswordPolicyService`
+  registers `Password::defaults()` with a 15-character minimum by default
+  (`PasswordPolicyEnum` strong 15, medium 12, weak 8), a 128-character
+  maximum, no composition rules, the shipped common-password blocklist and
+  an opt-in Have I Been Pwned range check (`access.passwords.breach_check`),
+  with messages and length guidance in en, de and it.
+- Argon2id password hashing: the provider sets `hashing.driver` to
+  `argon2id`, and legacy bcrypt hashes still verify, for passwords under 72
+  bytes without a NUL byte, and are rehashed on the next sign-in; legacy
+  passwords of 72 bytes or more are reset. `access:check` probes both hash writers
+  (the manager driver and the `Hasher` binding) with a hash round trip at the
+  OWASP cost baseline that the `hashed` cast must accept, and warns in production about a
+  `Password::defaults()` that breaks the policy. `medium` and `weak` need
+  `access.passwords.mfa_required`, the rule refuses hash-shaped passwords and
+  `PasswordPolicyService::validatedHash()` covers writers outside form
+  requests. Requires Laravel 12.6 or later on the 12 line.
+
 - Public `equals` compiler callbacks, a retained grant and source-slot
   inventory, and credential ceiling inspection and rebinding. The public API
   also documents role binding and synchronous governance snapshots.

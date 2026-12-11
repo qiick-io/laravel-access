@@ -72,6 +72,7 @@ individual members, constructor options and input values from the freeze.
 - `DeactivationReasonEnum` (enum)
 - `GrantEffectEnum` (enum)
 - `GrantSubjectEnum` (enum)
+- `PasswordPolicyEnum` (enum)
 
 ### `Qiick\Access\Erasure`
 
@@ -120,6 +121,10 @@ individual members, constructor options and input values from the freeze.
 - `SpatieTeamContext` (class)
 - `SpatieTeamQueueBoundary` (class)
 
+### `Qiick\Access\Passwords`
+
+- `PasswordPolicyService` (class)
+
 ### `Qiick\Access\Principals`
 
 - `EloquentPrincipalDirectory` (class)
@@ -145,6 +150,7 @@ individual members, constructor options and input values from the freeze.
 
 ### `Qiick\Access\Rules`
 
+- `CommonPasswordRule` (class)
 - `ExclusiveSuperAdminRoleRule` (class)
 
 ### `Qiick\Access\Testing`
@@ -524,6 +530,9 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.resource_grants.migrations` | `true` | Run the resource grant migrations when the integration is enabled |
 | `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365 |
 | `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
+| `access.passwords.policy` | `strong` | `PasswordPolicyEnum` value of the rule the package registers as `Password::defaults()`: `strong` (15), `medium` (12), `weak` (8, only with MFA enforced) |
+| `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
+| `access.passwords.mfa_required` | `false` | The product requires a second factor at every password sign-in; `medium` and `weak` need it |
 | `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
 Environment variables: `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` (both
@@ -543,6 +552,8 @@ comma-separated) and `ACCESS_PERMISSION_ENUM`.
 | Queue payload key `qiick_access` | `{kind, credential_uuid}` of the API actor, stamped by `ActorPayloadStamper` and read back in the worker |
 | `qiick-standards.json` `access.direct_checks` | Listed direct `hasPermission()` sites for `Testing\DirectPermissionCheckScanner`: `site`, `reason`, `decision`, `review_by` |
 | Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for tests |
+| Translation keys `access::passwords.common`, `access::passwords.hashed`, `access::passwords.guidance` | The blocklist message and the length guidance (`:min`, `:max`), shipped in en, de and it |
+| `hashing.driver` = `argon2id` | Set by the provider; the package's `argon2id` driver also verifies legacy bcrypt hashes, which the next sign-in rehashes |
 
 ## Middleware and validation rules
 
@@ -555,6 +566,7 @@ themselves (see [adoption.md](adoption.md)).
 | `Http\Middleware\EnsureTwoFactorIsEnabledMiddleware` | On the web stack; skips `access.two_factor.exempt_route_names` |
 | `Http\Concerns\AuthorizesWithPermissionTrait` | FormRequest `authorize()` with the same decision |
 | `Rules\ExclusiveSuperAdminRoleRule` | Role list validation: super-admin never combined with another role |
+| `Rules\CommonPasswordRule` | Rejects a password in the shipped blocklist; part of `PasswordPolicyService::rule()` |
 
 ## Events and exceptions
 

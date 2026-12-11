@@ -34,8 +34,8 @@ Part of the qiick fleet. Binding design:
 
 ## Requirements
 
-- PHP `^8.4`
-- Illuminate auth / contracts / database / http / support `^12.0 \|\| ^13.0`
+- PHP `^8.4` with Argon2id (`PASSWORD_ARGON2ID`, from libargon2 or libsodium)
+- Illuminate auth / contracts / database / hashing / http / support `^12.0 \|\| ^13.0`, validation `^12.6 \|\| ^13.0`
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
 - A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
@@ -59,6 +59,93 @@ Products can replace the default principal directory by binding
 
 After binding the contracts and running the required migrations, run
 `php artisan access:check` before serving traffic. Use it as a deploy gate.
+
+## Passwords
+
+The package owns the fleet password policy (NIST SP 800-63B-4) and the
+password hash, so no product keeps its own copy.
+
+- **Rule.** The provider registers `Password::defaults()` with
+  `PasswordPolicyService::rule()`: a minimum length only (15 characters by
+  default, counted in characters), a maximum of 128, no composition rules,
+  and the shipped blocklist of common and breached passwords
+  (`CommonPasswordRule`, no network). There is no forced rotation.
+- **Policies.** `access.passwords.policy` is `strong` (15, the default),
+  `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when
+  the password is never the only factor, so `medium` and `weak` need
+  `access.passwords.mfa_required` set to `true`: boot fails without it, and
+  `rule()` throws for those policies when the product passes `$isMfaRequired`
+  false. Set it, or pass `true`, only when the password sign-in path itself
+  always challenges a second factor (TOTP or passkey) for every account. A
+  setting that only asks users to enrol, or accepts an enrolled passkey
+  without challenging it at password sign-in, does not qualify.
+  Boot also fails on an unknown policy and on a switch that is not a boolean.
+- **Have I Been Pwned.** Off by default. `access.passwords.breach_check`
+  turns on the k-anonymity range check: the first five characters of the
+  password's SHA-1 hash go to `api.pwnedpasswords.com` with padding, with a
+  three-second timeout; an outage accepts the password and logs the status
+  only. A product that has administrator settings registers the rule again
+  in its own provider, which boots after the package, with values it owns:
+
+  ```php
+  Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule(
+      PasswordPolicyEnum::from($settings->passwordPolicy()),
+      $isBreachCheckEnabled, // the product's opt-in setting, false by default
+      $isSecondFactorChallengedAtEveryPasswordSignIn, // see Policies above
+  ));
+  ```
+
+- **Every writer validates and hashes.** The rule also refuses a value that is
+  shaped like a password hash, because Laravel's `hashed` cast stores such a
+  value as it is, skipping the policy. Writers outside a form request
+  (seeders, provisioning, console and admin actions) call
+  `PasswordPolicyService::validatedHash($plaintext)`, which validates against
+  `Password::defaults()` and returns an explicit Argon2id hash. See
+  [UPGRADING.md](./UPGRADING.md#shared-password-policy-and-argon2id) for the
+  list of writers each product checks.
+
+- **Messages.** `access::passwords.common` (the blocklist error),
+  `access::passwords.hashed` (a hash-shaped value) and
+  `access::passwords.guidance` (`PasswordPolicyService::guidance()`, the hint
+  under a new-password field) ship in English, German and Italian. The length
+  errors are Laravel's own `validation.min.string` and `validation.max.string`.
+- **Hashing.** The provider sets `hashing.driver` to `argon2id` and replaces
+  any driver or `Hasher` singleton resolved before it. The costs are
+  Laravel's `hashing.argon` defaults: 64 MiB memory, 4 iterations, 1 thread,
+  above the OWASP baseline (19 MiB, 2 iterations, 1 thread); a partly
+  published `hashing.argon` gets the missing ones from these defaults, never
+  from the hasher's bare 1 MiB. Raise them in `config/hashing.php` if sign-in
+  latency allows; never lower them below the baseline.
+  Argon2id reads the whole password, so there is no 72-byte limit.
+- **Legacy bcrypt.** The package's `argon2id` driver also verifies bcrypt
+  (`$2y$`) hashes, whatever `hashing.argon.verify` says, and reports them as
+  needing a rehash, so Laravel's `hashing.rehash_on_login` (on by default)
+  replaces each one with Argon2id at the next successful sign-in. Nothing ever
+  writes a bcrypt hash: new hashes are Argon2id and the `hashed` cast refuses
+  any other algorithm. No other algorithm verifies.
+- **The 72-byte boundary.** bcrypt hashed only the first 72 bytes of the
+  original and PHP's verifier stops at a NUL byte, so a match on 72 bytes or
+  more cannot prove the original had nothing after them. A legacy bcrypt hash
+  is therefore accepted only for a submitted password of fewer than 72 bytes
+  with no NUL byte; anything else fails. Every accepted legacy match then
+  proves the complete original, so both the rehash on sign-in and the forced
+  one (`Auth::logoutOtherDevices()`) store the right Argon2id hash. A user
+  whose legacy password is 72 bytes or longer resets it through the normal
+  password-reset flow.
+- **Check.** `access:check` fails without Argon2id support, when
+  `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, when
+  the effective manager driver or the `Hasher` binding is not the package's
+  or writes hashes the `hashed` cast refuses,
+  and when an Argon2id hash made with the effective costs cannot be made (no
+  Argon2id in PHP, invalid costs), does not verify, or uses costs below the
+  OWASP baseline. It runs on the CLI's PHP: check
+  the web and queue runtimes run the same build. In production it warns when `Password::defaults()`
+  accepts fewer than 15 characters, caps below 64, has composition rules or
+  skips the blocklist.
+
+The blocklist is the entries of 8 or more characters of SecLists'
+`100k-most-used-passwords-NCSC.txt` (MIT); see
+[resources/data/common-passwords.LICENSE](./resources/data/common-passwords.LICENSE).
 
 ## Resource grant retention
 

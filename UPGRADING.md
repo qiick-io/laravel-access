@@ -10,6 +10,108 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## Unreleased
 
+### Shared password policy and Argon2id
+
+The package now registers the fleet password rule and hashes with Argon2id.
+
+**Deploy in two releases**, so no sign-in ever rewrites an Argon2id hash as
+bcrypt or fails to read one:
+
+1. **Preparation release**, on the current package version: set
+   `hashing.bcrypt.verify` to `false` (Laravel's bcrypt driver then also
+   verifies Argon2id) and `hashing.rehash_on_login` to `false` (an old process
+   never rehashes a new hash back to bcrypt at sign-in). A product without
+   its own `config/hashing.php` (Externa 1.x has none) adds one, or sets both
+   values from its own provider, for this release. Rebuild and verify the
+   config cache before any worker starts or traffic is served, deploy, then
+   restart every web and queue process (`php artisan queue:restart`,
+   `octane:reload`, `horizon:terminate`).
+2. **Adoption release**, with this package version: remove both overrides
+   (the package sets the driver; rehash on sign-in must be on again). Deploy
+   only after every process older than the preparation release is drained,
+   and restart web and queue processes again.
+
+**Pause password writes while old and new processes overlap.** The guarantee
+covers ordinary sign-in only: a preparation process reads both hashes and
+rehashes nothing. A password write on a preparation process (reset, change,
+admin edit, a forced rehash through `logoutOtherDevices()`) stores bcrypt,
+with its 72-byte limit, and the adoption release then refuses a long one.
+So pause those writes for as long as preparation and adoption processes run
+side by side: during a rolling adoption deploy until every preparation
+process is drained, and for the whole of a rollback. Alternatively, drain
+every preparation process before any adoption process serves traffic.
+
+To roll back, go to the preparation release, never further; each account
+written during the rollback moves back to Argon2id at its next sign-in after
+the adoption release is restored. A rollback past the preparation release
+would reject or downgrade every hash written after the adoption.
+
+**Legacy passwords of 72 bytes or more.** A bcrypt hash is accepted only for
+a submitted password of fewer than 72 bytes with no NUL byte. bcrypt hashed
+only the first 72 bytes, so a match on 72 bytes or more cannot prove the
+original had nothing after them, and rehashing it would replace the user's
+real password with that prefix. A user whose old password is 72 bytes or
+longer can no longer sign in with it and resets it through the normal
+password-reset flow; keep that flow reachable without signing in (and
+without a verified email gate in front of it).
+
+**In each product:**
+
+1. Delete its own password rules, blocklist and `PwnedPasswordVerifierService`
+   (or the `UncompromisedVerifier` binding), and its 72-byte rule: Argon2id has
+   no byte limit.
+2. Accept the package `Password::defaults()`, or, when it has administrator
+   settings, register it again with
+   `PasswordPolicyService::rule($policy, $isBreachCheckEnabled, $isMfaRequired)`
+   (see the README). Settings that stored composition flags drop them. A
+   `medium` or `weak` policy needs the password sign-in path itself to
+   challenge a second factor for every account; a product that cannot
+   guarantee that uses `strong`, and a product that later allows
+   password-only sign-in asks users with a shorter password to change it
+   first.
+3. Route every password writer through validation and an explicit hash:
+   - registration, invitation acceptance and first-run setup;
+   - password reset (Fortify `ResetUserPassword`);
+   - the user's own password change (Fortify `UpdateUserPassword`);
+   - administrator create and edit of users, including API and MCP tools;
+   - seeders, the initial super-admin and any provisioning or import
+     (`PasswordPolicyService::validatedHash()`, never the raw config value);
+   - console commands that set a password.
+   Form requests and Fortify actions use `Password::defaults()`; anything
+   else calls `validatedHash()`. Never assign a value that came from outside
+   to a `hashed` cast without one of the two: the cast stores a hash-shaped
+   string as it is.
+4. Show `PasswordPolicyService::guidance()` under new-password fields.
+5. Remove any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override in
+   the adoption release. Test fixtures that store a literal bcrypt hash
+   through the `hashed` cast use `Hash::make()` instead.
+6. Run `php artisan access:check` on every host: it fails if PHP lacks
+   Argon2id, if another hasher is effective or if the costs are too low.
+
+Nothing is migrated: bcrypt hashes of passwords under 72 bytes keep
+verifying and move to Argon2id at each user's next successful sign-in.
+
+**Externa 1.x adoption notes.** Externa is the one product with real users.
+
+- Use the `strong` policy. Its project "two-factor required" setting is not
+  a valid `$isMfaRequired`: Fortify's password login challenges only a
+  confirmed TOTP, and the middleware accepts an enrolled passkey, so a user
+  with a passkey and no TOTP signs in with the password alone. `medium` or
+  `weak` become possible only once password sign-in challenges TOTP or a
+  passkey for every account; passkey enrolment alone is not enough.
+- Its released default policy (`weak`, 6 characters) goes away; existing
+  short passwords keep working until changed, since the rule applies to new
+  passwords only.
+- Add an app-owned `config/hashing.php` (or provider overrides) for the
+  preparation release, as above.
+- Route the super-admin seeder through `validatedHash()`, and keep the
+  password-reset route reachable for users whose legacy password is 72 bytes
+  or longer.
+- Wire the breach-check toggle to a setting of its own; version 1.5 has none.
+
+The package now needs Laravel 12.6 or later on the 12 line
+(`Password::appliedRules()`).
+
 ### Narrower resource read relations
 
 Products with a perimeter view spanning several record types can register

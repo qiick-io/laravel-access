@@ -191,4 +191,27 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Passwords (NIST SP 800-63B-4)
+    |--------------------------------------------------------------------------
+    |
+    | The rule the package registers as Password::defaults(). policy is
+    | strong (15 characters, the default), medium (12) or weak (8, only with
+    | MFA enforced). No composition rules; the local blocklist always applies.
+    | breach_check turns on the Have I Been Pwned k-anonymity range check: the
+    | first five characters of the SHA-1 hash leave the server. mfa_required
+    | declares that every password sign-in also needs a second factor, which
+    | medium and weak require; boot fails without it. No env var: a product
+    | with an administrator setting maps it through PasswordPolicyService::rule()
+    | (see README).
+    |
+    */
+
+    'passwords' => [
+        'policy' => 'strong',
+        'breach_check' => false,
+        'mfa_required' => false,
+    ],
+
 ];
