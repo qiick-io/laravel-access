@@ -92,6 +92,23 @@ if ! [[ "${shard}" =~ ^[0-9]+$ && "${shards}" =~ ^[0-9]+$ ]] || (( shards < 1 ||
   echo "::error::MUTATE_SHARD must be between 1 and MUTATE_SHARDS."
   exit 1
 fi
+# Every test boots these files, so each one alone takes 7 to 13 minutes on CI.
+# Listing them first gives each its own shard: in plain sorted order two of
+# them shared shard 4, which ran 48 minutes against 22 to 29 for the others.
+HEAVY_FILES=(
+  src/Laravel/AccessBootChecks.php
+  src/Laravel/AccessServiceProvider.php
+  src/Resources/ResourceRegistryService.php
+  src/Resources/ResourceGrantTermsService.php
+)
+heavy_first=""
+for heavy_file in "${HEAVY_FILES[@]}"; do
+  if grep -qxF "${heavy_file}" <<< "${files}"; then
+    heavy_first+="${heavy_file}"$'\n'
+  fi
+done
+files="${heavy_first}$(grep -vxF -f <(printf '%s\n' "${HEAVY_FILES[@]}") <<< "${files}" || true)"
+
 position=0
 failed=0
 summary_rows=()
