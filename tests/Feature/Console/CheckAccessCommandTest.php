@@ -24,6 +24,7 @@ use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceTypeData;
 use Qiick\Access\Enums\GrantEffectEnum;
 use Qiick\Access\Laravel\AccessSchemaService;
+use Qiick\Access\Passwords\Argon2IdHasher;
 use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\SpatieUser;
@@ -910,6 +911,8 @@ it('warns in production when Password::defaults() cannot be built', function ():
 });
 
 it('fails when another driver replaces the package Argon2id driver, whatever the config says', function (): void {
+    // The Hasher contract stays the package's, so only the manager check can catch it.
+    expect(app(Hasher::class))->toBeInstanceOf(Argon2IdHasher::class);
     Hash::extend('argon2id', fn (): LaravelArgon2IdHasher => new LaravelArgon2IdHasher);
     Hash::forgetDrivers();
 
@@ -932,8 +935,8 @@ it('fails on Argon2id costs below the OWASP baseline', function (array $argon, s
 
     $this->artisan('access:check')->expectsOutputToContain($problem)->assertFailed();
 })->with([
-    [['memory' => 19455], 'hashing.argon costs memory 19455 KiB and time 4 are below the OWASP baseline of 19456 KiB and 2.'],
-    [['time' => 1], 'hashing.argon costs memory 65536 KiB and time 1 are below the OWASP baseline of 19456 KiB and 2.'],
+    [['memory' => 19455], 'Argon2id with hashing.argon (memory 19455 KiB, time 4) must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
+    [['time' => 1], 'Argon2id with hashing.argon (memory 65536 KiB, time 1) must verify a test hash and meet the OWASP baseline of 19456 KiB and 2.'],
 ]);
 
 it('accepts the OWASP baseline costs', function (): void {
@@ -947,5 +950,5 @@ it('fails when Argon2id cannot hash with the configured costs', function (): voi
     config()->set('hashing.argon', [...config('hashing.argon'), 'time' => 0]);
     Hash::forgetDrivers();
 
-    $this->artisan('access:check')->expectsOutputToContain('Argon2id cannot hash with hashing.argon: ')->assertFailed();
+    $this->artisan('access:check')->expectsOutputToContain('Argon2id cannot hash with hashing.argon (build PHP with libargon2 or libsodium): Argon2 hashing not supported.')->assertFailed();
 });

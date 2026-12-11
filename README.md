@@ -129,8 +129,9 @@ password hash, so no product keeps its own copy.
 - **Check.** `access:check` fails without Argon2id support, when
   `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, when
   the effective manager driver or the `Hasher` binding is not the package's,
-  when an Argon2id hash made with the effective costs does not verify, and when
-  those costs are below the OWASP baseline. It runs on the CLI's PHP: check
+  and when an Argon2id hash made with the effective costs cannot be made (no
+  Argon2id in PHP, invalid costs), does not verify, or uses costs below the
+  OWASP baseline. It runs on the CLI's PHP: check
   the web and queue runtimes run the same build. In production it warns when `Password::defaults()`
   accepts fewer than 15 characters, caps below 64, has composition rules or
   skips the blocklist.

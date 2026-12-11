@@ -95,10 +95,6 @@ final class CheckAccessCommand extends Command
     {
         $problems = [];
 
-        if (! defined('PASSWORD_ARGON2ID')) {
-            return ['PHP lacks Argon2id support (PASSWORD_ARGON2ID): build PHP with libargon2 or libsodium before serving sign-ins.'];
-        }
-
         if ($config->get('hashing.driver') !== 'argon2id') {
             $problems[] = 'hashing.driver must be argon2id; the package sets it, so remove the product override.';
         }
@@ -128,22 +124,16 @@ final class CheckAccessCommand extends Command
         try {
             $hash = $hasher->make(self::PROBE_PASSWORD);
         } catch (Throwable $exception) {
-            return ['Argon2id cannot hash with hashing.argon: '.$exception->getMessage()];
-        }
-
-        if (! $hasher->check(self::PROBE_PASSWORD, $hash)) {
-            return ['An Argon2id hash made here does not verify; check the PHP build and hashing.argon.'];
+            // PHP without PASSWORD_ARGON2ID lands here too: "Argon2 hashing not supported."
+            return ['Argon2id cannot hash with hashing.argon (build PHP with libargon2 or libsodium): '.$exception->getMessage()];
         }
 
         /** @var array{memory_cost: int, time_cost: int} $options password_get_info() of an Argon2id hash */
         $options = $hasher->info($hash)['options'];
 
-        // OWASP's Argon2id baseline: 19 MiB of memory and two passes.
-        if ($options['memory_cost'] < 19456 || $options['time_cost'] < 2) {
-            return ["hashing.argon costs memory {$options['memory_cost']} KiB and time {$options['time_cost']} are below the OWASP baseline of 19456 KiB and 2."];
-        }
-
-        return [];
+        // A test hash must verify, at OWASP's Argon2id baseline: 19 MiB of memory and two passes.
+        return $hasher->check(self::PROBE_PASSWORD, $hash) && $options['memory_cost'] >= 19456 && $options['time_cost'] >= 2 ? []
+            : ["Argon2id with hashing.argon (memory {$options['memory_cost']} KiB, time {$options['time_cost']}) must verify a test hash and meet the OWASP baseline of 19456 KiB and 2."];
     }
 
     /**
