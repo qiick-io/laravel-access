@@ -13,29 +13,63 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 ### Shared password policy and Argon2id
 
 The package now registers the fleet password rule and hashes with Argon2id.
-Each product:
 
-1. Deletes its own password rules, blocklist and `PwnedPasswordVerifierService`
+**Deploy in two releases**, so no process ever rewrites an Argon2id hash as
+bcrypt or fails to read one:
+
+1. **Preparation release**, on the current package version: set
+   `hashing.bcrypt.verify` to `false` (Laravel's bcrypt driver then also
+   verifies Argon2id) and `hashing.rehash_on_login` to `false` (an old process
+   never rehashes a new hash back to bcrypt). Deploy it, then restart every
+   web and queue process (`php artisan queue:restart`, `octane:reload`,
+   `horizon:terminate`) and rebuild the config cache.
+2. **Adoption release**, with this package version: remove both overrides
+   (the package sets the driver; rehash on sign-in must be on again). Deploy
+   only after every process of the preparation release is drained, and
+   restart web and queue processes again.
+
+To roll back, go to the preparation release, never further: it reads both
+hashes and rehashes nothing. A rollback past it would reject or downgrade
+every hash written after the adoption.
+
+**In each product:**
+
+1. Delete its own password rules, blocklist and `PwnedPasswordVerifierService`
    (or the `UncompromisedVerifier` binding), and its 72-byte rule: Argon2id has
    no byte limit.
-2. Accepts the package `Password::defaults()`, or, when it has an
-   administrator setting for the policy or the breach check, registers it
-   again with `PasswordPolicyService::rule($policy, $isBreachCheckEnabled)`
-   (see the README). Settings that stored composition flags drop them.
-3. Keeps every Fortify action and form request on `Password::defaults()`, and
-   shows `PasswordPolicyService::guidance()` under new-password fields.
-4. Removes any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override.
-   Existing bcrypt hashes keep working and move to Argon2id at each user's
-   next successful sign-in; keep `hashing.rehash_on_login` on. Test fixtures
-   that store a literal bcrypt hash through the `hashed` cast must use
-   `Hash::make()` instead.
-5. Runs `php artisan access:check` on the deploy host: it fails if PHP lacks
-   Argon2id.
+2. Accept the package `Password::defaults()`, or, when it has administrator
+   settings, register it again with
+   `PasswordPolicyService::rule($policy, $isBreachCheckEnabled, $isMfaRequired)`
+   (see the README). Settings that stored composition flags drop them. A
+   `medium` or `weak` policy needs MFA required for every password sign-in;
+   a product whose setting allows password-only sign-in moves to `strong`.
+3. Route every password writer through validation and an explicit hash:
+   - registration, invitation acceptance and first-run setup;
+   - password reset (Fortify `ResetUserPassword`);
+   - the user's own password change (Fortify `UpdateUserPassword`);
+   - administrator create and edit of users, including API and MCP tools;
+   - seeders, the initial super-admin and any provisioning or import
+     (`PasswordPolicyService::validatedHash()`, never the raw config value);
+   - console commands that set a password.
+   Form requests and Fortify actions use `Password::defaults()`; anything
+   else calls `validatedHash()`. Never assign a value that came from outside
+   to a `hashed` cast without one of the two: the cast stores a hash-shaped
+   string as it is.
+4. Show `PasswordPolicyService::guidance()` under new-password fields, and
+   after a successful sign-in prompt for a password change while
+   `Hash::info($user->password)['algoName']` is still `bcrypt` (a legacy
+   password of 72 bytes or more is never rehashed silently).
+5. Remove any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override in
+   the adoption release. Test fixtures that store a literal bcrypt hash
+   through the `hashed` cast use `Hash::make()` instead.
+6. Run `php artisan access:check` on every host: it fails if PHP lacks
+   Argon2id, if another hasher is effective or if the costs are too low.
 
-Nothing is migrated and no hash is lost. To roll a product back to a release
-without this package version, set `hashing.bcrypt.verify` to `false` there, so
-Laravel's bcrypt driver still verifies the Argon2id hashes of users who signed
-in after the upgrade.
+Nothing is migrated and no hash is lost: bcrypt hashes keep verifying and
+move to Argon2id at each user's next successful sign-in.
+
+The package now needs Laravel 12.6 or later on the 12 line
+(`Password::appliedRules()`).
 
 ### Narrower resource read relations
 

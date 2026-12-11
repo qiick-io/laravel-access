@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Hashing\HashManager;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Qiick\Access\Laravel\AccessServiceProvider;
 use Qiick\Access\Passwords\Argon2IdHasher;
 use Qiick\Access\Tests\Support\SpatieUser;
 
@@ -88,3 +91,57 @@ it('rehashes a legacy bcrypt password to Argon2id on the next successful sign-in
     expect(Hash::info($stored)['algoName'])->toBe('argon2id')
         ->and(Hash::check('lantern-meadows', $stored))->toBeTrue();
 });
+
+it('keeps a legacy bcrypt hash matched by 72 bytes or more, so a typo after byte 72 is never stored', function (string $submitted): void {
+    $original = str_repeat('lantern-meadows-', 5);
+    $legacy = password_hash($original, PASSWORD_BCRYPT);
+    DB::table('users')->insert(['email' => 'ada@example.test', 'password' => $legacy]);
+
+    expect(Auth::attempt(['email' => 'ada@example.test', 'password' => $submitted]))->toBeTrue()
+        ->and(DB::table('users')->value('password'))->toBe($legacy)
+        ->and(Hash::check($original, $legacy))->toBeTrue();
+})->with([
+    'the original, 80 bytes' => str_repeat('lantern-meadows-', 5),
+    'a typo after byte 72' => str_repeat('lantern-meadows-', 4).'lantern-TYPO',
+    'exactly the first 72 bytes' => substr(str_repeat('lantern-meadows-', 5), 0, 72),
+]);
+
+it('still rehashes a legacy bcrypt hash matched by 71 bytes', function (): void {
+    $password = str_repeat('a', 71);
+    $legacy = password_hash($password, PASSWORD_BCRYPT);
+
+    expect(Hash::check($password, $legacy))->toBeTrue()
+        ->and(Hash::needsRehash($legacy))->toBeTrue();
+
+    $other = password_hash(str_repeat('b', 72), PASSWORD_BCRYPT);
+
+    expect(Hash::check(str_repeat('c', 72), $other))->toBeFalse()
+        ->and(Hash::needsRehash($other))->toBeTrue();
+});
+
+it('replaces a driver and a Hasher contract resolved before the package', function (): void {
+    app()->singleton('hash', function ($app): HashManager {
+        $manager = new HashManager($app);
+        $app->instance('hash.driver', $manager->driver());
+
+        return $manager;
+    });
+    app()->forgetInstance('hash');
+    Hash::clearResolvedInstances();
+
+    expect(app('hash')->driver())->toBeInstanceOf(Argon2IdHasher::class)
+        ->and(app(Hasher::class))->toBeInstanceOf(Argon2IdHasher::class);
+});
+
+it('fills a partly published hashing.argon with Laravel\'s costs, not the bare hasher defaults', function (mixed $published, array $expected): void {
+    config()->set('hashing.argon', $published);
+    config()->set('hashing.driver', 'bcrypt');
+
+    (new AccessServiceProvider(app()))->register();
+
+    expect(config('hashing.argon'))->toBe($expected)
+        ->and(config('hashing.driver'))->toBe('argon2id');
+})->with([
+    'partial' => [['memory' => 32768, 'verify' => true], ['memory' => 32768, 'threads' => 1, 'time' => 4, 'verify' => true]],
+    'missing' => [null, ['memory' => 65536, 'threads' => 1, 'time' => 4]],
+]);

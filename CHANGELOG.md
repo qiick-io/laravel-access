@@ -18,8 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with messages and length guidance in en, de and it.
 - Argon2id password hashing: the provider sets `hashing.driver` to
   `argon2id`, and legacy bcrypt hashes still verify and are rehashed on the
-  next sign-in. `access:check` fails without Argon2id support and warns in
-  production about a `Password::defaults()` that breaks the policy.
+  next sign-in, except one matched by 72 bytes or more, which stays bcrypt
+  until a password change. `access:check` verifies the effective hasher,
+  the Argon2id costs and a hash round trip, and warns in production about a
+  `Password::defaults()` that breaks the policy. `medium` and `weak` need
+  `access.passwords.mfa_required`, the rule refuses hash-shaped passwords and
+  `PasswordPolicyService::validatedHash()` covers writers outside form
+  requests. Requires Laravel 12.6 or later on the 12 line.
 
 - Public `equals` compiler callbacks, a retained grant and source-slot
   inventory, and credential ceiling inspection and rebinding. The public API

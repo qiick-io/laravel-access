@@ -15,6 +15,7 @@ use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
+use Qiick\Access\Enums\PasswordPolicyEnum;
 use Qiick\Access\Principals\Principal;
 use RuntimeException;
 use Stringable;
@@ -115,6 +116,24 @@ final class AccessBootChecks
         $this->assertBooleanSettings($config);
         $this->assertOptionalStringSettings($config);
         $this->assertClassSettings($config);
+        $this->assertPasswordPolicy($config);
+    }
+
+    /**
+     * An unknown policy would otherwise reach the first password form as a
+     * ValueError, and a short one without MFA breaks NIST SP 800-63B-4.
+     *
+     * @throws RuntimeException when the policy is unknown, or below strong without access.passwords.mfa_required
+     */
+    private function assertPasswordPolicy(ConfigRepository $config): void
+    {
+        $policy = $config->get('access.passwords.policy');
+        $policy = PasswordPolicyEnum::tryFrom(is_string($policy) ? $policy : get_debug_type($policy))
+            ?? throw new RuntimeException('access.passwords.policy must be strong, medium or weak.');
+
+        if ($policy !== PasswordPolicyEnum::Strong && $config->get('access.passwords.mfa_required') !== true) {
+            throw new RuntimeException("access.passwords.policy {$policy->value} needs access.passwords.mfa_required true: below 15 characters a password must never be the only factor.");
+        }
     }
 
     /**
@@ -145,7 +164,7 @@ final class AccessBootChecks
     private function assertBooleanSettings(ConfigRepository $config): void
     {
         foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'migrations.locks', 'principals.organisation_required',
-            'resource_grants.enabled', 'resource_grants.migrations', 'resource_grants.schedule'] as $key) {
+            'resource_grants.enabled', 'resource_grants.migrations', 'resource_grants.schedule', 'passwords.breach_check', 'passwords.mfa_required'] as $key) {
             if (! is_bool($config->get("access.{$key}"))) {
                 throw new RuntimeException("access.{$key} must be a boolean.");
             }

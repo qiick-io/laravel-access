@@ -228,14 +228,24 @@ final class AccessServiceProvider extends ServiceProvider
      */
     private function registerPasswords(): void
     {
-        $this->app->make(ConfigRepository::class)->set('hashing.driver', 'argon2id');
+        $config = $this->app->make(ConfigRepository::class);
+        $config->set('hashing.driver', 'argon2id');
+        // A partly published hashing.argon would fall back to ArgonHasher's bare
+        // defaults (1 MiB); Laravel's shipped costs (64 MiB, 1 thread, 4 passes)
+        // fill the missing keys.
+        $argon = $config->get('hashing.argon');
+        $config->set('hashing.argon', ['memory' => 65536, 'threads' => 1, 'time' => 4, ...(is_array($argon) ? $argon : [])]);
 
-        $this->callAfterResolving('hash', static function (HashManager $hash): void {
+        $this->callAfterResolving('hash', function (HashManager $hash): void {
             $hash->extend('argon2id', function (Application $app): Argon2IdHasher {
                 $options = $app->make(ConfigRepository::class)->get('hashing.argon');
 
                 return new Argon2IdHasher(is_array($options) ? $options : []);
             });
+            // A provider that resolved a driver before this one would keep
+            // Laravel's own; drop it, and the Hasher contract singleton built on it.
+            $hash->forgetDrivers();
+            $this->app->forgetInstance('hash.driver');
         });
 
         $this->app->extend(UncompromisedVerifier::class, static function (mixed $verifier, Application $app): PwnedPasswordVerifierService {

@@ -6,7 +6,9 @@ namespace Qiick\Access\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Hashing\HashManager;
 use Illuminate\Validation\Rules\Password;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
@@ -16,12 +18,11 @@ use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\AccessSchemaService;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
-use Qiick\Access\Passwords\PasswordPolicyService;
+use Qiick\Access\Passwords\Argon2IdHasher;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Throwable;
-use ValueError;
 
 /**
  * `access:check` (fleet convention F2): the deploy pipeline and the product's
@@ -37,6 +38,8 @@ final class CheckAccessCommand extends Command
     protected $signature = 'access:check';
 
     protected $description = 'Check the qiick/laravel-access configuration, bindings and tables';
+
+    private const string PROBE_PASSWORD = 'access-check-probe';
 
     /** Reads the live schema and checks role holders without writing to the database. */
     public function handle(AccessBootChecks $checks, ConfigRepository $config, DatabaseManager $database, AccessSchemaService $schemaChecks): int
@@ -93,7 +96,7 @@ final class CheckAccessCommand extends Command
         $problems = [];
 
         if (! defined('PASSWORD_ARGON2ID')) {
-            $problems[] = 'PHP lacks Argon2id support (PASSWORD_ARGON2ID): build PHP with libargon2 or libsodium before serving sign-ins.';
+            return ['PHP lacks Argon2id support (PASSWORD_ARGON2ID): build PHP with libargon2 or libsodium before serving sign-ins.'];
         }
 
         if ($config->get('hashing.driver') !== 'argon2id') {
@@ -104,13 +107,43 @@ final class CheckAccessCommand extends Command
             $problems[] = 'hashing.rehash_on_login must be true, or legacy bcrypt hashes are never replaced with Argon2id.';
         }
 
-        try {
-            $this->getLaravel()->make(PasswordPolicyService::class)->configuredPolicy();
-        } catch (ValueError) {
-            $problems[] = 'access.passwords.policy must be strong, medium or weak.';
+        return [...$problems, ...$this->hasherProblems()];
+    }
+
+    /**
+     * What runs, not what the config says: another provider or binding can
+     * replace the driver or the Hasher contract after the package set them.
+     *
+     * @return list<string>
+     */
+    private function hasherProblems(): array
+    {
+        $manager = $this->getLaravel()->make(HashManager::class);
+        $hasher = $manager->driver();
+
+        if (! $hasher instanceof Argon2IdHasher || ! $this->getLaravel()->make(Hasher::class) instanceof Argon2IdHasher) {
+            return ['The effective password hasher is not the package\'s Argon2id driver; remove the product binding or Hash::extend() that replaces it.'];
         }
 
-        return $problems;
+        try {
+            $hash = $hasher->make(self::PROBE_PASSWORD);
+        } catch (Throwable $exception) {
+            return ['Argon2id cannot hash with hashing.argon: '.$exception->getMessage()];
+        }
+
+        if (! $hasher->check(self::PROBE_PASSWORD, $hash)) {
+            return ['An Argon2id hash made here does not verify; check the PHP build and hashing.argon.'];
+        }
+
+        /** @var array{memory_cost: int, time_cost: int} $options password_get_info() of an Argon2id hash */
+        $options = $hasher->info($hash)['options'];
+
+        // OWASP's Argon2id baseline: 19 MiB of memory and two passes.
+        if ($options['memory_cost'] < 19456 || $options['time_cost'] < 2) {
+            return ["hashing.argon costs memory {$options['memory_cost']} KiB and time {$options['time_cost']} are below the OWASP baseline of 19456 KiB and 2."];
+        }
+
+        return [];
     }
 
     /**

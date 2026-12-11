@@ -3,13 +3,17 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Contracts\Validation\Rule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Hashing\Argon2IdHasher as LaravelArgon2IdHasher;
+use Illuminate\Hashing\BcryptHasher;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
@@ -903,4 +907,45 @@ it('warns in production when Password::defaults() cannot be built', function ():
     $this->artisan('access:check')
         ->expectsOutputToContain('Password::defaults() cannot be built; see access.passwords.policy above.')
         ->assertSuccessful();
+});
+
+it('fails when another driver replaces the package Argon2id driver, whatever the config says', function (): void {
+    Hash::extend('argon2id', fn (): LaravelArgon2IdHasher => new LaravelArgon2IdHasher);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain("The effective password hasher is not the package's Argon2id driver")
+        ->assertFailed();
+});
+
+it('fails when the Hasher contract is bound to another hasher', function (): void {
+    app()->instance(Hasher::class, new BcryptHasher);
+
+    $this->artisan('access:check')
+        ->expectsOutputToContain("The effective password hasher is not the package's Argon2id driver")
+        ->assertFailed();
+});
+
+it('fails on Argon2id costs below the OWASP baseline', function (array $argon, string $problem): void {
+    config()->set('hashing.argon', [...config('hashing.argon'), ...$argon]);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')->expectsOutputToContain($problem)->assertFailed();
+})->with([
+    [['memory' => 19455], 'hashing.argon costs memory 19455 KiB and time 4 are below the OWASP baseline of 19456 KiB and 2.'],
+    [['time' => 1], 'hashing.argon costs memory 65536 KiB and time 1 are below the OWASP baseline of 19456 KiB and 2.'],
+]);
+
+it('accepts the OWASP baseline costs', function (): void {
+    config()->set('hashing.argon', ['memory' => 19456, 'threads' => 1, 'time' => 2]);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')->assertSuccessful();
+});
+
+it('fails when Argon2id cannot hash with the configured costs', function (): void {
+    config()->set('hashing.argon', [...config('hashing.argon'), 'time' => 0]);
+    Hash::forgetDrivers();
+
+    $this->artisan('access:check')->expectsOutputToContain('Argon2id cannot hash with hashing.argon: ')->assertFailed();
 });

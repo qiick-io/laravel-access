@@ -8,7 +8,9 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 use Qiick\Access\Enums\PasswordPolicyEnum;
+use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Rules\CommonPasswordRule;
@@ -44,7 +46,7 @@ it('registers the strong policy without the breach check as Password::defaults()
         'symbols' => false,
         'uncompromised' => false,
     ])->and(Password::defaults()->appliedRules()['customRules'][0])->toBeInstanceOf(CommonPasswordRule::class)
-        ->and(config('access.passwords'))->toBe(['policy' => 'strong', 'breach_check' => false]);
+        ->and(config('access.passwords'))->toBe(['policy' => 'strong', 'breach_check' => false, 'mfa_required' => false]);
 });
 
 it('rejects 14 characters and accepts 15, without composition rules or a network call', function (): void {
@@ -68,7 +70,7 @@ it('accepts 64 and more multibyte characters, since Argon2id has no 72-byte limi
 });
 
 it('uses the minimum of each policy', function (PasswordPolicyEnum $policy, int $min): void {
-    $rule = app(PasswordPolicyService::class)->rule($policy);
+    $rule = app(PasswordPolicyService::class)->rule($policy, null, true);
 
     expect($policy->minLength())->toBe($min)
         ->and(passesPasswordRule(substr(str_repeat('qzx', $min), 0, $min - 1), $rule))->toBeFalse()
@@ -81,6 +83,7 @@ it('uses the minimum of each policy', function (PasswordPolicyEnum $policy, int 
 
 it('reads the policy from config when none is given', function (): void {
     config()->set('access.passwords.policy', 'weak');
+    config()->set('access.passwords.mfa_required', true);
 
     expect(Password::defaults()->appliedRules()['min'])->toBe(8)
         ->and(app(PasswordPolicyService::class)->configuredPolicy())->toBe(PasswordPolicyEnum::Weak);
@@ -93,7 +96,7 @@ it('fails loudly on an unknown policy instead of falling back to a weaker one', 
 })->with(['lax', null, 15]);
 
 it('rejects a blocklisted password in any case, under every policy, with a translated message', function (PasswordPolicyEnum $policy): void {
-    $rule = app(PasswordPolicyService::class)->rule($policy);
+    $rule = app(PasswordPolicyService::class)->rule($policy, null, true);
 
     expect(passesPasswordRule('1q2w3e4r5t6y7u8i', $rule))->toBeFalse()
         ->and(passesPasswordRule('1Q2W3E4R5T6Y7U8I', $rule))->toBeFalse()
@@ -105,8 +108,8 @@ it('rejects a blocklisted password in any case, under every policy, with a trans
 })->with(PasswordPolicyEnum::cases());
 
 it('matches numeric blocklist entries, which PHP stores as integer keys', function (): void {
-    expect(passesPasswordRule('12345678', app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Weak)))->toBeFalse()
-        ->and(passesPasswordRule('82615937', app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Weak)))->toBeTrue();
+    expect(passesPasswordRule('12345678', app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Weak, null, true)))->toBeFalse()
+        ->and(passesPasswordRule('82615937', app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Weak, null, true)))->toBeTrue();
 });
 
 it('ignores a value that is not a string in the blocklist rule', function (): void {
@@ -140,7 +143,7 @@ it('ships every translation key in every locale', function (): void {
 });
 
 it('lets a product replace the default with its own call', function (): void {
-    Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Medium, true));
+    Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Medium, true, true));
 
     expect(Password::defaults()->appliedRules())->toMatchArray(['min' => 12, 'uncompromised' => true]);
 });
@@ -199,4 +202,58 @@ it('ignores lines without a count and binds the bounded verifier', function (): 
 
     expect(passesPasswordRule($password, app(PasswordPolicyService::class)->rule(null, true)))->toBeTrue()
         ->and(app(UncompromisedVerifier::class))->toBeInstanceOf(PwnedPasswordVerifierService::class);
+});
+
+it('refuses a policy below strong unless MFA is required for every password sign-in', function (PasswordPolicyEnum $policy): void {
+    $service = app(PasswordPolicyService::class);
+
+    expect(fn () => $service->rule($policy))->toThrow(InvalidArgumentException::class, "The {$policy->value} password policy needs MFA required for every password sign-in; use strong.")
+        ->and(fn () => $service->rule($policy, null, false))->toThrow(InvalidArgumentException::class)
+        ->and($service->rule($policy, null, true)->appliedRules()['min'])->toBe($policy->minLength());
+
+    config()->set('access.passwords.mfa_required', true);
+
+    expect($service->rule($policy)->appliedRules()['min'])->toBe($policy->minLength())
+        ->and(fn () => $service->rule($policy, null, false))->toThrow(InvalidArgumentException::class);
+})->with([PasswordPolicyEnum::Medium, PasswordPolicyEnum::Weak]);
+
+it('refuses a hash-shaped password, which the hashed cast would store as it is', function (): void {
+    $hash = password_hash('short', PASSWORD_ARGON2ID);
+
+    expect(passwordRuleErrors($hash))->toBe(['The password cannot be a password hash.'])
+        // The cast uses the same test, so a prefix alone counts as a hash.
+        ->and(passesPasswordRule('$argon2id$-looking-but-not-a-hash'))->toBeFalse()
+        ->and(passesPasswordRule('my $argon2id$ passphrase'))->toBeTrue();
+});
+
+it('validates and hashes a plaintext password for seeders and admin writes', function (): void {
+    $hash = app(PasswordPolicyService::class)->validatedHash('lantern-meadows');
+
+    expect(password_get_info($hash)['algoName'])->toBe('argon2id')
+        ->and(password_verify('lantern-meadows', $hash))->toBeTrue()
+        ->and(fn () => app(PasswordPolicyService::class)->validatedHash('short'))->toThrow(ValidationException::class)
+        ->and(fn () => app(PasswordPolicyService::class)->validatedHash(''))->toThrow(ValidationException::class)
+        ->and(fn () => app(PasswordPolicyService::class)->validatedHash(password_hash('short', PASSWORD_ARGON2ID)))->toThrow(ValidationException::class);
+});
+
+it('fails boot on invalid password config', function (string $key, mixed $value, string $message): void {
+    config()->set($key, $value);
+
+    expect(fn () => app(AccessBootChecks::class)->assert())->toThrow(RuntimeException::class, $message);
+})->with([
+    ['access.passwords.policy', 'lax', 'access.passwords.policy must be strong, medium or weak.'],
+    ['access.passwords.policy', null, 'access.passwords.policy must be strong, medium or weak.'],
+    ['access.passwords.policy', 'weak', 'access.passwords.policy weak needs access.passwords.mfa_required true: below 15 characters a password must never be the only factor.'],
+    ['access.passwords.policy', 'medium', 'access.passwords.policy medium needs access.passwords.mfa_required true'],
+    ['access.passwords.breach_check', 'true', 'access.passwords.breach_check must be a boolean.'],
+    ['access.passwords.mfa_required', 1, 'access.passwords.mfa_required must be a boolean.'],
+]);
+
+it('boots a policy below strong when MFA is declared required', function (): void {
+    config()->set('access.passwords.policy', 'weak');
+    config()->set('access.passwords.mfa_required', true);
+
+    app(AccessBootChecks::class)->assert();
+
+    expect(Password::defaults()->appliedRules()['min'])->toBe(8);
 });

@@ -35,7 +35,7 @@ Part of the qiick fleet. Binding design:
 ## Requirements
 
 - PHP `^8.4` with Argon2id (`PASSWORD_ARGON2ID`, from libargon2 or libsodium)
-- Illuminate auth / contracts / database / hashing / http / support / validation `^12.0 \|\| ^13.0`
+- Illuminate auth / contracts / database / hashing / http / support `^12.0 \|\| ^13.0`, validation `^12.6 \|\| ^13.0`
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
 - A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
@@ -71,7 +71,12 @@ password hash, so no product keeps its own copy.
   and the shipped blocklist of common and breached passwords
   (`CommonPasswordRule`, no network). There is no forced rotation.
 - **Policies.** `access.passwords.policy` is `strong` (15, the default),
-  `medium` (12) or `weak` (8; use it only with MFA enforced).
+  `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when
+  the password is never the only factor, so `medium` and `weak` need
+  `access.passwords.mfa_required` set to `true`, declaring that every password
+  sign-in also asks for a second factor: boot fails without it, and `rule()`
+  throws for those policies when the product passes `$isMfaRequired` false.
+  Boot also fails on an unknown policy and on a switch that is not a boolean.
 - **Have I Been Pwned.** Off by default. `access.passwords.breach_check`
   turns on the k-anonymity range check: the first five characters of the
   password's SHA-1 hash go to `api.pwnedpasswords.com` with padding, with a
@@ -83,17 +88,31 @@ password hash, so no product keeps its own copy.
   Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule(
       PasswordPolicyEnum::from($settings->passwordPolicy()),
       $settings->isPasswordRejectCompromised(),
+      $settings->isTwoFactorRequired(),
   ));
   ```
 
-- **Messages.** `access::passwords.common` (the blocklist error) and
+- **Every writer validates and hashes.** The rule also refuses a value that is
+  shaped like a password hash, because Laravel's `hashed` cast stores such a
+  value as it is, skipping the policy. Writers outside a form request
+  (seeders, provisioning, console and admin actions) call
+  `PasswordPolicyService::validatedHash($plaintext)`, which validates against
+  `Password::defaults()` and returns an explicit Argon2id hash. See
+  [UPGRADING.md](./UPGRADING.md#shared-password-policy-and-argon2id) for the
+  list of writers each product checks.
+
+- **Messages.** `access::passwords.common` (the blocklist error),
+  `access::passwords.hashed` (a hash-shaped value) and
   `access::passwords.guidance` (`PasswordPolicyService::guidance()`, the hint
   under a new-password field) ship in English, German and Italian. The length
   errors are Laravel's own `validation.min.string` and `validation.max.string`.
-- **Hashing.** The provider sets `hashing.driver` to `argon2id`. The costs are
+- **Hashing.** The provider sets `hashing.driver` to `argon2id` and replaces
+  any driver or `Hasher` singleton resolved before it. The costs are
   Laravel's `hashing.argon` defaults: 64 MiB memory, 4 iterations, 1 thread,
-  above the OWASP baseline (19 MiB, 2 iterations, 1 thread). Raise them in
-  `config/hashing.php` if sign-in latency allows; never lower them.
+  above the OWASP baseline (19 MiB, 2 iterations, 1 thread); a partly
+  published `hashing.argon` gets the missing ones from these defaults, never
+  from the hasher's bare 1 MiB. Raise them in `config/hashing.php` if sign-in
+  latency allows; never lower them below the baseline.
   Argon2id reads the whole password, so there is no 72-byte limit.
 - **Legacy bcrypt.** The package's `argon2id` driver also verifies bcrypt
   (`$2y$`) hashes, whatever `hashing.argon.verify` says, and reports them as
@@ -101,9 +120,18 @@ password hash, so no product keeps its own copy.
   replaces each one with Argon2id at the next successful sign-in. Nothing ever
   writes a bcrypt hash: new hashes are Argon2id and the `hashed` cast refuses
   any other algorithm. No other algorithm verifies.
+- **The 72-byte boundary.** bcrypt reads only the first 72 bytes, so a match
+  on a submitted password of 72 bytes or more proves only that prefix. Such a
+  hash is not rehashed: doing so would save whatever followed byte 72, typos
+  included. It stays bcrypt until the user changes or resets the password. A
+  product prompts for that change when `Hash::info($user->password)['algoName']`
+  is still `bcrypt` after a successful sign-in.
 - **Check.** `access:check` fails without Argon2id support, when
-  `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, and
-  on an unknown policy. In production it warns when `Password::defaults()`
+  `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, when
+  the effective manager driver or the `Hasher` binding is not the package's,
+  when an Argon2id hash made with the effective costs does not verify, and when
+  those costs are below the OWASP baseline. It runs on the CLI's PHP: check
+  the web and queue runtimes run the same build. In production it warns when `Password::defaults()`
   accepts fewer than 15 characters, caps below 64, has composition rules or
   skips the blocklist.
 
