@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Key `user_group_user` and `user_group_role` on their pair with a primary key
+  instead of a unique index, so the migrations run on MySQL with
+  `sql_require_primary_key` (Laravel Cloud, DigitalOcean); `access:check`
+  names a group pivot without it.
 - Store and compare package timestamps in UTC under any application timezone.
 - Refuse account erasure that would remove the last active super-admin. Native
   recounts load possible holders instead of the full active user set.
