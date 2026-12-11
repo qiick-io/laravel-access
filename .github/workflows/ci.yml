@@ -275,7 +275,13 @@ jobs:
 
       - name: Require SQLite before 3.46
         if: needs.package-matrix.outputs.docs-only != 'true'
-        run: php -r '$v = (new PDO("sqlite::memory:"))->query("select sqlite_version()")->fetchColumn(); echo "SQLite {$v}", PHP_EOL; exit(version_compare($v, "3.46.0", "<") ? 0 : 1);'
+        run: |
+          php <<'PHP'
+          <?php
+          $version = (new PDO('sqlite::memory:'))->query('select sqlite_version()')->fetchColumn();
+          echo "SQLite {$version}", PHP_EOL;
+          exit(version_compare($version, '3.46.0', '<') ? 0 : 1);
+          PHP
 
       - name: Install dependencies
         if: needs.package-matrix.outputs.docs-only != 'true'
