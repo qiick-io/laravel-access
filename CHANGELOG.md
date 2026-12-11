@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Key `user_group_user` and `user_group_role` on their pair with a primary key
+  instead of a unique index, so the migrations run on MySQL with
+  `sql_require_primary_key` (Laravel Cloud, DigitalOcean); `access:check`
+  names a group pivot without it.
 - Store and compare package timestamps in UTC under any application timezone.
 - Refuse account erasure that would remove the last active super-admin. Native
   recounts load possible holders instead of the full active user set.
@@ -59,6 +63,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   isolation check read `@@transaction_isolation`, which those versions do
   not have, so every super-admin write failed with error 1193. It now reads
   `@@tx_isolation` there. CI runs the engine tests on MariaDB 10.11 too.
+- Resource perimeter SQL is shallower, so SQLite before 3.46 (Debian bookworm
+  ships 3.40), whose parser stack is fixed, fits more product nesting before
+  "parser stack overflow". Role witnesses and role bindings are flat `IN`
+  subqueries or joins instead of an `EXISTS` inside an `EXISTS`, subject and
+  term alternatives are no longer parenthesised one by one, an attribute with
+  one operator has no operator group, and live grant representatives are
+  grouped without a derived table. Results are unchanged. Tested depths on
+  SQLite 3.40 and 3.45, as host `whereIn` subqueries around `constraintFor()`:
+  six for a role-heavy perimeter, five for one with attribute terms, and two
+  for a role-bound credential child, whose parent perimeter stays nested.
+  Deeper nesting can still overflow there.
 
 ### Changed
 

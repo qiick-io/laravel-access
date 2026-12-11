@@ -45,6 +45,9 @@ use Qiick\Access\Laravel\MigrationSettings;
  * identity provider sync can create a group again after a soft delete.
  * public_id, not id: MySQL refuses an AUTO_INCREMENT column in a generated one.
  *
+ * The pivots key on their pair with a primary key, not a unique index:
+ * managed MySQL (sql_require_primary_key) refuses a table without one.
+ *
  * Every date column is DATETIME, not TIMESTAMP: MySQL's TIMESTAMP ends on
  * 2038-01-19, and these tables are frozen at 1.0 (pre-freeze decision 2026-11-30).
  */
@@ -103,7 +106,7 @@ return new class extends Migration
             $table->foreignId('granted_by')->nullable()->index()->constrained($usersTable)->nullOnDelete();
             $table->datetimes();
 
-            $table->unique(['user_group_id', 'user_id']);
+            $table->primary(['user_group_id', 'user_id']);
             $table->index('user_id');
         });
 
@@ -112,7 +115,7 @@ return new class extends Migration
             $table->unsignedBigInteger('role_id');
             $table->datetimes();
 
-            $table->unique(['user_group_id', 'role_id']);
+            $table->primary(['user_group_id', 'role_id']);
             $table->index('role_id');
 
             $table->foreign('role_id')

@@ -702,18 +702,21 @@ final readonly class PerimeterEvaluatorService
             ->where('access_bound_role.constraint_name', 'access.role-binding')->selectRaw('1');
         $roleGrants = $this->eligible($profile, $request, $resource, $instant, 'access_selected')
             ->where('access_selected.subject_kind', 'role');
+        // The bound term is joined, not nested in its own EXISTS: SQLite
+        // before 3.46 has a fixed parser stack.
         $roleGrants->whereExists($this->subjects->role($roleGrants, $actor, 'access_selected')
-            ->whereExists((clone $binding)->where('access_bound_role.constraint_version', 1)
-                ->where('access_bound_role.operator', 'equals')->where('access_bound_role.operand_type', 'uuid')
-                ->whereColumn('access_bound_role.value_uuid', 'access_roles.public_id')));
+            ->join('resource_grant_terms as access_bound_role', 'access_bound_role.value_uuid', '=', 'access_roles.public_id')
+            ->whereColumn('access_bound_role.grant_id', 'access_grant.id')
+            ->where('access_bound_role.constraint_name', 'access.role-binding')->where('access_bound_role.constraint_version', 1)
+            ->where('access_bound_role.operator', 'equals')->where('access_bound_role.operand_type', 'uuid'));
         $this->subjects->provenance($roleGrants, $ceiling, $actor->organisationId, 'access_selected');
         $denied = (clone $roleGrants)->where('access_selected.effect', '<>', GrantEffectEnum::Allow->value);
         $this->predicates->grantScope($roleGrants, $resource, 'access_selected');
         $this->predicates->terms($roleGrants, $resource, alias: 'access_selected');
+        // Flat: AND binds tighter than OR, and this group encloses the OR.
         $profile->where(function (Builder $role) use ($binding, $roleGrants, $denied): void {
-            $role->whereNotExists($binding)->orWhere(function (Builder $bound) use ($roleGrants, $denied): void {
-                $bound->whereNotExists($denied)->whereExists($roleGrants->where('access_selected.effect', GrantEffectEnum::Allow->value));
-            });
+            $role->whereNotExists($binding)->orWhereNotExists($denied)
+                ->whereExists($roleGrants->where('access_selected.effect', GrantEffectEnum::Allow->value));
         });
     }
 

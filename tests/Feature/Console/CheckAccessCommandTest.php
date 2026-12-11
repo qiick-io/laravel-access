@@ -333,6 +333,20 @@ it('rejects live schema drift after the migration was recorded (F2)', function (
         },
         'Missing primary index on [access_locks.name].',
     ],
+    'group pivot primary key' => [
+        static function (): void {
+            // A beta pivot: the pair is only unique, which managed MySQL refuses to create.
+            Schema::drop('user_group_role');
+            Schema::create('user_group_role', static function (Blueprint $table): void {
+                $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
+                $table->foreignId('role_id')->index()->constrained('roles')->cascadeOnDelete();
+                $table->dateTime('created_at')->nullable();
+                $table->dateTime('updated_at')->nullable();
+                $table->unique(['user_group_id', 'role_id']);
+            });
+        },
+        'Missing primary index on [user_group_role.user_group_id, role_id].',
+    ],
     'wrong foreign key target' => [
         static function (): void {
             Schema::table('principals', static fn (Blueprint $table) => $table->dropForeign(['owner_principal_id']));
