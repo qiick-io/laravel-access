@@ -3581,8 +3581,9 @@ function perimeterInHostSubqueries(PerimeterRequestData $request, int $hostLevel
     return $nested;
 }
 
-it('keeps a role-bound credential child with a parent perimeter within the SQLite 3.45 parser stack under four host subqueries', function (): void {
-    // Before the parent join this overflowed at three host levels on 3.40.
+it('keeps a role-bound credential child with its nested parent perimeter within the SQLite 3.45 parser stack under two host subqueries', function (): void {
+    // The parent perimeter stays nested in the child (exact comparison and
+    // semijoin), so this shape supports two host levels on SQLite 3.40.
     $member = SpatieUser::query()->findOrFail(1);
     configurePerimeterRoleContext(PERIMETER_ORGANISATION, $member);
     $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([
@@ -3605,14 +3606,14 @@ it('keeps a role-bound credential child with a parent perimeter within the SQLit
     app(PerimeterActorResolverContract::class)->actor = new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web', PERIMETER_CEILING, true, true);
     $ids = static fn (SqlBuilder $query): array => $query->pluck('id')->map(static fn (mixed $id): int => (int) $id)->sort()->values()->all();
     $evaluator = app(PerimeterEvaluatorService::class);
-    expect($ids(perimeterInHostSubqueries(perimeterRequest('fixture.child'), 4)))->toBe([1, 2, 3])
+    expect($ids(perimeterInHostSubqueries(perimeterRequest('fixture.child'), 2)))->toBe([1, 2, 3])
         ->and($evaluator->orderedKeys(perimeterRequest('fixture.child'), null, 10))->toBe([1, 2, 3]);
 
     // The parent stays mandatory: without it a caller's OR filter reveals nothing.
     $writer->revoke((string) $parentGrants['fixture.item'], PERIMETER_ORGANISATION, 'parent-removed');
     $widened = app(PerimeterEvaluatorService::class)->constraintFor(perimeterRequest('fixture.child'))->query()
         ->orWhere('access_authorized.record_key', '>', 0);
-    expect($ids(perimeterInHostSubqueries(perimeterRequest('fixture.child'), 4)))->toBe([])
+    expect($ids(perimeterInHostSubqueries(perimeterRequest('fixture.child'), 2)))->toBe([])
         ->and($widened->pluck('access_authorized.record_key')->all())->toBe([])
         ->and($evaluator->orderedKeys(perimeterRequest('fixture.child'), null, 10))->toBe([]);
 });

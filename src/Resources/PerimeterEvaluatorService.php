@@ -50,24 +50,8 @@ final readonly class PerimeterEvaluatorService
 
         // Callers can add their own OR filters to this relation without reaching
         // the underlying resource table or removing a perimeter predicate.
-        $constraint = fn (): PerimeterConstraintData => new PerimeterConstraintData(function () use ($request, $table): Builder {
-            $authorized = $this->database->connection()->query()
-                ->fromSub($this->build($request, candidateTable: $table, hasUnrestrictedFastPath: true, isParentJoined: true), 'access_authorized');
-            $parentType = $this->registry->find($request->resourceType)?->parentType;
-            $parent = $parentType === null ? null : $this->registry->find($parentType);
-
-            // Joined beside the child rather than nested in it, so SQLite
-            // before 3.46 (fixed parser stack) fits a parent perimeter inside
-            // host subqueries. A caller's OR filter cannot remove a join. An
-            // unknown parent already empties the child perimeter.
-            if ($parent !== null) {
-                $authorized->select('access_authorized.*')->joinSub(
-                    $this->parentRecords($request, $parent)->distinct(), 'access_parent', 'access_parent.parent_key', '=', 'access_authorized.record_key',
-                );
-            }
-
-            return $authorized;
-        });
+        $constraint = fn (): PerimeterConstraintData => new PerimeterConstraintData(fn (): Builder => $this->database->connection()->query()
+            ->fromSub($this->build($request, candidateTable: $table, hasUnrestrictedFastPath: true), 'access_authorized'));
 
         return $this->memo?->constraint($request, $candidate, $constraint) ?? $constraint();
     }
@@ -485,7 +469,6 @@ final readonly class PerimeterEvaluatorService
         ?Closure $observeActorGrants = null,
         ?string $candidateTable = null,
         bool $hasUnrestrictedFastPath = false,
-        bool $isParentJoined = false,
     ): Builder {
         $database = $this->database->connection();
         $resource = $this->registry->find($request->resourceType);
@@ -515,7 +498,7 @@ final readonly class PerimeterEvaluatorService
 
         $records->whereExists($database->table('resource_grant_registry')->selectRaw('1')->where('id', 1)->where('revision', $this->registry->revision));
 
-        return $this->authorize($records, $request, $resource, $database, $observeActorGrants, $hasUnrestrictedFastPath, $isParentJoined);
+        return $this->authorize($records, $request, $resource, $database, $observeActorGrants, $hasUnrestrictedFastPath);
     }
 
     /** @param (Closure(Builder): void)|null $observeActorGrants */
@@ -526,7 +509,6 @@ final readonly class PerimeterEvaluatorService
         Connection $database,
         ?Closure $observeActorGrants,
         bool $hasUnrestrictedFastPath,
-        bool $isParentJoined,
     ): Builder {
         // Authorization reads stay read-only. Protected writes take the
         // lifecycle mutex before using a decision in their transaction.
@@ -595,19 +577,11 @@ final readonly class PerimeterEvaluatorService
                 return $records->whereRaw('1 = 0');
             }
 
-            if (! $isParentJoined) {
-                $records->whereIn("access_candidate.{$resource->recordColumn}", $this->parentRecords($request, $parent));
-            }
+            $parentRequest = new PerimeterRequestData($parent->name, $request->action, $request->organisationId, $request->scope);
+            $records->whereIn("access_candidate.{$resource->recordColumn}", $this->build($parentRequest)->select("access_candidate.{$parent->recordColumn}"));
         }
 
         return $records;
-    }
-
-    private function parentRecords(PerimeterRequestData $request, ResourceTypeData $parent): Builder
-    {
-        $parentRequest = new PerimeterRequestData($parent->name, $request->action, $request->organisationId, $request->scope);
-
-        return $this->build($parentRequest)->select("access_candidate.{$parent->recordColumn} as parent_key");
     }
 
     private function verifyLocalCredential(Builder $records, PerimeterActorData $actor, string $instant, string $ceiling): void
