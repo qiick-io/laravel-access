@@ -243,6 +243,48 @@ jobs:
       - run: node tests/Erasure/run.mjs
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
 
+  # SQLite before 3.46 has a fixed parser stack (about 100 entries), and
+  # Debian bookworm, a common Docker base, ships 3.40. The resource perimeter
+  # tests run on it so deeper generated SQL cannot come back. The PHP image
+  # links the distribution's libsqlite3.
+  sqlite-legacy:
+    name: SQLite 3.40 (Debian bookworm)
+    needs: package-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: php:8.4-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
+    steps:
+      - name: Checkout
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Composer
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        env:
+          COMPOSER_VERSION: 2.11.3
+          COMPOSER_SHA256: 04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git unzip
+          curl -fsSL -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+
+      - name: Require SQLite before 3.46
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        run: php -r '$v = (new PDO("sqlite::memory:"))->query("select sqlite_version()")->fetchColumn(); echo "SQLite {$v}", PHP_EOL; exit(version_compare($v, "3.46.0", "<") ? 0 : 1);'
+
+      - name: Install dependencies
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        run: composer update --no-interaction --prefer-dist --with-all-dependencies
+
+      - name: Pest (resource perimeter)
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        run: vendor/bin/pest tests/Feature/Resources tests/Unit/Resources
+
   # The fleet erasure suite once on every run, unconditionally (the drift
   # check requires one run.mjs step that nothing can skip); the matrix cells
   # and the server databases run it again where they run.

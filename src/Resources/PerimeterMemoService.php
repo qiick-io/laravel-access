@@ -40,22 +40,16 @@ final class PerimeterMemoService
         // The freshly compiled SQL and bindings include the verified lane,
         // membership and provenance shape, action, boundary and time window.
         // Reusing this subquery never reuses any of the rows it returns.
-        $eligible->select([
-            'access_grant.id', 'access_grant.scope_kind', 'access_grant.scope_public_id', 'access_grant.predicate_digest',
-        ]);
-        $sql = $eligible->toSql();
-        $bindings = $eligible->getBindings();
-        $key = serialize([spl_object_id($eligible->getConnection()), $sql, $bindings]);
+        // Grouped in place, without a derived table: SQLite before 3.46 has a
+        // fixed parser stack, so every subquery level counts.
+        $grouped = self::groupRepresentatives($eligible);
+        $key = serialize([spl_object_id($eligible->getConnection()), $grouped->toSql(), $grouped->getBindings()]);
 
         if ($this->isFull($this->representatives) && ! isset($this->representatives[$key])) {
             $this->representatives = [];
         }
 
-        $alias = $eligible->getGrammar()->wrapTable('access_grant');
-
-        return $this->representatives[$key] ??= self::groupRepresentatives(
-            $eligible->newQuery()->from(new RegisteredSqlExpression("({$sql}) as {$alias}"))->addBinding($bindings, 'from'),
-        );
+        return $this->representatives[$key] ??= $grouped;
     }
 
     public static function groupRepresentatives(Builder $eligible): Builder

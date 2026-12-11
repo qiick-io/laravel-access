@@ -3535,3 +3535,36 @@ it('keeps selective SQL and page reads indexed with one thousand grants and one 
     expect($selectiveSamples[28])->toBeLessThan(1.0)
         ->and($pageSamples[28])->toBeLessThan(1.0);
 })->group('resource-scale');
+
+it('keeps a role-heavy perimeter within the SQLite 3.45 parser stack under six host subqueries', function (): void {
+    // SQLite before 3.46 fails with "parser stack overflow" about 100 parser
+    // entries deep. Before the flat role witnesses this nesting overflowed.
+    $hostLevels = 6;
+    $member = SpatieUser::query()->findOrFail(1);
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION, $member);
+    $writer = app(WriteResourceGrantAction::class);
+    $group = perimeterUserGroup();
+    $group->members()->attach(1);
+
+    foreach (range(1, 24) as $position) {
+        $role = perimeterFixtureRole("role-{$position}");
+        $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role, 'subject' => perimeterRolePublicId($role),
+            'resourceType' => 'fixture.added']), isProvisioning: true);
+
+        if ($position % 2 === 1) {
+            DB::table('model_has_roles')->insert(['role_id' => $role, 'model_id' => 1, 'model_type' => $member->getMorphClass(),
+                'organisation_id' => PERIMETER_ORGANISATION]);
+        } else {
+            $group->roles()->attach($role);
+        }
+    }
+
+    $nested = app(PerimeterEvaluatorService::class)->constraintFor(perimeterRequest('fixture.added'))->query()
+        ->select('access_authorized.record_key');
+
+    for ($level = 0; $level < $hostLevels; $level++) {
+        $nested = DB::table("perimeter_fixtures as host_{$level}")->select("host_{$level}.id")->whereIn("host_{$level}.id", $nested);
+    }
+
+    expect($nested->orderBy('id')->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all())->toBe([1, 2, 3]);
+});
