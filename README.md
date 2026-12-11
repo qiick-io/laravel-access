@@ -68,8 +68,22 @@ password hash, so no product keeps its own copy.
 - **Rule.** The provider registers `Password::defaults()` with
   `PasswordPolicyService::rule()`: a minimum length only (15 characters by
   default, counted in characters), a maximum of 128, no composition rules,
-  and the shipped blocklist of common and breached passwords
-  (`CommonPasswordRule`, no network). There is no forced rotation.
+  the shipped blocklist of common and breached passwords
+  (`CommonPasswordRule`, no network) and the context-specific words
+  (`ContextSpecificPasswordRule`). There is no forced rotation.
+- **Context-specific words.** A password built from `app.name`, a word in
+  `access.passwords.context_words` (`['qiick']` by default; the product sets
+  its own names and role words there, no env var), or the account's email
+  local part, name or username is refused. The account words come from the
+  signed-in user and from the validated data (`email`, `name`, `username`),
+  so registration, password change, reset and admin forms are all covered;
+  on an admin form the admin's own words also apply, which only refuses more.
+  Matching ignores case, separators and digits inside a word, and undoes
+  common substitutions (`4`/`@` for a, `3` for e, `1`/`!` for i or l,
+  `0` for o, `5`/`$` for s, `7` for t). Words under four letters are skipped,
+  so short names and words do not refuse ordinary passphrases. A product
+  whose app name is an administrator setting passes it as the fourth
+  argument of `rule()`.
 - **Policies.** `access.passwords.policy` is `strong` (15, the default),
   `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when
   the password is never the only factor, so `medium` and `weak` need
@@ -99,12 +113,15 @@ password hash, so no product keeps its own copy.
   shaped like a password hash, because Laravel's `hashed` cast stores such a
   value as it is, skipping the policy. Writers outside a form request
   (seeders, provisioning, console and admin actions) call
-  `PasswordPolicyService::validatedHash($plaintext)`, which validates against
-  `Password::defaults()` and returns an explicit Argon2id hash. See
+  `PasswordPolicyService::validatedHash($plaintext, $account)`, which validates
+  against `Password::defaults()` and returns an explicit Argon2id hash;
+  `$account` (`['email' => …, 'name' => …]`) gives the context-specific check
+  the account's words outside a form. See
   [UPGRADING.md](./UPGRADING.md#shared-password-policy-and-argon2id) for the
   list of writers each product checks.
 
 - **Messages.** `access::passwords.common` (the blocklist error),
+  `access::passwords.context_specific` (a context-specific word),
   `access::passwords.hashed` (a hash-shaped value) and
   `access::passwords.guidance` (`PasswordPolicyService::guidance()`, the hint
   under a new-password field) ship in English, German and Italian. The length

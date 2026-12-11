@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `access.passwords.mfa_required`, the rule refuses hash-shaped passwords and
   `PasswordPolicyService::validatedHash()` covers writers outside form
   requests. Requires Laravel 12.6 or later on the 12 line.
+- Context-specific password words (NIST SP 800-63B-4): `ContextSpecificPasswordRule`
+  is part of `PasswordPolicyService::rule()` and refuses passwords built from
+  `app.name`, `access.passwords.context_words` (`['qiick']` by default), words
+  a product passes to `rule()`, and the account's email local part, name and
+  username, with leetspeak normalisation and a four-letter minimum word length.
+  `validatedHash()` takes the account's attributes, and `access:check` warns in
+  production when `Password::defaults()` skips the rule.
 
 - Public `equals` compiler callbacks, a retained grant and source-slot
   inventory, and credential ceiling inspection and rebinding. The public API

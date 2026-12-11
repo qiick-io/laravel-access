@@ -21,6 +21,7 @@ use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\Passwords\Argon2IdHasher;
 use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Rules\CommonPasswordRule;
+use Qiick\Access\Rules\ContextSpecificPasswordRule;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Throwable;
 
@@ -201,6 +202,10 @@ final class CheckAccessCommand extends Command
 
         if (array_filter($applied['customRules'], static fn (mixed $custom): bool => $custom instanceof CommonPasswordRule) === []) {
             $warnings[] = 'Password::defaults() skips the common-password blocklist; use PasswordPolicyService::rule().';
+        }
+
+        if (array_filter($applied['customRules'], static fn (mixed $custom): bool => $custom instanceof ContextSpecificPasswordRule) === []) {
+            $warnings[] = 'Password::defaults() skips the context-specific words; use PasswordPolicyService::rule().';
         }
 
         return $warnings;

@@ -14,6 +14,8 @@ use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Rules\CommonPasswordRule;
+use Qiick\Access\Rules\ContextSpecificPasswordRule;
+use Qiick\Access\Tests\Support\FakeAuthenticatable;
 
 /*
  * The package's Password::defaults() follows NIST SP 800-63B-4: a length
@@ -32,6 +34,12 @@ function passwordRuleErrors(string $password): array
     return validator(['password' => $password], ['password' => Password::defaults()])->errors()->get('password');
 }
 
+/** @param array<string, mixed> $data */
+function passesWithData(string $password, array $data): bool
+{
+    return validator([...$data, 'password' => $password], ['password' => Password::defaults()])->passes();
+}
+
 beforeEach(function (): void {
     Http::preventStrayRequests();
 });
@@ -46,7 +54,8 @@ it('registers the strong policy without the breach check as Password::defaults()
         'symbols' => false,
         'uncompromised' => false,
     ])->and(Password::defaults()->appliedRules()['customRules'][0])->toBeInstanceOf(CommonPasswordRule::class)
-        ->and(config('access.passwords'))->toBe(['policy' => 'strong', 'breach_check' => false, 'mfa_required' => false]);
+        ->and(Password::defaults()->appliedRules()['customRules'][1])->toBeInstanceOf(ContextSpecificPasswordRule::class)
+        ->and(config('access.passwords'))->toBe(['policy' => 'strong', 'breach_check' => false, 'mfa_required' => false, 'context_words' => ['qiick']]);
 });
 
 it('rejects 14 characters and accepts 15, without composition rules or a network call', function (): void {
@@ -247,6 +256,8 @@ it('fails boot on invalid password config', function (string $key, mixed $value,
     ['access.passwords.policy', 'medium', 'access.passwords.policy medium needs access.passwords.mfa_required true'],
     ['access.passwords.breach_check', 'true', 'access.passwords.breach_check must be a boolean.'],
     ['access.passwords.mfa_required', 1, 'access.passwords.mfa_required must be a boolean.'],
+    ['access.passwords.context_words', 'qiick', 'access.passwords.context_words must be a list of strings.'],
+    ['access.passwords.context_words', ['qiick', 42], 'access.passwords.context_words must be a list of strings.'],
 ]);
 
 it('boots a policy below strong when MFA is declared required', function (): void {
@@ -256,4 +267,96 @@ it('boots a policy below strong when MFA is declared required', function (): voi
     app(AccessBootChecks::class)->assert();
 
     expect(Password::defaults()->appliedRules()['min'])->toBe(8);
+});
+
+it('rejects a password built from the app name or a product word, in any disguise', function (string $password): void {
+    config()->set('app.name', 'Harbour Watch');
+    config()->set('access.passwords.context_words', ['qiick', 'Superadmin']);
+
+    expect(passesPasswordRule($password))->toBeFalse();
+})->with([
+    'the configured default' => ['qiick-lantern-meadows'],
+    'the app name' => ['HarbourWatch2026river'],
+    'the app name with separators' => ['harbour_watch-2026-river'],
+    'an inserted digit' => ['Su9peradmin-lantern-river'],
+    'letter substitutions' => ['5uper@dm1n-lantern-river'],
+    'substitutions with separators' => ['5up-er@dm1n-lantern'],
+    'symbol substitutions' => ['$uper@dm!n-lantern-river'],
+    'more substitutions' => ['q11ck-l4ntern-m3adows'],
+    '3 for e' => ['sup3radmin-lantern-river'],
+    '7 for t' => ['harbourwa7ch-lantern-river'],
+    'upper case' => ['LANTERN-QIICK-MEADOWS'],
+]);
+
+it('rejects the account email local part, name and username from the validated data', function (array $data, string $password): void {
+    expect(passesWithData($password, $data))->toBeFalse()
+        ->and(passesWithData('lantern-meadows-river', $data))->toBeTrue();
+})->with([
+    'email local part' => [['email' => 'ada.lovelace@example.test'], 'ada.lovelace-2026!'],
+    'one part of the email' => [['email' => 'ada.lovelace@example.test'], 'lovelace-lantern-river'],
+    'full name' => [['name' => 'Ada Lovelace'], 'AdaLovelace-lantern'],
+    'one part of the name' => [['name' => 'Ada Lovelace'], 'l0velace-lantern-river'],
+    '1 for l' => [['name' => 'Ada Lovelace'], '1ovelace-lantern-river'],
+    'a joined name of exactly four letters' => [['name' => 'Jo Li'], 'joli-lantern-river'],
+    'a product word next to account data' => [['name' => 'Ada Lovelace'], 'qiick-lantern-meadows'],
+    'username' => [['username' => 'analytical'], 'analytical-engine-2026'],
+]);
+
+it('rejects the signed-in account words on a form without them, such as a password change', function (): void {
+    $account = new class extends FakeAuthenticatable
+    {
+        public string $email = 'grace.hopper@example.test';
+
+        public string $name = 'Grace Hopper';
+    };
+    auth()->guard()->setUser($account);
+
+    expect(passesPasswordRule('hopper-lantern-meadows'))->toBeFalse()
+        ->and(passesPasswordRule('grace-hopper-lantern'))->toBeFalse()
+        ->and(passesPasswordRule('lantern-meadows-river'))->toBeTrue();
+});
+
+it('accepts passphrases with short words, the email domain or no context word', function (): void {
+    config()->set('access.passwords.context_words', ['qiick', 'max', 'IT']);
+    $data = ['email' => 'jo@lantern.test', 'name' => 'Al Bo', 'username' => ['not', 'a', 'string']];
+
+    expect((new ContextSpecificPasswordRule([]))->minimumWordLength())->toBe(4)
+        ->and(passesWithData('maximum-it-river-jo-bo-al', $data))->toBeTrue()
+        ->and(passesWithData('lantern-meadows-river', $data))->toBeTrue()
+        ->and(passesWithData('quick-lantern-meadows', $data))->toBeTrue()
+        ->and(passesWithData('lantern-meadows-river', ['email' => 'lantern@example.test']))->toBeFalse();
+
+    $failed = false;
+    (new ContextSpecificPasswordRule(['qiick']))->validate('password', ['qiick'], function () use (&$failed): never {
+        $failed = true;
+
+        throw new LogicException('not reached');
+    });
+
+    expect($failed)->toBeFalse();
+});
+
+it('adds the words a product passes, such as an app name an administrator set', function (): void {
+    $rule = app(PasswordPolicyService::class)->rule(null, null, null, ['Office Watch']);
+
+    expect(passesPasswordRule('office_watch-2026-river', $rule))->toBeFalse()
+        ->and(passesPasswordRule('office_watch-2026-river'))->toBeTrue();
+});
+
+it('gives the context-specific error in English, German and Italian', function (string $locale, string $message): void {
+    app()->setLocale($locale);
+
+    expect(passwordRuleErrors('qiick-lantern-meadows'))->toBe([$message]);
+})->with([
+    ['en', 'This password is built from a word tied to this service or your account. Choose a phrase that is unique to you.'],
+    ['de', 'Dieses Passwort enthält ein Wort, das zu diesem Dienst oder deinem Konto gehört. Wähle eine Phrase, die nur du verwendest.'],
+    ['it', 'Questa password contiene una parola legata a questo servizio o al tuo account. Scegli una frase che usi solo tu.'],
+]);
+
+it('checks the account words a writer passes to validatedHash()', function (): void {
+    $service = app(PasswordPolicyService::class);
+
+    expect(fn () => $service->validatedHash('lovelace-lantern-river', ['name' => 'Ada Lovelace']))->toThrow(ValidationException::class)
+        ->and(fn () => $service->validatedHash('short', ['password' => 'lantern-meadows-river']))->toThrow(ValidationException::class)
+        ->and(password_verify('lantern-meadows-river', $service->validatedHash('lantern-meadows-river', ['name' => 'Ada Lovelace'])))->toBeTrue();
 });

@@ -206,12 +206,19 @@ return [
     | with an administrator setting maps it through PasswordPolicyService::rule()
     | (see README).
     |
+    | context_words are the product's own words a password may not be built
+    | from (NIST SP 800-63B-4 context-specific words), next to app.name and
+    | the account's email local part, name and username. Matching ignores
+    | case, separators, inserted digits and common letter substitutions;
+    | words under four letters are skipped. The product sets the list here.
+    |
     */
 
     'passwords' => [
         'policy' => 'strong',
         'breach_check' => false,
         'mfa_required' => false,
+        'context_words' => ['qiick'],
     ],
 
 ];

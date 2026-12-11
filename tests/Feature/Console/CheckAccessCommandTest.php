@@ -853,6 +853,7 @@ it('warns in production when Password::defaults() breaks NIST SP 800-63B-4, with
         ->expectsOutputToContain('Password::defaults() refuses passwords over 63 characters; NIST SP 800-63B-4 asks to allow at least 64.')
         ->expectsOutputToContain('Password::defaults() has composition rules, which NIST SP 800-63B-4 forbids; use PasswordPolicyService::rule().')
         ->expectsOutputToContain('Password::defaults() skips the common-password blocklist; use PasswordPolicyService::rule().')
+        ->expectsOutputToContain('Password::defaults() skips the context-specific words; use PasswordPolicyService::rule().')
         ->assertSuccessful();
 });
 
@@ -865,6 +866,7 @@ it('names each composition rule and accepts the boundaries', function (string $c
         ->doesntExpectOutputToContain('accepts 15 characters')
         ->doesntExpectOutputToContain('refuses passwords over')
         ->doesntExpectOutputToContain('skips the common-password blocklist')
+        ->doesntExpectOutputToContain('skips the context-specific words')
         ->assertSuccessful();
 })->with(['mixedCase', 'letters', 'numbers', 'symbols']);
 

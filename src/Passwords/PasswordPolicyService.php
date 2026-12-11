@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Passwords;
 
 use Closure;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Contracts\Translation\Translator;
@@ -15,11 +16,13 @@ use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use Qiick\Access\Enums\PasswordPolicyEnum;
 use Qiick\Access\Rules\CommonPasswordRule;
+use Qiick\Access\Rules\ContextSpecificPasswordRule;
 
 /**
  * The fleet password rule (NIST SP 800-63B-4): a minimum length, a maximum
- * well above 64 characters, no composition rules, the local blocklist always,
- * and the Have I Been Pwned range check only when the product turns it on.
+ * well above 64 characters, no composition rules, the local blocklist and the
+ * context-specific words always, and the Have I Been Pwned range check only
+ * when the product turns it on.
  * The package registers rule() as Password::defaults(); a product with an
  * administrator setting registers it again with the setting's values.
  *
@@ -32,6 +35,7 @@ final readonly class PasswordPolicyService
         private Translator $translator,
         private ValidationFactory $validation,
         private Hasher $hasher,
+        private AuthFactory $auth,
     ) {}
 
     /**
@@ -42,10 +46,11 @@ final readonly class PasswordPolicyService
      * @param  PasswordPolicyEnum|null  $policy  null reads access.passwords.policy
      * @param  bool|null  $isBreachCheckEnabled  null reads access.passwords.breach_check
      * @param  bool|null  $isMfaRequired  null reads access.passwords.mfa_required
+     * @param  list<string>  $contextWords  words the product holds outside config, such as an app name an administrator sets; added to app.name and access.passwords.context_words
      *
      * @throws InvalidArgumentException for a policy below strong without required MFA
      */
-    public function rule(?PasswordPolicyEnum $policy = null, ?bool $isBreachCheckEnabled = null, ?bool $isMfaRequired = null): Password
+    public function rule(?PasswordPolicyEnum $policy = null, ?bool $isBreachCheckEnabled = null, ?bool $isMfaRequired = null, array $contextWords = []): Password
     {
         $policy ??= $this->configuredPolicy();
 
@@ -55,7 +60,7 @@ final readonly class PasswordPolicyService
 
         $rule = Password::min($policy->minLength())
             ->max($this->maxLength())
-            ->rules([new CommonPasswordRule, $this->notAHash(...)]);
+            ->rules([new CommonPasswordRule, $this->contextSpecificRule($contextWords), $this->notAHash(...)]);
 
         return ($isBreachCheckEnabled ?? $this->config->get('access.passwords.breach_check') === true)
             ? $rule->uncompromised()
@@ -68,11 +73,13 @@ final readonly class PasswordPolicyService
      * handing the value to the `hashed` cast, which stores a hash-shaped string
      * as it is.
      *
+     * @param  array<string, mixed>  $account  the account's email, name and username, so the context-specific check sees them outside a form
+     *
      * @throws ValidationException when the password breaks the policy
      */
-    public function validatedHash(#[\SensitiveParameter] string $password): string
+    public function validatedHash(#[\SensitiveParameter] string $password, array $account = []): string
     {
-        $this->validation->make(['password' => $password], ['password' => ['required', Password::defaults()]])->validate();
+        $this->validation->make([...$account, 'password' => $password], ['password' => ['required', Password::defaults()]])->validate();
 
         return $this->hasher->make($password);
     }
@@ -96,6 +103,26 @@ final readonly class PasswordPolicyService
         $policy = $this->config->get('access.passwords.policy');
 
         return PasswordPolicyEnum::from(is_string($policy) ? $policy : get_debug_type($policy));
+    }
+
+    /**
+     * The service's name and the product's words are fixed per request; the
+     * signed-in user is the account holder on self-service forms. On an admin
+     * form the validated data adds the target account, and the admin's own
+     * words only reject more.
+     *
+     * @param  list<string>  $contextWords
+     */
+    private function contextSpecificRule(array $contextWords): ContextSpecificPasswordRule
+    {
+        /** @var list<string> $configured AccessBootChecks asserts a list of strings. */
+        $configured = $this->config->get('access.passwords.context_words');
+        $appName = $this->config->get('app.name');
+
+        return new ContextSpecificPasswordRule(
+            [...(is_string($appName) ? [$appName] : []), ...$configured, ...$contextWords],
+            $this->auth->guard()->user(),
+        );
     }
 
     /**
