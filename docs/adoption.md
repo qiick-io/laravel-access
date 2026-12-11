@@ -505,9 +505,13 @@ SQLite does not honour those locks; production deployments must use MySQL,
 MariaDB or PostgreSQL.
 
 SQLite before 3.46 (Debian bookworm ships 3.40) stops parsing at a fixed
-depth with `parser stack overflow`. The package keeps its perimeter SQL flat,
-and CI checks a role-based perimeter inside six nested `whereIn` subqueries
-on SQLite 3.40. Keep product queries that wrap `constraintFor()` shallow too:
-prefer one `whereIn` over a chain of `whereExists` and grouped `orWhere`.
+depth with `parser stack overflow`. The package keeps its perimeter SQL
+shallow, and CI checks `constraintFor()` on SQLite 3.40 inside host `whereIn`
+subqueries: six levels for a role-based perimeter, five for one with
+attribute terms and four for a role-bound credential child with a parent.
+Those are the supported depths there; a product that nests two perimeters
+inside each other counts each one. Keep product queries that wrap
+`constraintFor()` shallow: prefer one `whereIn` over a chain of `whereExists`
+and grouped `orWhere`, and check a deep query on SQLite 3.40 or 3.45.
 
 Feature PRs fill the package surface; this page tracks the product-side steps.

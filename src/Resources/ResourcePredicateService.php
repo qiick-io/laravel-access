@@ -139,16 +139,31 @@ final class ResourcePredicateService
 
     private function comparison(Builder $query, ResourceAttributeData $attribute, string $column): void
     {
+        // One operator needs no OR group, which keeps the SQL shallow for
+        // SQLite before 3.46.
+        if (count($attribute->operators) === 1) {
+            [$operator] = $attribute->operators;
+            $query->where('access_term.operator', $operator)->where('access_term.operand_type', $this->operandType($attribute, $operator));
+            $this->operator($query, $attribute, $operator, $column);
+
+            return;
+        }
+
         $query->where(function (Builder $operations) use ($attribute, $column): void {
             $operations->whereRaw('1 = 0');
 
             // Each operator() predicate joins its alternative with AND only.
             foreach ($attribute->operators as $operator) {
                 $operations->orWhere('access_term.operator', $operator)
-                    ->where('access_term.operand_type', in_array($operator, ['empty', 'not_empty'], true) ? 'none' : $attribute->operandType);
+                    ->where('access_term.operand_type', $this->operandType($attribute, $operator));
                 $this->operator($operations, $attribute, $operator, $column);
             }
         });
+    }
+
+    private function operandType(ResourceAttributeData $attribute, string $operator): string
+    {
+        return in_array($operator, ['empty', 'not_empty'], true) ? 'none' : $attribute->operandType;
     }
 
     private function operator(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void

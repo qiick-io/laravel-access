@@ -3568,3 +3568,63 @@ it('keeps a role-heavy perimeter within the SQLite 3.45 parser stack under six h
 
     expect($nested->orderBy('id')->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all())->toBe([1, 2, 3]);
 });
+
+/** Nests a perimeter constraint in host whereIn subqueries, as products do. */
+function perimeterInHostSubqueries(PerimeterRequestData $request, int $hostLevels): SqlBuilder
+{
+    $nested = app(PerimeterEvaluatorService::class)->constraintFor($request)->query()->select('access_authorized.record_key');
+
+    for ($level = 0; $level < $hostLevels; $level++) {
+        $nested = DB::table("perimeter_fixtures as host_{$level}")->select("host_{$level}.id")->whereIn("host_{$level}.id", $nested);
+    }
+
+    return $nested;
+}
+
+it('keeps a role-bound credential child with a parent perimeter within the SQLite 3.45 parser stack under four host subqueries', function (): void {
+    // Before the parent join this overflowed at three host levels on 3.40.
+    $member = SpatieUser::query()->findOrFail(1);
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION, $member);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([
+        ...app(ResourceRegistryService::class)->types(),
+        new ResourceTypeData('fixture.child', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], parentType: 'fixture.item'),
+    ], sources: ['fixture.import' => new ResourceSourceData]));
+    $writer = app(WriteResourceGrantAction::class);
+    $role = perimeterFixtureRole('bound');
+    DB::table('model_has_roles')->insert(['role_id' => $role, 'model_id' => 1, 'model_type' => $member->getMorphClass(),
+        'organisation_id' => PERIMETER_ORGANISATION]);
+    $parentGrants = [];
+
+    foreach (['fixture.item', 'fixture.child'] as $type) {
+        $parentGrants[$type] = $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Role,
+            'subject' => perimeterRolePublicId($role), 'resourceType' => $type]), isProvisioning: true);
+        $writer->create(proposedPerimeterGrant(['subject' => PERIMETER_CEILING, 'resourceType' => $type,
+            'constraints' => ['access.role-binding' => ['version' => 1, 'mode' => 'allowlist', 'values' => [perimeterRolePublicId($role)]]]]), isProvisioning: true);
+    }
+
+    app(PerimeterActorResolverContract::class)->actor = new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web', PERIMETER_CEILING, true, true);
+    $ids = static fn (SqlBuilder $query): array => $query->pluck('id')->map(static fn (mixed $id): int => (int) $id)->sort()->values()->all();
+    $evaluator = app(PerimeterEvaluatorService::class);
+    expect($ids(perimeterInHostSubqueries(perimeterRequest('fixture.child'), 4)))->toBe([1, 2, 3])
+        ->and($evaluator->orderedKeys(perimeterRequest('fixture.child'), null, 10))->toBe([1, 2, 3]);
+
+    // The parent stays mandatory: without it a caller's OR filter reveals nothing.
+    $writer->revoke((string) $parentGrants['fixture.item'], PERIMETER_ORGANISATION, 'parent-removed');
+    $widened = app(PerimeterEvaluatorService::class)->constraintFor(perimeterRequest('fixture.child'))->query()
+        ->orWhere('access_authorized.record_key', '>', 0);
+    expect($ids(perimeterInHostSubqueries(perimeterRequest('fixture.child'), 4)))->toBe([])
+        ->and($widened->pluck('access_authorized.record_key')->all())->toBe([])
+        ->and($evaluator->orderedKeys(perimeterRequest('fixture.child'), null, 10))->toBe([]);
+});
+
+it('keeps an attribute-bearing perimeter within the SQLite 3.45 parser stack under five host subqueries', function (): void {
+    createPerimeterGrant(['fixture.area' => ['version' => 1, 'operator' => 'equals', 'value' => 'support']]);
+    createPerimeterGrant(['fixture.path' => ['version' => 1, 'operator' => 'prefix', 'value' => 'docs/handbook']]);
+
+    expect(perimeterInHostSubqueries(perimeterRequest(), 5)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->sort()->values()->all())
+        ->toBe([1, 2]);
+
+    // A single-operator attribute still checks the stored operand type.
+    DB::table('resource_grant_terms')->where('constraint_name', 'fixture.area')->update(['operand_type' => 'uuid']);
+    expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest(), [1, 2, 3]))->toBe([2]);
+});
