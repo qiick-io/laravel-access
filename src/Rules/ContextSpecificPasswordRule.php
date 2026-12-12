@@ -36,21 +36,25 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
     /**
      * @param  list<string>  $words  the service's own words
      * @param  Authenticatable|array<string, mixed>|null  $account  the account whose password is set; its email, name and username are read
+     * @param  bool  $isOwnerExplicit  true when $account names the owner, so the validated data adds no words
      */
     public function __construct(
         private readonly array $words,
         private readonly Authenticatable|array|null $account = null,
+        private readonly bool $isOwnerExplicit = false,
     ) {}
 
     /**
      * The same words for another account: the password owner a reset, an
-     * admin edit or provisioning resolved, instead of the signed-in user.
+     * admin edit or provisioning resolved, instead of the signed-in user. Only
+     * the owner's attributes count, never other fields of the validated data,
+     * so a form request and validatedHash() agree for the same owner.
      *
      * @param  Authenticatable|array<string, mixed>  $account
      */
     public function forAccount(Authenticatable|array $account): self
     {
-        return new self($this->words, $account);
+        return new self($this->words, $account, true);
     }
 
     /**
@@ -90,16 +94,30 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
         return 4;
     }
 
-    /** Above the policy maximum (128), so every password the policy can accept is checked. */
+    /**
+     * Above the policy maximum (128), so every password the policy can accept
+     * is checked. A product that raises Password::max() above this leaves the
+     * longer passwords uncompared.
+     */
     public function maxPasswordLength(): int
     {
         return 256;
     }
 
-    /** An email local part is at most 64 octets (RFC 5321); names and usernames get the same bound. */
+    /**
+     * The longest account word compared, in letters, like an email local part
+     * (64 octets, RFC 5321). A longer whole value or part is skipped, never cut,
+     * so no prefix becomes a word of its own.
+     */
     public function maxAccountValueLength(): int
     {
         return 64;
+    }
+
+    /** A raw account value longer than a varchar(255) column is skipped before any normalisation work. */
+    public function maxAccountValueBytes(): int
+    {
+        return 255;
     }
 
     /** Parts of one account value checked on their own, such as given name and surname. */
@@ -156,20 +174,21 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
     {
         $words = array_map(self::letters(...), $this->words);
 
-        foreach ([$this->account, $this->data] as $source) {
+        foreach ($this->isOwnerExplicit ? [$this->account] : [$this->account, $this->data] as $source) {
             // The username is NIST's own example; email and name identify the account just as well.
             foreach (['email', 'name', 'username'] as $field) {
                 $value = data_get($source, $field);
 
-                if (! is_string($value)) {
+                if (! is_string($value) || strlen($value) > $this->maxAccountValueBytes()) {
                     continue;
                 }
 
                 // Only the local part: the domain is shared by every account at that provider.
                 $at = $field === 'email' ? strrpos($value, '@') : false;
-                $value = mb_substr($at === false ? $value : substr($value, 0, $at), 0, $this->maxAccountValueLength(), 'UTF-8');
+                $value = $at === false ? $value : substr($value, 0, $at);
                 $parts = array_slice(preg_split('/[^\p{L}]+/u', self::fold($value), -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, $this->maxAccountValueParts());
-                $words = [...$words, self::letters($value), ...$parts];
+                $accountWords = array_filter([self::letters($value), ...$parts], fn (string $word): bool => mb_strlen($word, 'UTF-8') <= $this->maxAccountValueLength());
+                $words = [...$words, ...$accountWords];
             }
         }
 

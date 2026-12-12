@@ -81,15 +81,19 @@ password hash, so no product keeps its own copy.
   or a substitution for the next letter (`4`/`@` for a, `3` for e,
   `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). So
   `5U-p3r9@DM!n#2026` matches `superadmin`, but `Willow-copper-orbit` does
-  not match `will`. Words under four letters are skipped; account values are
-  cut to 64 characters and passwords over 256 characters are not compared
-  (the length rule refuses them). The account is the signed-in user plus the
+  not match `will`. Words under four letters are skipped. An account word
+  over 64 letters is skipped (never cut), a raw account value over 255 bytes
+  is ignored, and passwords over 256 characters are not compared: the
+  package's 128-character maximum refuses them, so a product that raises
+  `Password::max()` above 256 leaves longer passwords uncompared. The account is the signed-in user plus the
   validated data (`email`, `name`, `username`), which covers registration and
   the user's own password change. A reset, an admin edit and provisioning set
   another account's password, so they use
   `PasswordPolicyService::forAccount($owner)` (the user the reset broker
   resolved, the edited user) in place of `Password::defaults()`, or
-  `validatedHash($plaintext, $owner)`. A product whose app name is an
+  `validatedHash($plaintext, $owner)`. With an explicit owner only the
+  owner's attributes count, never other fields of the request, and each call
+  returns a new rule, so a registered `Password` instance is never changed. A product whose app name is an
   administrator setting passes it as the fourth argument of `rule()`.
 - **Policies.** `access.passwords.policy` is `strong` (15, the default),
   `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when

@@ -346,6 +346,30 @@ it('checks the password owner given to forAccount() instead of the signed-in adm
         ->and($rule->appliedRules()['customRules'][0])->toBeInstanceOf(CommonPasswordRule::class);
 });
 
+it('builds a new rule per owner without changing a registered Password instance', function (): void {
+    $registered = app(PasswordPolicyService::class)->rule();
+    Password::defaults($registered);
+    $service = app(PasswordPolicyService::class);
+    $ada = $service->forAccount(['name' => 'Ada Lovelace']);
+    $grace = $service->forAccount(['name' => 'Grace Hopper']);
+
+    expect($ada)->not->toBe($registered)->and($grace)->not->toBe($ada)
+        ->and(passesPasswordRule('Lovelace-2026-2027', $ada))->toBeFalse()
+        ->and(passesPasswordRule('Hopper-2026-2027!', $ada))->toBeTrue()
+        ->and(passesPasswordRule('Hopper-2026-2027!', $grace))->toBeFalse()
+        ->and(passesPasswordRule('Lovelace-2026-2027', $grace))->toBeTrue()
+        ->and(passesPasswordRule('Lovelace-2026-2027', $registered))->toBeTrue()
+        ->and(passesPasswordRule('Hopper-2026-2027!', Password::defaults()))->toBeTrue();
+});
+
+it('uses only the explicit owner, never other fields of the validated data', function (): void {
+    $data = ['password' => 'Willow-2026-2027!', 'name' => 'Willow Smith'];
+
+    expect(validator($data, ['password' => app(PasswordPolicyService::class)->forAccount(['name' => 'Ada Lovelace'])])->passes())->toBeTrue()
+        ->and(validator($data, ['password' => Password::defaults()])->passes())->toBeFalse()
+        ->and(validator([...$data, 'password' => 'Lovelace-2026-2027'], ['password' => app(PasswordPolicyService::class)->forAccount(['name' => 'Ada Lovelace'])])->passes())->toBeFalse();
+});
+
 it('leaves a product rule without the context-specific check as it is', function (): void {
     Password::defaults(fn (): Password => Password::min(15)->rules([new CommonPasswordRule]));
 
@@ -365,15 +389,23 @@ it('bounds the password, the account values and their parts', function (): void 
 
         return ! $failed;
     };
-    $sixtyFour = str_repeat('x', 55).'.lovelace';
+    $sixtyFourLetters = str_repeat('q', 60).'zxyw';
+    $paddedTo255Bytes = 'Lovelace '.str_repeat('x', 246);
     $name = 'Anna Bert Carl Dora Emil';
 
-    expect([$rule->minimumWordLength(), $rule->maxPasswordLength(), $rule->maxAccountValueLength(), $rule->maxAccountValueParts()])->toBe([4, 256, 64, 4])
+    expect([$rule->minimumWordLength(), $rule->maxPasswordLength(), $rule->maxAccountValueLength(), $rule->maxAccountValueParts(), $rule->maxAccountValueBytes()])->toBe([4, 256, 64, 4, 255])
         ->and($passes('qiick'.str_repeat('!', 251)))->toBeFalse()
         ->and($passes('qiick'.str_repeat('!', 252)))->toBeTrue()
-        ->and($passes('lovelace-2026', ['name' => $sixtyFour]))->toBeFalse()
-        ->and($passes('lovelace-2026', ['name' => 'z'.$sixtyFour]))->toBeTrue()
-        ->and($passes('lovelace-2026', ['email' => $sixtyFour.'@example.test']))->toBeFalse()
+        // A word over the cap is skipped, never cut, so its prefix is no word of its own.
+        ->and($passes($sixtyFourLetters.'-2026', ['username' => $sixtyFourLetters]))->toBeFalse()
+        ->and($passes($sixtyFourLetters.'v-2026', ['username' => $sixtyFourLetters.'v']))->toBeTrue()
+        ->and($passes($sixtyFourLetters.'-2026', ['username' => $sixtyFourLetters.'v']))->toBeTrue()
+        ->and($passes('lovelace-2026', ['email' => 'ada.'.$sixtyFourLetters.'v@example.test']))->toBeTrue()
+        ->and($passes('ada-lovelace-2026', ['email' => 'ada.lovelace@'.str_repeat('x', 230).'.test']))->toBeFalse()
+        // The byte bound applies to the raw value, before any normalisation.
+        ->and(strlen($paddedTo255Bytes))->toBe(255)
+        ->and($passes('lovelace-2026', ['name' => $paddedTo255Bytes]))->toBeFalse()
+        ->and($passes('lovelace-2026', ['name' => $paddedTo255Bytes.'x']))->toBeTrue()
         ->and($passes('dora-2026', ['name' => $name]))->toBeFalse()
         ->and($passes('emil-2026', ['name' => $name]))->toBeTrue()
         ->and($passes("qiick\xFF"))->toBeFalse()

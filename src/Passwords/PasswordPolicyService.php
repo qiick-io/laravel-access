@@ -96,7 +96,8 @@ final readonly class PasswordPolicyService
      */
     public function forAccount(Authenticatable|array $account): Password
     {
-        $rule = Password::defaults();
+        // A clone: a product may register one Password instance, which rules() would change for every later caller.
+        $rule = clone Password::defaults();
         /** @var array<array-key, mixed> $customRules Password::rules() stores an array. */
         $customRules = $rule->appliedRules()['customRules'];
 
