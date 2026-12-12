@@ -81,7 +81,17 @@ without a verified email gate in front of it).
    else calls `validatedHash()`. Never assign a value that came from outside
    to a `hashed` cast without one of the two: the cast stores a hash-shaped
    string as it is.
+   The password owner reaches the context-specific check explicitly wherever
+   it is not the signed-in user: the reset action validates with
+   `PasswordPolicyService::forAccount($user)` (the user the broker resolved),
+   admin create and edit with `forAccount($target)` or the new user's
+   attributes, and writers outside a form call
+   `validatedHash($password, $owner)`.
 4. Show `PasswordPolicyService::guidance()` under new-password fields.
+   Set `access.passwords.context_words` to the product's own names and role
+   words, and pass an app name that administrators can change as the fourth
+   argument of `PasswordPolicyService::rule()`. Remove any product-owned
+   context-word rule.
 5. Remove any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override in
    the adoption release. Test fixtures that store a literal bcrypt hash
    through the `hashed` cast use `Hash::make()` instead.

@@ -141,7 +141,7 @@ final class AccessBootChecks
      */
     private function assertStringListSettings(ConfigRepository $config): void
     {
-        foreach (['api_guards', 'web_guards', 'two_factor.exempt_route_names', 'principals.types'] as $key) {
+        foreach (['api_guards', 'web_guards', 'two_factor.exempt_route_names', 'principals.types', 'passwords.context_words'] as $key) {
             $value = $config->get("access.{$key}");
             $isListOfStrings = is_array($value) && array_is_list($value)
                 && array_filter($value, is_string(...)) === $value;
