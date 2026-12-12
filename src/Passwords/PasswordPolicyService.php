@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\Passwords;
 
 use Closure;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Hashing\Hasher;
@@ -73,15 +74,36 @@ final readonly class PasswordPolicyService
      * handing the value to the `hashed` cast, which stores a hash-shaped string
      * as it is.
      *
-     * @param  array<string, mixed>  $account  the account's email, name and username, so the context-specific check sees them outside a form
+     * @param  Authenticatable|array<string, mixed>  $account  the password owner (or its email, name and username), never the signed-in user
      *
      * @throws ValidationException when the password breaks the policy
      */
-    public function validatedHash(#[\SensitiveParameter] string $password, array $account = []): string
+    public function validatedHash(#[\SensitiveParameter] string $password, Authenticatable|array $account = []): string
     {
-        $this->validation->make([...$account, 'password' => $password], ['password' => ['required', Password::defaults()]])->validate();
+        $this->validation->make(['password' => $password], ['password' => ['required', $this->forAccount($account)]])->validate();
 
         return $this->hasher->make($password);
+    }
+
+    /**
+     * Password::defaults() with the context-specific words of the account whose
+     * password is being set, instead of the signed-in user's. A password reset
+     * passes the account the broker resolved, an admin edit the edited user,
+     * provisioning the new account's attributes. A product rule without the
+     * context-specific check is returned as it is.
+     *
+     * @param  Authenticatable|array<string, mixed>  $account
+     */
+    public function forAccount(Authenticatable|array $account): Password
+    {
+        $rule = Password::defaults();
+        /** @var array<array-key, mixed> $customRules Password::rules() stores an array. */
+        $customRules = $rule->appliedRules()['customRules'];
+
+        return $rule->rules(array_map(
+            static fn (mixed $custom): mixed => $custom instanceof ContextSpecificPasswordRule ? $custom->forAccount($account) : $custom,
+            $customRules,
+        ));
     }
 
     /** The length guidance shown next to a new-password field, in the current locale. */
@@ -107,9 +129,8 @@ final readonly class PasswordPolicyService
 
     /**
      * The service's name and the product's words are fixed per request; the
-     * signed-in user is the account holder on self-service forms. On an admin
-     * form the validated data adds the target account, and the admin's own
-     * words only reject more.
+     * signed-in user is the account holder on self-service forms. Resets, admin
+     * edits and provisioning name the owner through forAccount().
      *
      * @param  list<string>  $contextWords
      */

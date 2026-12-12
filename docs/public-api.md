@@ -534,7 +534,7 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.passwords.policy` | `strong` | `PasswordPolicyEnum` value of the rule the package registers as `Password::defaults()`: `strong` (15), `medium` (12), `weak` (8, only with MFA enforced) |
 | `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
 | `access.passwords.mfa_required` | `false` | The product requires a second factor at every password sign-in; `medium` and `weak` need it |
-| `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be built from, next to `app.name` and the account's email local part, name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
+| `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be a disguised form of, next to `app.name` and the account's email local part, name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
 | `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
 Environment variables: `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` (both
@@ -569,7 +569,7 @@ themselves (see [adoption.md](adoption.md)).
 | `Http\Concerns\AuthorizesWithPermissionTrait` | FormRequest `authorize()` with the same decision |
 | `Rules\ExclusiveSuperAdminRoleRule` | Role list validation: super-admin never combined with another role |
 | `Rules\CommonPasswordRule` | Rejects a password in the shipped blocklist; part of `PasswordPolicyService::rule()` |
-| `Rules\ContextSpecificPasswordRule` | Rejects a password built from a context-specific word (`app.name`, `access.passwords.context_words`, the words a product passes to `rule()`, and the account's email local part, name and username from the signed-in user and the validated data), ignoring case, separators, inserted digits and common substitutions; part of `PasswordPolicyService::rule()` |
+| `Rules\ContextSpecificPasswordRule` | Rejects a password that as a whole is a context-specific word (`app.name`, `access.passwords.context_words`, the words a product passes to `rule()`, and the account's email local part, name and username) plus separators, digits, symbols and common substitutions; the account is the signed-in user and the validated data, or the owner given to `forAccount()`; part of `PasswordPolicyService::rule()` |
 
 ## Events and exceptions
 

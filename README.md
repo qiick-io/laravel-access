@@ -71,19 +71,26 @@ password hash, so no product keeps its own copy.
   the shipped blocklist of common and breached passwords
   (`CommonPasswordRule`, no network) and the context-specific words
   (`ContextSpecificPasswordRule`). There is no forced rotation.
-- **Context-specific words.** A password built from `app.name`, a word in
-  `access.passwords.context_words` (`['qiick']` by default; the product sets
-  its own names and role words there, no env var), or the account's email
-  local part, name or username is refused. The account words come from the
-  signed-in user and from the validated data (`email`, `name`, `username`),
-  so registration, password change, reset and admin forms are all covered;
-  on an admin form the admin's own words also apply, which only refuses more.
-  Matching ignores case, separators and digits inside a word, and undoes
-  common substitutions (`4`/`@` for a, `3` for e, `1`/`!` for i or l,
-  `0` for o, `5`/`$` for s, `7` for t). Words under four letters are skipped,
-  so short names and words do not refuse ordinary passphrases. A product
-  whose app name is an administrator setting passes it as the fourth
-  argument of `rule()`.
+- **Context-specific words.** A password that is a disguised `app.name`, a
+  word in `access.passwords.context_words` (`['qiick']` by default; the
+  product sets its own names and role words there, no env var), or the
+  account's email local part, name or username (whole, or one of its first
+  four parts) is refused. The whole password is compared: after NFKC
+  normalisation and case folding, its letters must spell exactly the word,
+  and every other character must be a separator, digit or symbol anywhere,
+  or a substitution for the next letter (`4`/`@` for a, `3` for e,
+  `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). So
+  `5U-p3r9@DM!n#2026` matches `superadmin`, but `Willow-copper-orbit` does
+  not match `will`. Words under four letters are skipped; account values are
+  cut to 64 characters and passwords over 256 characters are not compared
+  (the length rule refuses them). The account is the signed-in user plus the
+  validated data (`email`, `name`, `username`), which covers registration and
+  the user's own password change. A reset, an admin edit and provisioning set
+  another account's password, so they use
+  `PasswordPolicyService::forAccount($owner)` (the user the reset broker
+  resolved, the edited user) in place of `Password::defaults()`, or
+  `validatedHash($plaintext, $owner)`. A product whose app name is an
+  administrator setting passes it as the fourth argument of `rule()`.
 - **Policies.** `access.passwords.policy` is `strong` (15, the default),
   `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when
   the password is never the only factor, so `medium` and `weak` need
@@ -113,10 +120,10 @@ password hash, so no product keeps its own copy.
   shaped like a password hash, because Laravel's `hashed` cast stores such a
   value as it is, skipping the policy. Writers outside a form request
   (seeders, provisioning, console and admin actions) call
-  `PasswordPolicyService::validatedHash($plaintext, $account)`, which validates
-  against `Password::defaults()` and returns an explicit Argon2id hash;
-  `$account` (`['email' => …, 'name' => …]`) gives the context-specific check
-  the account's words outside a form. See
+  `PasswordPolicyService::validatedHash($plaintext, $owner)`, which validates
+  against `forAccount($owner)` and returns an explicit Argon2id hash;
+  `$owner` is the account (or `['email' => …, 'name' => …]`) whose password
+  is set, never the signed-in user. See
   [UPGRADING.md](./UPGRADING.md#shared-password-policy-and-argon2id) for the
   list of writers each product checks.
 
