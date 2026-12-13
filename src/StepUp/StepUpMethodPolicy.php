@@ -71,12 +71,14 @@ final class StepUpMethodPolicy
             return false;
         }
 
+        $allowsPasswordLevel = $requirement === Requirement::FirstFactor || $requirement === Requirement::StrongOrPasswordOnly;
+
         if ($requirement === Requirement::Recent
-            || ($requirement === Requirement::FirstFactor && $factors->passkeyIds === [] && ! $factors->hasTotp)) {
+            || ($allowsPasswordLevel && $factors->passkeyIds === [] && ! $factors->hasTotp)) {
             return true;
         }
 
-        if (array_intersect(['mfa', 'hwk', 'swk', 'otp'], $identity->amr) !== []) {
+        if (array_intersect(['mfa', 'hwk'], $identity->amr) !== []) {
             return true;
         }
 

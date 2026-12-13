@@ -859,11 +859,11 @@ describe('step-up browser endpoints', function (): void {
         }
     });
 
-    test('dangerous provider confirmation requires strong claims at verification and proof consumption', function (?string $acr, array $amr, bool $isAllowed): void {
+    test('provider proof verification and consumption enforce the action and enrolled factors', function (?string $acr, array $amr, bool $isAllowed, bool $hasTotp = true): void {
         $fixture = stepUpProduct();
         $issuer = 'https://idp.example.test';
         config(['access.step_up.oidc_mfa_acr' => [$issuer => ['urn:example:mfa']]]);
-        $fixture->factors = new StepUpFactorsData('initial', false, true, totpGeneration: 'totp', issuer: $issuer, subject: 'linked');
+        $fixture->factors = new StepUpFactorsData('initial', false, $hasTotp, totpGeneration: $hasTotp ? 'totp' : null, issuer: $issuer, subject: 'linked');
         $fixture->action = new StepUpActionData('delete-account', 'draft', Requirement::StrongOrPasswordOnly, requiresSingleUse: true, continuation: '/security');
 
         $this->postJson('/user/step-up/begin')->assertOk()->assertExactJson(['methods' => ['identity_provider']]);
@@ -893,6 +893,7 @@ describe('step-up browser endpoints', function (): void {
         'issuer-agreed ACR' => ['urn:example:mfa', [], true],
         'missing AMR and ACR' => [null, [], false],
         'weak AMR and ACR' => ['urn:example:basic', ['pwd'], false],
+        'weak AMR for an SSO-only account' => [null, ['pwd'], true, false],
     ]);
 
     test('step-up protection rechecks IdP linkage and assurance on every access', function (string $changed): void {

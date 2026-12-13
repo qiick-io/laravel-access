@@ -39,12 +39,12 @@ test('step-up classifies verified AMR and issuer-specific ACR for strong provide
     $factors = new StepUpFactorsData('v1', true, issuer: $issuer, subject: 'linked');
     $identity = new StepUpIdentityData($issuer, 'linked', 'nonce', now()->getTimestamp(), $acr, $amr);
 
-    expect((new StepUpMethodPolicy)->allowsIdentity(Requirement::StrongOrPasswordOnly, $factors, $identity))->toBe($isAllowed);
+    expect((new StepUpMethodPolicy)->allowsIdentity(Requirement::Strong, $factors, $identity))->toBe($isAllowed);
 })->with([
     'MFA' => [null, ['pwd', 'mfa'], 'https://idp.example.test', true],
     'hardware key' => [null, ['hwk'], 'https://idp.example.test', true],
-    'software key' => [null, ['swk'], 'https://idp.example.test', true],
-    'one-time password' => [null, ['otp'], 'https://idp.example.test', true],
+    'software key alone' => [null, ['swk'], 'https://idp.example.test', false],
+    'one-time password alone' => [null, ['otp'], 'https://idp.example.test', false],
     'agreed MFA level' => ['urn:example:mfa', [], 'https://idp.example.test', true],
     'second agreed level with password AMR' => ['urn:example:webauthn', ['pwd'], 'https://idp.example.test', true],
     'weak ACR does not erase strong AMR' => ['urn:example:basic', ['mfa'], 'https://idp.example.test', true],
@@ -65,5 +65,9 @@ test('weak provider evidence follows the password-level floor', function (Requir
     [Requirement::FirstFactor, false, false, true],
     [Requirement::FirstFactor, true, false, false],
     [Requirement::FirstFactor, false, true, false],
+    [Requirement::StrongOrPasswordOnly, false, false, true],
+    [Requirement::StrongOrPasswordOnly, true, false, false],
+    [Requirement::StrongOrPasswordOnly, false, true, false],
+    [Requirement::Strong, false, false, false],
     [Requirement::ReplacePasskey, true, false, false],
 ]);
