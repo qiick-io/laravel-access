@@ -73,6 +73,42 @@ it('counts the minimum in characters, not bytes', function (): void {
         ->and(passesPasswordRule(str_repeat('é', 15)))->toBeTrue();
 });
 
+it('counts entered code points when compatibility characters expand', function (): void {
+    expect(passwordRuleErrors("\u{FDFA}"))->toContain('The password field must be at least 15 characters.')
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 5)))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 128)))->toBeTrue();
+});
+
+it('counts entered code points when combining sequences compose', function (): void {
+    $combiningSequence = "e\u{0301}";
+
+    expect(passesPasswordRule(str_repeat($combiningSequence, 7)))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat($combiningSequence, 7).'x'))->toBeTrue()
+        ->and(passesPasswordRule(str_repeat($combiningSequence, 64)))->toBeTrue()
+        ->and(passwordRuleErrors(str_repeat($combiningSequence, 64).'x'))->toContain('The password field must not be greater than 128 characters.');
+});
+
+it('preserves Laravel field messages and the configured maximum on reused rules', function (): void {
+    $rule = Password::defaults();
+    $validator = validator(
+        ['password' => "\u{FDFA}"],
+        ['password' => $rule],
+        ['password.min' => 'Enter at least :min characters for :attribute.'],
+        ['password' => 'the new password'],
+    );
+
+    expect($validator->errors()->first('password'))->toBe('Enter at least 15 characters for the new password.')
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 128), $rule))->toBeTrue()
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 129), $rule))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 129), $rule->max(0)))->toBeTrue();
+});
+
+it('checks the normalised blocklist and rejects malformed Unicode', function (): void {
+    expect(passwordRuleErrors('ｐasswordpassword'))->toContain(__('access::passwords.common'))
+        ->and(passesPasswordRule("lantern-meadows-\xFF"))->toBeFalse()
+        ->and(validator(['password' => 123456789012345], ['password' => Password::defaults()])->passes())->toBeFalse();
+});
+
 it('accepts 64 and more multibyte characters, since Argon2id has no 72-byte limit', function (): void {
     expect(passesPasswordRule(str_repeat('é', 64)))->toBeTrue()
         ->and(passesPasswordRule(str_repeat('🔑', 128)))->toBeTrue()
@@ -159,8 +195,8 @@ it('lets a product replace the default with its own call', function (): void {
 });
 
 it('checks Have I Been Pwned with a padded range request only when turned on', function (): void {
-    $password = 'lantern-meadows-river';
-    $hash = strtoupper(sha1($password));
+    $password = 'ｌantern-meadows-river';
+    $hash = strtoupper(sha1('lantern-meadows-river'));
     Http::fake([PwnedPasswordVerifierService::RANGE_URL.'*' => Http::response(substr($hash, 5).":42\r\n0000000000000000000000000000000000A:0")]);
 
     expect(passesPasswordRule($password))->toBeTrue();

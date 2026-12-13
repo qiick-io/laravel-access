@@ -58,18 +58,22 @@ return new class extends Migration
         $rolesTable = config('permission.table_names.roles', 'roles');
         $rolesTable = is_string($rolesTable) && $rolesTable !== '' ? $rolesTable : 'roles';
         $usersTable = MigrationSettings::usersTable();
+        $connection = Schema::getConnection();
+        $driver = $connection->getDriverName();
+        $isMaria = $connection instanceof MySqlConnection && $connection->isMaria();
         // Text on every engine, as for principals: MariaDB's uuid type refuses ''.
-        $uuidAsText = static fn (string $column): string => match (Schema::getConnection()->getDriverName()) {
-            'pgsql' => "{$column}::text",
-            'mysql', 'mariadb' => "CAST({$column} AS CHAR(36))",
+        // Trim CHAR padding so MariaDB also accepts the stored expression with the mysql driver.
+        $uuidAsText = static fn (string $column): string => match (true) {
+            $isMaria => "RTRIM({$column})",
+            $driver === 'pgsql' => "{$column}::text",
+            $driver === 'mysql' => "CAST({$column} AS CHAR(36))",
             default => $column,
         };
-        $connection = Schema::getConnection();
         $caseExactCollation = match (true) {
             // isMaria() reads the server, also behind the mysql driver.
-            $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
-            $connection->getDriverName() === 'pgsql' => 'C',
-            $connection->getDriverName() === 'sqlite' => 'BINARY',
+            $connection instanceof MySqlConnection => $isMaria ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            $driver === 'pgsql' => 'C',
+            $driver === 'sqlite' => 'BINARY',
             default => null,
         };
 

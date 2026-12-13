@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -23,8 +24,8 @@ return new class extends Migration
         $connection = $schema->getConnection();
         $driver = $connection->getDriverName();
         $collation = match ($driver) {
-            'mysql' => 'utf8mb4_0900_bin',
-            'mariadb' => 'utf8mb4_nopad_bin',
+            'mysql', 'mariadb' => $connection instanceof MySqlConnection && $connection->isMaria()
+                ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
             'pgsql' => 'C',
             'sqlite' => 'BINARY',
             default => throw new LogicException('Unsupported resource grant database driver.'),

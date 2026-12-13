@@ -499,7 +499,7 @@ it('returns stable keyset pages through indexed and ordinary grant branches', fu
     expect($perimeter->orderedKeys(rtRequest(), null, 2))->toBe([]);
 });
 
-it('sends portable page projections and index instructions to each MySQL-family driver', function (string $driver, bool $hasPrefixIndex): void {
+it('sends portable page projections and index instructions to each MySQL-family server', function (string $server, bool $hasPrefixIndex, ?string $driver = null): void {
     if ($hasPrefixIndex) {
         rtRegisterPrefixPageIndex();
     }
@@ -507,9 +507,14 @@ it('sends portable page projections and index instructions to each MySQL-family 
     // Record the public query sent to the SQL driver without needing a server
     // in the SQLite mutation job. Engine tests execute the same statements.
     $connectionName = DB::getDefaultConnection();
-    $connection = new class(DB::connection()->getPdo(), 'fixture', '', ['driver' => $driver]) extends MySqlConnection
+    $connection = new class(DB::connection()->getPdo(), 'fixture', '', ['driver' => $driver ?? $server, 'server' => $server]) extends MySqlConnection
     {
         public array $statements = [];
+
+        public function isMaria(): bool
+        {
+            return $this->getConfig('server') === 'mariadb';
+        }
 
         public function select($query, $bindings = [], $useReadPdo = true, array $fetchUsing = []): array
         {
@@ -533,21 +538,22 @@ it('sends portable page projections and index instructions to each MySQL-family 
         expect($usesReadPdo)->toBeFalse()
             ->and($sql)->toContain('`perimeter_fixtures` as `access_candidate` FORCE INDEX (`perimeter_area_tenant`)')
             ->and($sql)->toContain('FORCE INDEX (`perimeter_visibility_tenant`)')
-            ->and(substr_count($sql, 'STRAIGHT_JOIN'))->toBe($hasPrefixIndex || $driver === 'mariadb' ? 4 : 3)
-            ->and(substr_count($sql, '`access_candidate`.`id` as record_key'))->toBe($driver === 'mysql' ? 6 : 4)
+            ->and(substr_count($sql, 'STRAIGHT_JOIN'))->toBe($hasPrefixIndex || $server === 'mariadb' ? 4 : 3)
+            ->and(substr_count($sql, '`access_candidate`.`id` as record_key'))->toBe($server === 'mysql' ? 6 : 4)
             ->and($sql)->toContain('`access_multiple_values` limit 1 offset 1')
             ->and(preg_match('/`access_candidate`\.`area` = \(select distinct .*? limit 1\) and not exists/', $sql))->toBe(1)
-            ->and(str_contains($sql, 'SET_VAR(optimizer_switch'))->toBe($driver === 'mysql');
-        expect(str_contains($sql, 'force index (perimeter_area_tenant)'))->toBe($driver === 'mariadb');
+            ->and(str_contains($sql, 'SET_VAR(optimizer_switch'))->toBe($server === 'mysql')
+            ->and($sql)->toContain($server === 'mariadb' ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin');
+        expect(str_contains($sql, 'force index (perimeter_area_tenant)'))->toBe($server === 'mariadb');
 
         if ($hasPrefixIndex) {
             expect($sql)->toContain('FORCE INDEX (`perimeter_prefix_tenant`)');
         } else {
             expect($sql)->toContain('`access_candidate`.`path` >= ((select min(')
                 ->and($sql)->toContain('`access_candidate`.`path` < ((select max(concat(');
-            expect(str_contains($sql, '`access_path_range`'))->toBe($driver === 'mariadb');
+            expect(str_contains($sql, '`access_path_range`'))->toBe($server === 'mariadb');
 
-            if ($driver === 'mariadb') {
+            if ($server === 'mariadb') {
                 expect($sql)->toContain('select distinct `access_candidate`.`id` as `record_key` from `perimeter_fixtures` as `access_candidate`')
                     ->and($sql)->toContain('`access_candidate`.`organisation_id` = ?) as `access_path_range` inner join `perimeter_fixtures` as `access_candidate` on `access_candidate`.`id` = `access_path_range`.`record_key`')
                     ->and($sql)->toContain('select collation(`access_candidate`.`path`) from `perimeter_fixtures` as `access_candidate`')
@@ -561,7 +567,7 @@ it('sends portable page projections and index instructions to each MySQL-family 
         DB::purge('rt_plan');
         DB::forgetExtension('rt_plan');
     }
-})->with([['mysql', false], ['mariadb', false], ['mysql', true], ['mariadb', true]]);
+})->with([['mysql', false], ['mariadb', false], ['mysql', true], ['mariadb', true], ['mariadb', false, 'mysql']]);
 
 it('keeps the PostgreSQL limit within each equality and ordinal index lookup', function (): void {
     $connectionName = DB::getDefaultConnection();

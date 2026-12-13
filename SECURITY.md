@@ -4,8 +4,8 @@
 
 | Version | Security fixes |
 | --- | --- |
-| Untagged `develop` / pre-`0.1.0` | Best effort while the package is in development. |
-| Tagged `0.x` / `1.x` (once published) | Documented here when the first tag lands. |
+| Latest tagged pre-release and `develop` | Best effort during pre-release development. |
+| Older pre-release tags | Upgrade to the latest pre-release for fixes. |
 
 ## Reporting a vulnerability
 
@@ -25,5 +25,5 @@ when a finding spans packages.
 ## Trusted release path
 
 Tagged releases are cut from `main` with GitHub attestations / build provenance
-where available. Packagist publish happens only after Luca’s explicit go. Never
+where available. Packagist publishing requires the maintainer's explicit approval. Never
 trust an untagged `develop` commit as a production dependency.

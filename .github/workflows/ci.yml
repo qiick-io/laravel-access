@@ -236,6 +236,12 @@ jobs:
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
         run: composer update --no-interaction --prefer-dist --with-all-dependencies
 
+      - name: Pest (publish migrations with the mysql driver)
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        env:
+          DB_CONNECTION: mysql
+        run: vendor/bin/pest tests/Feature/MigrationPublishingTest.php
+
       - name: Pest (engine group)
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
         run: vendor/bin/pest --group=engines

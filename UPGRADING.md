@@ -212,11 +212,31 @@ now interprets principal and group dates as UTC, regardless of `app.timezone`. T
 `user_group_user` and `user_group_role` are keyed on their pair with a primary
 key, which managed MySQL with `sql_require_primary_key` requires.
 
+Remove any files from earlier beta publishes whose names differ from the
+package basenames when rebuilding a disposable database. Publish again with `access-migrations`
+and, if using resource grants, `access-resource-migrations`. The current
+tags preserve the package's basenames and timestamps. Keep one published
+copy per migration. Host-created groups and principals must exist before
+the resource grant migration.
+
 1. Select the disposable beta database in the application's configuration.
    `php artisan migrate:fresh --seed` drops **every** table on that connection.
 2. Run `php artisan migrate:fresh --seed` with the new package installed.
 3. Run `php artisan access:check` before serving traffic. It compares the
    live package schema against the current migrations and names each mismatch.
+
+Move any values from `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` and
+`ACCESS_PERMISSION_ENUM` into the product's `config/access.php`. Set
+`api_guards` and `web_guards` to arrays of guard names and `permission_enum`
+to the enum class when using `SpatiePermissionVocabulary`. Replace old
+`env()` calls in a copy published from a beta and rebuild the config cache.
+
+Deploy [NFKC-aware password hashing](docs/decisions/2026-12-13-password-normalisation.md)
+to all password-authenticating processes together. Older processes compare
+the original bytes and can reject a newly normalised password. Current
+processes verify raw beta hashes and rehash eligible passwords on sign-in,
+with `hashing.rehash_on_login` enabled. Existing account passwords need no
+bulk migration.
 
 If the product owns populated tables, keep the data and bring the schema up
 to date with product migrations. A populated Externa 1.x database follows
@@ -332,10 +352,10 @@ changed: `EffectivePermissionResolver::hasPermission()`,
 of `async:`. Positional calls need no change. Drain queued jobs that
 serialise an `ActorContext` before deploying.
 
-The migrations can now be published (`php artisan vendor:publish
---tag=access-migrations`). An app that publishes a set turns that set's
-switch off (`access.migrations.groups` / `access.migrations.principals`), so
-it does not run twice.
+The [migration tags](docs/public-api.md#migrations) publish the fixed
+filenames. Laravel records a package-loaded migration and its published
+copy under the same basename. Turn off a set's loader when the product
+takes ownership of its schema.
 
 The group-table create migration now includes a nullable
 `user_group_user.starts_at` dateTime column. Fresh databases get it when
@@ -492,7 +512,7 @@ There is no earlier version. A product adopting 0.1.0-beta.1 follows
   keeps its own group tables (externa 1.x) sets `groups` to `false`. The
   pre-release key `access.migrations.load` makes boot fail.
 - Every guard in `auth.guards` is classified in `access.web_guards` or
-  `access.api_guards`, or boot fails (Sanctum: `ACCESS_API_GUARDS=sanctum`).
+  `access.api_guards`, or boot fails (Sanctum: add `'sanctum'` to the array).
 - Product permission middleware and FormRequest helpers are replaced by
   `EnsureUserHasPermission` (alias it as `permission`) and
   `AuthorizesWithPermission`; Policies check permissions through the resolver,

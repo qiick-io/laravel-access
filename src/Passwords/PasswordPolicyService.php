@@ -18,6 +18,7 @@ use InvalidArgumentException;
 use Qiick\Access\Enums\PasswordPolicyEnum;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\Rules\ContextSpecificPasswordRule;
+use Qiick\Access\Rules\NormalizedPasswordRule;
 
 /**
  * The fleet password rule (NIST SP 800-63B-4): a minimum length, a maximum
@@ -59,7 +60,7 @@ final readonly class PasswordPolicyService
             throw new InvalidArgumentException("The {$policy->value} password policy needs MFA required for every password sign-in; use strong.");
         }
 
-        $rule = Password::min($policy->minLength())
+        $rule = NormalizedPasswordRule::min($policy->minLength())
             ->max($this->maxLength())
             ->rules([new CommonPasswordRule, $this->contextSpecificRule($contextWords), $this->notAHash(...)]);
 

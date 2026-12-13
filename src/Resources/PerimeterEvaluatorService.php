@@ -109,7 +109,7 @@ final readonly class PerimeterEvaluatorService
         $records = $this->build($request, observeActorGrants: $observe);
         $candidate = ResourcePredicateService::RECORDS;
         $key = "{$candidate}.{$resource->recordColumn}";
-        $driver = $this->database->connection()->getDriverName();
+        $driver = ResourcePredicateService::databaseEngine($records->getConnection());
 
         if ($after !== null) {
             $records->where($key, '>', $after);

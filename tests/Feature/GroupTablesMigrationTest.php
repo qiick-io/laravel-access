@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -301,7 +302,7 @@ it('stores every group date as DATETIME, never the 2038-bound TIMESTAMP', functi
 it('keys every group table with a primary key, as managed MySQL requires', function (): void {
     // Laravel Cloud's MySQL sets sql_require_primary_key: a keyless pivot stops the first deploy.
     $connection = app('db')->connection();
-    $isMysql = $connection->getDriverName() === 'mysql';
+    $isMysql = $connection instanceof MySqlConnection && ! $connection->isMaria();
 
     if ($isMysql) {
         $connection->statement('SET SESSION sql_require_primary_key = ON');

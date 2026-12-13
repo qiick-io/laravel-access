@@ -26,10 +26,7 @@ return [
     |
     */
 
-    'api_guards' => array_values(array_filter(array_map(
-        static fn (string $guard): string => trim($guard),
-        explode(',', (string) env('ACCESS_API_GUARDS', '')),
-    ), static fn (string $guard): bool => $guard !== '')),
+    'api_guards' => [],
 
     /*
     |--------------------------------------------------------------------------
@@ -40,15 +37,11 @@ return [
     | be listed here or in api_guards, or boot fails: a token guard classified
     | as neither would otherwise take the web path and reach the super-admin
     | grant. EnsureUserHasPermissionMiddleware denies users of any other guard. Add a
-    | product's own session guard here (for example Filament's panel guard),
-    | comma-separated in ACCESS_WEB_GUARDS.
+    | product's own session guard here (for example Filament's panel guard).
     |
     */
 
-    'web_guards' => array_values(array_filter(array_map(
-        static fn (string $guard): string => trim($guard),
-        explode(',', (string) env('ACCESS_WEB_GUARDS', 'web')),
-    ), static fn (string $guard): bool => $guard !== '')),
+    'web_guards' => ['web'],
 
     /*
     |--------------------------------------------------------------------------
@@ -76,18 +69,17 @@ return [
     |
     */
 
-    'permission_enum' => env('ACCESS_PERMISSION_ENUM'),
+    'permission_enum' => null,
 
     /*
     |--------------------------------------------------------------------------
     | Package migrations
     |--------------------------------------------------------------------------
     |
-    | Each switch loads one set of package migrations (default true). The
-    | sets are independent, so there is no single `load` switch (see
-    | docs/decisions/2026-11-29-migration-switches.md). An app that publishes
-    | a set (`--tag=access-migrations`) turns that set's switch off, so it
-    | does not run twice. Turning `principals` off also turns off the guard
+    | Each switch loads one set of package migrations (default true).
+    | Publication preserves the migration names in Laravel's history. Turn
+    | off a loader when the product owns that schema. Turning
+    | `principals` off also turns off the guard
     | that refuses to delete a user who still holds principals: keep it on
     | unless the app owns that table and guards deletion itself.
     | - groups: the fixed group tables (user_groups / user_group_user /

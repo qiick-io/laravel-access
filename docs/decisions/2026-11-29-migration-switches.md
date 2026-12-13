@@ -1,4 +1,4 @@
-# 2026-11-29: two migration switches instead of migrations.load
+# 2026-11-29: migration switches by table set
 
 Coordinator decision, under the maintainer's rule "standardize; exceptions
 written and motivated", after the 2026-11-29 code-quality review proposed one
@@ -6,19 +6,32 @@ written and motivated", after the 2026-11-29 code-quality review proposed one
 
 ## Decision
 
-laravel-access keeps `access.migrations.groups` and
-`access.migrations.principals` and has no `access.migrations.load`. It does
-publish its migrations under the fleet tag, `access-migrations`, like the
-other packages.
+Laravel Access keeps four migration switches. Each defaults to `true`.
+
+| Switch | Set | Publish tag |
+| --- | --- | --- |
+| `access.migrations.groups` | Groups and their two pivots | `access-migrations` |
+| `access.migrations.principals` | Principals | `access-migrations` |
+| `access.migrations.locks` | Super-admin mutex | `access-migrations` |
+| `access.resource_grants.migrations` | Resource grants, terms, source slots, epochs and registry | `access-resource-migrations` |
+
+The resource tag and loader are available when the resource-grants
+integration is enabled. Both tags preserve [fixed migration filenames and
+timestamps](../public-api.md#migrations), regardless of Laravel's
+`database.migrations.update_date_on_publish` setting.
 
 ## Why
 
-- The two sets are independent. externa 1.x keeps its own group tables and
+- Products can own selected sets. Externa 1.x keeps its own group tables and
   turns `groups` off, while it still needs the package's `principals` table.
   One switch cannot say that.
 - `access.migrations.principals` also turns on the guard that refuses to
   delete a user who still holds principals. A single `load = false` would
   turn that guard off as a side effect.
+- The mutex is used by super-admin, group, principal and resource grant
+  writers. A product can provide it on the users' connection. Resource grants
+  are optional and depend on the groups, principals and the host's role
+  schema.
 - `access.migrations.load` existed before beta.2 with another meaning, and
   boot still fails while a published config sets it
   (`AccessBootChecks::assertNoLegacyMigrationsSwitch()`). Bringing the key
@@ -28,17 +41,11 @@ other packages.
 
 - The fleet conventions check has no id for the migration switch, so this
   exception is written here rather than as a `conventions.divergences` entry.
-- An app that publishes a set turns that set's switch off. Turning
-  `principals` off is only for an app that owns the table and guards user
-  deletion itself.
-- Review again if a third migration set appears, or when the fleet
-  conventions get an id for the switch.
-
-## Addendum 2026-12-01: a third set
-
-`access.migrations.locks` (default `true`) loads `access_locks`, the
-super-admin mutex `SuperAdminGuard` and `ExclusiveSuperAdmin::write()` take
-first (#102). It is a set of its own because both need it whether or not the
-app uses the package's group or principal tables; an app that owns its tables
-turns it off and creates `access_locks` on the users' connection itself.
+- Laravel identifies applied migrations by basename, so a published copy
+  has the same history entry as its package-loaded source. Keep its basename
+  even when the product takes over loading it.
+- Turn off a set's loader when the product owns that schema. A product
+  turning off `principals` must also guard user deletion itself.
+- The switch names and publish tags are part of the 1.0 API. The migration
+  files freeze at the first RC or stable tag.
 
