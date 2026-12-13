@@ -42,6 +42,7 @@ individual members, constructor options and input values from the freeze.
 - `ResourceGrantGovernanceContract` (interface)
 - `ResourceRoleDelegationContract` (interface)
 - `RoleCatalogContract` (interface)
+- `StepUpProductContract` (interface)
 - `TeamContextContract` (interface)
 - `TwoFactorPolicyContract` (interface)
 - `TwoFactorResponderContract` (interface)
@@ -61,6 +62,10 @@ individual members, constructor options and input values from the freeze.
 - `ResourceScopeData` (class)
 - `ResourceSourceData` (class)
 - `ResourceTypeData` (class)
+- `StepUpActionData` (class)
+- `StepUpConfirmationData` (class)
+- `StepUpFactorsData` (class)
+- `StepUpIdentityData` (class)
 
 ### `Qiick\Access\Enums`
 
@@ -70,6 +75,8 @@ individual members, constructor options and input values from the freeze.
 - `GrantEffectEnum` (enum)
 - `GrantSubjectEnum` (enum)
 - `PasswordPolicyEnum` (enum)
+- `StepUpMethodEnum` (enum)
+- `StepUpRequirementEnum` (enum)
 
 ### `Qiick\Access\Erasure`
 
@@ -103,6 +110,7 @@ individual members, constructor options and input values from the freeze.
 
 - `EnsureTwoFactorIsEnabledMiddleware` (class)
 - `EnsureUserHasPermissionMiddleware` (class)
+- `RequireStepUpMiddleware` (class)
 
 ### `Qiick\Access\Laravel`
 
@@ -150,6 +158,11 @@ individual members, constructor options and input values from the freeze.
 - `CommonPasswordRule` (class)
 - `ContextSpecificPasswordRule` (class)
 - `ExclusiveSuperAdminRoleRule` (class)
+
+### `Qiick\Access\StepUp`
+
+- `StepUpProtectionService` (class)
+- `StepUpService` (class)
 
 ### `Qiick\Access\Testing`
 
@@ -542,6 +555,9 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.resource_grants.migrations` | `true` | Run the resource grant migrations when the integration is enabled |
 | `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365 |
 | `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
+| `access.step_up.enabled` | `false` | Register browser identity confirmation routes and state |
+| `access.step_up.guard` | `web` | First-party Laravel session guard for confirmation |
+| `access.step_up.oidc_clock_skew` | `30` | Maximum provider exchange clock skew in seconds |
 | `access.passwords.policy` | `strong` | `PasswordPolicyEnum` value of the rule the package registers as `Password::defaults()`: `strong` (15), `medium` (12), `weak` (8, only with MFA enforced) |
 | `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
 | `access.passwords.mfa_required` | `false` | The product requires a second factor at every password sign-in; `medium` and `weak` need it |
@@ -557,6 +573,7 @@ Set guard classifications and the permission enum in the product's
 | --- | --- |
 | `access:check` | Deploy check (F2, #62): the boot checks, the permission resolver, and the default connection (write PDO) with the Spatie tables, the group tables and `principals` when its migration is on; one line per problem, exit 1 on any. Read-only. A boot check that fails stops every Artisan command first, this one included, with the same message |
 | `access:prune-resource-grants {--dry-run}` | When resource grants are enabled, prune grants past the `access.resource_grants.prune_days` retention window. `--dry-run` counts eligible grants without deleting them. |
+| `access:prune-step-up {--dry-run}` | When step-up is enabled, prune expired confirmation state. `--dry-run` counts affected account rows. |
 
 ## Other names products depend on
 
@@ -692,6 +709,16 @@ table literals, raw query escapes and dynamic table calls for review.
 
 The package defines no HTTP error codes: denials go through the product's
 `AuthorizationResponderContract` and `TwoFactorResponderContract`.
+
+## Step-up confirmation
+
+For the opt-in module, the [step-up integration guide](step-up.md) lists
+the public route names, response codes, storage and config keys. Its PHP
+surface is `StepUpProductContract`, `StepUpService`,
+`StepUpProtectionService`, `RequireStepUpMiddleware`,
+`StepUpActionData`, `StepUpFactorsData`, `StepUpIdentityData`,
+`StepUpConfirmationData`, `StepUpMethodEnum` and
+`StepUpRequirementEnum`.
 
 ## Deprecation policy
 

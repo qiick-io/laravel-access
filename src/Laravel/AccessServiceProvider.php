@@ -84,6 +84,10 @@ final class AccessServiceProvider extends ServiceProvider
         if ($this->app->make(ConfigRepository::class)->get('access.resource_grants.enabled') === true) {
             $this->app->register(ResourceAccessServiceProvider::class);
         }
+
+        if ($this->app->make(ConfigRepository::class)->get('access.step_up.enabled') === true) {
+            $this->app->register(StepUpServiceProvider::class);
+        }
     }
 
     /**

@@ -62,6 +62,7 @@ DECLARATION_ONLY_FILES=(
   src/Contracts/TeamContextContract.php
   src/Contracts/TwoFactorPolicyContract.php
   src/Contracts/TwoFactorResponderContract.php
+  src/Contracts/StepUpProductContract.php
   src/Events/PrincipalCreatedEvent.php
   src/Events/PrincipalDeactivatedEvent.php
   src/Events/ResourceGrantCreatedEvent.php
@@ -78,6 +79,14 @@ DECLARATION_ONLY_FILES=(
   src/Data/ResourceGrantInventoryData.php
   src/Data/ResourceRelationData.php
   src/Data/ResourceSourceData.php
+  src/Data/StepUpAttemptData.php
+  src/Data/StepUpConfirmationData.php
+  src/Data/StepUpFactorsData.php
+  src/Data/StepUpIdentityData.php
+  src/Data/StepUpResponseData.php
+  src/Data/StepUpSessionData.php
+  src/Enums/StepUpMethodEnum.php
+  src/Enums/StepUpRequirementEnum.php
   src/Data/ResourceTypeData.php
   src/Contracts/PrincipalDirectoryContract.php
   src/Principals/UserHasPrincipalsException.php

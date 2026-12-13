@@ -17,9 +17,37 @@ use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Erasure\AccessEraser;
 use Qiick\Access\Events\SubjectErasedEvent;
 use Qiick\Access\Principals\Principal;
+use Qiick\Access\StepUp\StepUpStateService;
+use Qiick\Access\StepUp\StepUpStoreService;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Spatie\Permission\PermissionRegistrar;
+
+it('erases only the selected account step-up state and honours dry runs and organisation scope', function (): void {
+    (require dirname(__DIR__, 2).'/database/migrations/step-up/2026_12_13_000000_create_access_step_up_states_table.php')->up();
+
+    try {
+        $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
+        $other = SpatieUser::query()->create(['email' => 'other@example.test']);
+        $store = app(StepUpStoreService::class);
+
+        foreach ([$user, $other] as $account) {
+            $store->write((string) $account->getKey(), static fn (StepUpStateService $state) => $state->put('factor:password', 100));
+        }
+
+        $eraser = app(AccessEraser::class);
+        $userId = (string) $user->getKey();
+        $publicId = (string) Str::uuid();
+        $organisation = (string) Str::uuid();
+        expect($eraser->erase($userId, $publicId, AccessEraser::DELETE, organisationId: $organisation)->stores[StepUpStoreService::TABLE]['kept'])->toBe(1)
+            ->and($eraser->erase($userId, $publicId, AccessEraser::DELETE, dryRun: true)->stores[StepUpStoreService::TABLE]['deleted'])->toBe(1)
+            ->and(DB::table(StepUpStoreService::TABLE)->count())->toBe(2)
+            ->and($eraser->erase($userId, $publicId, AccessEraser::ANONYMISE)->stores[StepUpStoreService::TABLE]['deleted'])->toBe(1)
+            ->and(DB::table(StepUpStoreService::TABLE)->value('account_key'))->toBe(StepUpStoreService::accountKey((string) $other->getKey()));
+    } finally {
+        Schema::dropIfExists(StepUpStoreService::TABLE);
+    }
+});
 
 it('erases only the selected organisation and keeps the product user row', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);

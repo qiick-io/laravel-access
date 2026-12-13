@@ -107,6 +107,12 @@ return [
         'schedule' => true,
     ],
 
+    'step_up' => [
+        'enabled' => false,
+        'guard' => 'web',
+        'oidc_clock_skew' => 30,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Principals
