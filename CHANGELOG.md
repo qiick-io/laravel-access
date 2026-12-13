@@ -91,7 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Apply NFKC to passwords before validation and Argon2id hashing. Successful
+- Apply NFKC before password blocklist checks and Argon2id hashing, and
+  count submitted Unicode code points for length limits. Successful
   sign-in upgrades Argon2id hashes that still verify against the original
   beta password bytes.
 - **Breaking:** Resolve `Qiick\Access\Contracts\PrincipalDirectoryContract`

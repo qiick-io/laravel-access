@@ -145,8 +145,8 @@ password hash, so no product keeps its own copy.
   from the hasher's bare 1 MiB. Raise them in `config/hashing.php` if sign-in
   latency allows; never lower them below the baseline.
   Argon2id reads the whole password after NFKC normalisation. The package
-  validates the same normalised value, so Unicode compatibility variants
-  share the same length and blocklist checks. A successful sign-in with a
+  counts Unicode code points in the submitted password for length limits
+  and checks the normalised value against the blocklists. A successful sign-in with a
   raw pre-RC Argon2id hash upgrades it at the configured cost. See the
   [normalisation decision](docs/decisions/2026-12-13-password-normalisation.md).
 - **Legacy bcrypt.** The package's `argon2id` driver also verifies bcrypt

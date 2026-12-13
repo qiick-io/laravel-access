@@ -73,10 +73,38 @@ it('counts the minimum in characters, not bytes', function (): void {
         ->and(passesPasswordRule(str_repeat('é', 15)))->toBeTrue();
 });
 
-it('checks the normalised length and blocklist and rejects malformed Unicode', function (): void {
-    expect(passesPasswordRule(str_repeat("e\u{0301}", 14)))->toBeFalse()
-        ->and(passesPasswordRule(str_repeat("e\u{0301}", 15)))->toBeTrue()
-        ->and(passwordRuleErrors('ｐasswordpassword'))->toContain(__('access::passwords.common'))
+it('counts entered code points when compatibility characters expand', function (): void {
+    expect(passwordRuleErrors("\u{FDFA}"))->toContain('The password field must be at least 15 characters.')
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 5)))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 128)))->toBeTrue();
+});
+
+it('counts entered code points when combining sequences compose', function (): void {
+    $combiningSequence = "e\u{0301}";
+
+    expect(passesPasswordRule(str_repeat($combiningSequence, 7)))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat($combiningSequence, 7).'x'))->toBeTrue()
+        ->and(passesPasswordRule(str_repeat($combiningSequence, 64)))->toBeTrue()
+        ->and(passwordRuleErrors(str_repeat($combiningSequence, 64).'x'))->toContain('The password field must not be greater than 128 characters.');
+});
+
+it('preserves Laravel field messages and the configured maximum on reused rules', function (): void {
+    $rule = Password::defaults();
+    $validator = validator(
+        ['password' => "\u{FDFA}"],
+        ['password' => $rule],
+        ['password.min' => 'Enter at least :min characters for :attribute.'],
+        ['password' => 'the new password'],
+    );
+
+    expect($validator->errors()->first('password'))->toBe('Enter at least 15 characters for the new password.')
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 128), $rule))->toBeTrue()
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 129), $rule))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat("\u{FB03}", 129), $rule->max(0)))->toBeTrue();
+});
+
+it('checks the normalised blocklist and rejects malformed Unicode', function (): void {
+    expect(passwordRuleErrors('ｐasswordpassword'))->toContain(__('access::passwords.common'))
         ->and(passesPasswordRule("lantern-meadows-\xFF"))->toBeFalse()
         ->and(validator(['password' => 123456789012345], ['password' => Password::defaults()])->passes())->toBeFalse();
 });

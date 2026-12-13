@@ -3,8 +3,9 @@
 Laravel Access uses Unicode Normalization Form Compatibility Composition
 (NFKC) for new passwords. Canonically equivalent strings and compatibility
 variants such as full-width letters represent the same password. The package
-validates the normalised value, including length and blocklists, and hashes
-its complete UTF-8 bytes with Argon2id.
+checks the normalised value against the blocklists and hashes its complete
+UTF-8 bytes with Argon2id. Length limits count the Unicode code points in
+the submitted password because NFKC can expand or compose characters.
 
 [NIST SP 800-63B-4 §3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 recommends NFC before hashing. The fleet chose NFKC to include compatibility
