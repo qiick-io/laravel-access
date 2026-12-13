@@ -4,29 +4,35 @@ declare(strict_types=1);
 
 namespace Qiick\Access;
 
+use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Illuminate\Support\Str;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
+use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Resolves effective roles and permissions from direct Spatie assignments and
- * active group roles (design §4). Process-local cache keyed by user type,
+ * active group roles. Process-local cache keyed by user type,
  * identifier and team; scoped per request/job so a missed clear cannot outlive
  * one unit of work.
  *
- * Super-admin is resolved without the Spatie team filter (C30). Group role
- * permission names are loaded for the returned role ids (already team-specific
- * rows when teams are on).
+ * Super-admin is resolved without the Spatie team filter (C30). Effective
+ * group roles are scoped to the current team and global role definitions.
  *
  * @api
  */
@@ -62,11 +68,17 @@ final class EffectivePermissionResolver
      */
     private array $withheldReported = [];
 
+    /**
+     * Set only inside withLockingReads(): every read of a super-admin
+     * verdict takes FOR UPDATE, so it returns the latest committed rows.
+     */
+    private bool $isLockingReads = false;
+
     public function __construct(
-        private readonly RoleCatalog $roleCatalog,
-        private readonly GroupRoleSource $groupRoles,
-        private readonly PermissionVocabulary $vocabulary,
-        private readonly TeamContext $teamContext,
+        private readonly RoleCatalogContract $roleCatalog,
+        private readonly GroupRoleSourceContract $groupRoles,
+        private readonly PermissionVocabularyContract $vocabulary,
+        private readonly TeamContextContract $teamContext,
         private readonly PermissionRegistrar $registrar,
     ) {}
 
@@ -99,7 +111,7 @@ final class EffectivePermissionResolver
             return false;
         }
 
-        $context = app(ActorResolver::class)->current();
+        $context = app(ActorResolverContract::class)->current();
 
         return ! $context->isApiActor()
             && ($context->user === null || $this->isSamePrincipal($context->user, $actor))
@@ -124,6 +136,10 @@ final class EffectivePermissionResolver
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
+        if ($identifier === null) {
+            return false;
+        }
+
         if (isset($this->superAdminVerdicts[$principalType][$identifier][$user::class])) {
             return $this->superAdminVerdicts[$principalType][$identifier][$user::class];
         }
@@ -136,9 +152,13 @@ final class EffectivePermissionResolver
 
         if ($isWithheld && ! ($this->withheldReported[$principalType][$identifier][$user::class] ?? false)) {
             $this->withheldReported[$principalType][$identifier][$user::class] = true;
-            // No user id in the log line (design §9.4); access:check lists them.
+            // No user id in the log line; access:check lists them.
             Container::getInstance()->make('log')->warning('qiick/laravel-access: a super-admin also holds other roles, so the super-admin bypass is withheld; run access:check.');
-            Container::getInstance()->make('events')->dispatch(new SuperAdminBypassWithheldEvent($user));
+            // Read only the stored public UUID, even on models without that column.
+            $publicId = $user instanceof Model ? $user->getRawOriginal('public_id') : null;
+            Container::getInstance()->make('events')->dispatch(new SuperAdminBypassWithheldEvent(
+                is_string($publicId) && Str::isUuid($publicId) ? $publicId : null,
+            ));
         }
 
         return $holdsRole && ! $isWithheld;
@@ -147,7 +167,7 @@ final class EffectivePermissionResolver
     /**
      * Whether the user holds super-admin together with another role in any
      * team, directly or through a live group: the state isSuperAdmin()
-     * refuses. Read fresh. ExclusiveSuperAdmin and access:check use it.
+     * refuses. Read fresh for access:check and other runtime callers.
      *
      * @api
      */
@@ -159,9 +179,9 @@ final class EffectivePermissionResolver
 
     /**
      * Direct Spatie assignment of the super-admin role only (no group path),
-     * with the team filter off (C30 / P6). Break-glass policies in products use
-     * this with TwoFactorPolicy::hasUsableFactor(); group-only super-admins are
-     * not break-glass eligible (Q3).
+     * with the team filter off (C30). Break-glass policies in products use
+     * this with TwoFactorPolicyContract::hasUsableFactor(); group-only super-admins are
+     * not break-glass eligible.
      */
     public function isDirectSuperAdmin(Authenticatable $user): bool
     {
@@ -191,9 +211,9 @@ final class EffectivePermissionResolver
         return $this->resolve($user)['permissions'];
     }
 
-    public function hasPermission(Authenticatable $user, string $name, bool $fresh = false): bool
+    public function hasPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($user);
         }
 
@@ -208,11 +228,11 @@ final class EffectivePermissionResolver
      * Whether the permission is actually assigned to the user (directly,
      * through a direct role or through an active group role), ignoring the
      * super-admin grant. Use isWithinOwnerCeiling() for what an API key may
-     * reach; pass `fresh` for use-time checks behind a credential (§4.2).
+     * reach; pass `shouldBypassCache` for use-time checks behind a credential.
      */
-    public function hasAssignedPermission(Authenticatable $user, string $name, bool $fresh = false): bool
+    public function hasAssignedPermission(Authenticatable $user, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($user);
         }
 
@@ -224,16 +244,16 @@ final class EffectivePermissionResolver
      * user may reach at most, before the credential's own scopes narrow it.
      * Assigned permissions, or, for an instance super-admin, every permission
      * of the vocabulary and nothing else (decision 2026-11-26): a super-admin
-     * alone can then issue a working key. Never the Gate bypass itself
-     * (design §3.1 step 2): a name outside the vocabulary stays out for a
+     * alone can then issue a working key. Never the Gate bypass itself:
+     * a name outside the vocabulary stays out for a
      * super-admin, even when assigned to them or to the super-admin role row.
      * It applies to every API actor with an owner (keys, OAuth and public API
      * credentials alike); their scopes narrow it. Pass `fresh` for use-time checks, so a demoted
-     * owner's keys lose the grant on the next request (§4.2).
+     * owner's keys lose the grant on the next request.
      */
-    public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $fresh = false): bool
+    public function isWithinOwnerCeiling(Authenticatable $owner, string $name, bool $shouldBypassCache = false): bool
     {
-        if ($fresh) {
+        if ($shouldBypassCache) {
             $this->forget($owner);
         }
 
@@ -257,10 +277,12 @@ final class EffectivePermissionResolver
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
-        unset(
-            $this->cache[$principalType][$identifier],
-            $this->superAdminVerdicts[$principalType][$identifier],
-        );
+        if ($identifier !== null) {
+            unset(
+                $this->cache[$principalType][$identifier],
+                $this->superAdminVerdicts[$principalType][$identifier],
+            );
+        }
 
         $this->unsetRelations($user, 'roles', 'permissions', 'groups');
     }
@@ -277,6 +299,10 @@ final class EffectivePermissionResolver
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
+        if ($identifier === null) {
+            return 0;
+        }
+
         return array_sum(array_map(count(...), $this->cache[$principalType][$identifier] ?? []))
             + count($this->superAdminVerdicts[$principalType][$identifier] ?? []);
     }
@@ -290,7 +316,7 @@ final class EffectivePermissionResolver
         $identifier = $this->identifierKey($user);
         $teamKey = $this->teamKey();
 
-        if (isset($this->cache[$principalType][$identifier][$user::class][$teamKey])) {
+        if ($identifier !== null && isset($this->cache[$principalType][$identifier][$user::class][$teamKey])) {
             return $this->cache[$principalType][$identifier][$user::class][$teamKey];
         }
 
@@ -306,26 +332,35 @@ final class EffectivePermissionResolver
         $directRoleIds = $this->pluckRoleIds($user);
         $directRoleNames = $this->pluckRoleNames($user);
         $groupRoleIds = $this->groupRoles->roleIdsFor($user);
-        $groupRoleNames = $this->roleNamesForIds($groupRoleIds);
+        $groupRoleNamesIndexedById = $this->roleNamesForIds($groupRoleIds);
 
-        $roleIds = $this->uniqueSortedIds([...$directRoleIds, ...$groupRoleIds]);
+        $roleIds = $this->uniqueSortedIds([
+            ...$directRoleIds,
+            ...($this->registrar->teams ? array_keys($groupRoleNamesIndexedById) : $groupRoleIds),
+        ]);
 
         $assignedPermissions = $this->uniqueSortedStrings([
             ...$this->pluckPermissionNames($user),
-            ...$this->permissionNamesForRoleIds($groupRoleIds),
+            ...$this->permissionNamesForRoleIds($groupRoleNamesIndexedById),
         ]);
-        $roleNames = [...$directRoleNames, ...$groupRoleNames];
+        $roleNames = [...$directRoleNames, ...$this->stringsOnly($groupRoleNamesIndexedById)];
 
         if ($isSuperAdmin) {
             $roleNames[] = $this->roleCatalog->superAdminRoleName();
         }
 
-        return $this->cache[$principalType][$identifier][$user::class][$teamKey] = [
+        $result = [
             'permissions' => $isSuperAdmin ? $this->vocabulary->all() : $assignedPermissions,
             'assigned_permissions' => $assignedPermissions,
             'role_names' => $this->uniqueSortedStrings($roleNames),
             'role_ids' => $roleIds,
         ];
+
+        if ($identifier !== null) {
+            $this->cache[$principalType][$identifier][$user::class][$teamKey] = $result;
+        }
+
+        return $result;
     }
 
     /**
@@ -341,20 +376,154 @@ final class EffectivePermissionResolver
         return in_array($this->roleCatalog->superAdminRoleName(), $this->globalRoleNamesIgnoringTeamFilter($user), true);
     }
 
+    /** @internal Erasure can be enabled without the package's role or group tables. */
+    public function holdsErasableSuperAdminRole(Authenticatable $user, bool $hasDirectGrants, bool $hasGroupGrants): bool
+    {
+        $role = $this->roleCatalog->superAdminRoleName();
+
+        return ($hasDirectGrants && in_array($role, $this->directGlobalRoleNamesIgnoringTeamFilter($user), true))
+            || ($hasGroupGrants && in_array($role, $this->roleNamesForIds($this->groupRoles->instanceRoleIdsFor($user), isGlobalOnly: true), true));
+    }
+
+    /**
+     * Finds pending package grants for write checks and target protection.
+     *
+     * @internal
+     */
+    public function hasScheduledSuperAdminRole(Authenticatable $user): bool
+    {
+        return $this->groupRoles instanceof GroupRoleWriteSourceContract
+            && in_array(
+                $this->roleCatalog->superAdminRoleName(),
+                $this->stringsOnly($this->roleNamesForIds($this->groupRoles->scheduledInstanceRoleIdsFor($user), isGlobalOnly: true)),
+                true,
+            );
+    }
+
+    /**
+     * Writes reserve super-admin exclusivity from the moment a grant is
+     * scheduled. Read-time permissions still depend on effective roles only.
+     *
+     * @internal
+     */
+    public function hasConflictingSuperAdminAssignments(Authenticatable $user): bool
+    {
+        return ($this->hasScheduledSuperAdminRole($user) || $this->holdsSuperAdminRole($user))
+            && $this->holdsOtherRoles($user, shouldIncludeScheduledRoles: true);
+    }
+
+    /**
+     * Locks the user's direct role assignments in every team, and the
+     * package group memberships, with locking reads. A locking read is a
+     * current read: it waits for a demotion in flight and sees it committed,
+     * so SuperAdminGuard takes these locks before any plain read of roles.
+     *
+     * @internal
+     */
+    public function lockRoleAssignments(Authenticatable $user): void
+    {
+        $relation = $this->rolesRelationInEveryTeam($user);
+
+        if ($relation instanceof Relation) {
+            $relation->lockForUpdate()->get();
+        }
+
+        if ($this->groupRoles instanceof GroupRoleWriteSourceContract) {
+            $this->groupRoles->lockMembershipsOf($user);
+        }
+    }
+
+    /**
+     * Restrict native lookups to possible holders before loading and locking users.
+     * Product group sources may store assignments elsewhere and need a full sweep.
+     * The final verdict still checks exact role names, exclusivity and live windows.
+     *
+     * @param  Builder<Model>  $users
+     * @return Builder<Model>
+     *
+     * @internal
+     */
+    public function superAdminCandidates(Builder $users): Builder
+    {
+        if (! $this->groupRoles instanceof EloquentGroupRoleSource) {
+            return $users;
+        }
+
+        $user = $users->getModel();
+
+        if (! $user instanceof Authenticatable || $user->getKeyType() !== 'int') {
+            return $users;
+        }
+
+        $roles = $this->rolesRelationInEveryTeam($user);
+        $connection = $user->getConnection();
+
+        if (! $roles instanceof MorphToMany || $roles->getRelated()->getConnection() !== $connection) {
+            return $users;
+        }
+
+        $role = $roles->getRelated();
+        $possibleRoles = $connection->table($role->getTable())->where('name', $this->roleCatalog->superAdminRoleName());
+
+        if ($this->registrar->teams) {
+            $possibleRoles->whereNull($this->registrar->teamsKey);
+        }
+
+        $roleKeys = $possibleRoles->lockForUpdate()->pluck($role->getKeyName());
+        $direct = $connection->table($roles->getTable())->where($roles->getMorphType(), $user->getMorphClass())
+            ->whereIn($roles->getRelatedPivotKeyName(), $roleKeys)->lockForUpdate()->pluck($roles->getForeignPivotKeyName());
+        $groupMembers = $this->groupRoles->possibleInstanceHolders($user, array_values($roleKeys->all()));
+
+        return $users->whereIntegerInRaw($user->getQualifiedKeyName(), [...$direct->all(), ...$groupMembers]);
+    }
+
+    /**
+     * Runs `$read` with every query of the super-admin verdict (direct role
+     * pivots in every team, role names, and the package group memberships
+     * with their groups) as a locking read. A locking read is a current read:
+     * inside a REPEATABLE READ transaction that already fixed its snapshot,
+     * it still returns the latest committed rows, which SuperAdminGuard's
+     * recount needs. A group source without GroupRoleWriteSourceContract
+     * reads its store plainly; SuperAdminMutex covers package writes.
+     *
+     * @internal
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $read
+     * @return TResult
+     */
+    public function withLockingReads(Closure $read): mixed
+    {
+        $this->isLockingReads = true;
+        $groupRoles = $this->groupRoles instanceof GroupRoleWriteSourceContract ? $this->groupRoles : null;
+
+        try {
+            return $groupRoles === null ? $read() : $groupRoles->withLockingReads($read);
+        } finally {
+            $this->isLockingReads = false;
+        }
+    }
+
     /**
      * Any role but the global super-admin one, in every team: direct roles
      * with the team filter off, and the roles of every live group the user
      * belongs to (all organisations when the source can list them).
      */
-    private function holdsOtherRoles(Authenticatable $user): bool
+    private function holdsOtherRoles(Authenticatable $user, bool $shouldIncludeScheduledRoles = false): bool
     {
-        if (! $this->groupRoles instanceof ListsAllGroupRoles && $this->registrar->teams) {
+        if (! $this->groupRoles instanceof ListsAllGroupRolesContract && $this->registrar->teams) {
             // Organisation groups the source cannot list may hold other
             // roles, so the user cannot be proved alone: fail closed.
             return true;
         }
 
-        $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRoles
+        // Load scheduled roles first so a membership starting between the
+        // two queries is present in at least one result.
+        $scheduledRoleIds = $shouldIncludeScheduledRoles && $this->groupRoles instanceof GroupRoleWriteSourceContract
+            ? $this->groupRoles->scheduledRoleIdsFor($user)
+            : [];
+        $groupRoleIds = $this->groupRoles instanceof ListsAllGroupRolesContract
             ? $this->groupRoles->allRoleIdsFor($user)
             // Without teams there are no organisation groups: the current
             // context already includes the instance ones.
@@ -362,7 +531,7 @@ final class EffectivePermissionResolver
 
         $names = [
             ...$this->directRoleNamesInEveryTeam($user),
-            ...$this->roleNamesForIds($groupRoleIds),
+            ...$this->stringsOnly($this->roleNamesForIds([...$scheduledRoleIds, ...$groupRoleIds], shouldSearchAllTeams: true)),
         ];
 
         return array_diff($names, [$this->roleCatalog->superAdminRoleName()]) !== [];
@@ -375,21 +544,31 @@ final class EffectivePermissionResolver
      */
     private function directRoleNamesInEveryTeam(Authenticatable $user): array
     {
-        // Spatie applies the team filter when it builds the relation.
-        $isTeamFiltered = $this->registrar->teams;
-        $this->registrar->teams = false;
-
-        try {
-            $relation = method_exists($user, 'roles') ? $user->roles() : null;
-        } finally {
-            $this->registrar->teams = $isTeamFiltered;
-        }
+        $relation = $this->rolesRelationInEveryTeam($user);
 
         if (! $relation instanceof BelongsToMany) {
             return $this->pluckRoleNames($user);
         }
 
+        if ($this->isLockingReads) {
+            $relation->lockForUpdate();
+        }
+
         return $this->stringsOnly($relation->pluck($relation->getRelated()->qualifyColumn('name'))->all());
+    }
+
+    /** The user's roles relation built without Spatie's team filter, or null without one. */
+    private function rolesRelationInEveryTeam(Authenticatable $user): mixed
+    {
+        // Spatie applies the team filter when it builds the relation.
+        $isTeamFiltered = $this->registrar->teams;
+        $this->registrar->teams = false;
+
+        try {
+            return method_exists($user, 'roles') ? $user->roles() : null;
+        } finally {
+            $this->registrar->teams = $isTeamFiltered;
+        }
     }
 
     /**
@@ -401,7 +580,7 @@ final class EffectivePermissionResolver
         // instance super-admin (is_instance / C30).
         return $this->uniqueSortedStrings([
             ...$this->directGlobalRoleNamesIgnoringTeamFilter($user),
-            ...$this->roleNamesForIds($this->groupRoles->instanceRoleIdsFor($user), true),
+            ...$this->stringsOnly($this->roleNamesForIds($this->groupRoles->instanceRoleIdsFor($user), isGlobalOnly: true)),
         ]);
     }
 
@@ -439,6 +618,10 @@ final class EffectivePermissionResolver
         }
 
         $roleModel = $relation->getRelated();
+
+        if ($this->isLockingReads) {
+            $relation->lockForUpdate();
+        }
 
         return $this->stringsOnly(
             $relation
@@ -481,7 +664,7 @@ final class EffectivePermissionResolver
         return $user::class;
     }
 
-    private function identifierKey(Authenticatable $user): string
+    private function identifierKey(Authenticatable $user): ?string
     {
         $identifier = $user->getAuthIdentifier();
 
@@ -489,7 +672,7 @@ final class EffectivePermissionResolver
             return (string) $identifier;
         }
 
-        return 'unknown';
+        return null;
     }
 
     /**
@@ -533,6 +716,13 @@ final class EffectivePermissionResolver
      */
     private function pluckRoleNames(Authenticatable $user): array
     {
+        $relation = $this->isLockingReads && method_exists($user, 'roles') ? $user->roles() : null;
+
+        // Spatie's getRoleNames() loads the relation with a plain read.
+        if ($relation instanceof Relation) {
+            return $this->stringsOnly($relation->lockForUpdate()->pluck($relation->getRelated()->qualifyColumn('name'))->all());
+        }
+
         if (! method_exists($user, 'getRoleNames')) {
             return [];
         }
@@ -561,7 +751,7 @@ final class EffectivePermissionResolver
      * Direct permissions and those of direct roles, except the super-admin
      * role's own: a super-admin's web grant is the whole vocabulary anyway,
      * and an API actor's owner ceiling must never include anything that comes
-     * from the super-admin role (design §6).
+     * from the super-admin role.
      *
      * @return list<string>
      */
@@ -612,10 +802,13 @@ final class EffectivePermissionResolver
     }
 
     /**
+     * Keeps the validated role IDs alongside their names for effective role
+     * reporting. Exclusivity checks also need to see roles in every team.
+     *
      * @param  list<int|string>  $roleIds
-     * @return list<string>
+     * @return array<int|string, mixed>
      */
-    private function roleNamesForIds(array $roleIds, bool $isGlobalOnly = false): array
+    private function roleNamesForIds(array $roleIds, bool $isGlobalOnly = false, bool $shouldSearchAllTeams = false): array
     {
         if ($roleIds === []) {
             return [];
@@ -630,20 +823,24 @@ final class EffectivePermissionResolver
         $roleModel = new $roleClass;
         $query = $roleClass::query()->whereIn($roleModel->getKeyName(), $roleIds);
 
-        if ($isGlobalOnly && $this->registrar->teams) {
-            $query->whereNull($this->registrar->teamsKey);
+        if (! $shouldSearchAllTeams) {
+            $this->restrictRoleBoundary($query, $isGlobalOnly);
         }
 
-        return $this->stringsOnly($query->pluck('name')->all());
+        if ($this->isLockingReads) {
+            $query->lockForUpdate();
+        }
+
+        return $query->pluck('name', $roleModel->getKeyName())->all();
     }
 
     /**
-     * @param  list<int|string>  $roleIds
+     * @param  array<int|string, mixed>  $roleNamesIndexedById
      * @return list<string>
      */
-    private function permissionNamesForRoleIds(array $roleIds): array
+    private function permissionNamesForRoleIds(array $roleNamesIndexedById): array
     {
-        if ($roleIds === []) {
+        if ($roleNamesIndexedById === []) {
             return [];
         }
 
@@ -653,29 +850,23 @@ final class EffectivePermissionResolver
             return [];
         }
 
-        $roleClass = $this->registrar->getRoleClass();
-
-        if (! is_a($roleClass, Model::class, true)) {
-            return [];
-        }
-
-        // The super-admin role's own permissions never count (§6). Compared
+        // The super-admin role's own permissions never count. Compared
         // in PHP, exactly like direct roles: a SQL `!=` would follow the
         // column collation and also drop look-alikes such as `Super-Admin`
         // on case-insensitive MySQL / MariaDB.
-        $roleModel = new $roleClass;
-        $roleIdsExceptSuperAdmin = $roleClass::query()
-            ->whereIn($roleModel->getKeyName(), $roleIds)
-            ->get([$roleModel->getKeyName(), 'name'])
-            ->reject(fn (Model $role): bool => $role->getAttribute('name') === $this->roleCatalog->superAdminRoleName())
-            ->modelKeys();
+        $superAdminRoleName = $this->roleCatalog->superAdminRoleName();
+        $roleIdsExceptSuperAdmin = array_keys(array_filter(
+            $roleNamesIndexedById,
+            static fn (mixed $roleName): bool => $roleName !== $superAdminRoleName,
+        ));
 
         $names = [];
 
         foreach (
             $permissionClass::query()
-                ->whereHas('roles', static function ($query) use ($roleModel, $roleIdsExceptSuperAdmin): void {
-                    $query->whereIn($roleModel->getQualifiedKeyName(), $roleIdsExceptSuperAdmin);
+                ->whereHas('roles', function ($query) use ($roleIdsExceptSuperAdmin): void {
+                    $query->whereIn($query->getModel()->getQualifiedKeyName(), $roleIdsExceptSuperAdmin);
+                    $this->restrictRoleBoundary($query);
                 })
                 ->pluck('name') as $permissionName
         ) {
@@ -685,6 +876,33 @@ final class EffectivePermissionResolver
         }
 
         return $names;
+    }
+
+    /**
+     * Enforce the role definition's boundary even for a product group source.
+     * Permission reads repeat the constraint in case a role moved after its
+     * name was loaded.
+     *
+     * @param  Builder<Model>  $query
+     */
+    private function restrictRoleBoundary(Builder $query, bool $isGlobalOnly = false): void
+    {
+        if (! $this->registrar->teams) {
+            return;
+        }
+
+        $teamColumn = $query->getModel()->qualifyColumn($this->registrar->teamsKey);
+        $teamId = $isGlobalOnly ? null : $this->teamContext->currentId();
+
+        if ($teamId === null) {
+            $query->whereNull($teamColumn);
+
+            return;
+        }
+
+        $query->where(static function (Builder $boundary) use ($teamColumn, $teamId): void {
+            $boundary->whereNull($teamColumn)->orWhere($teamColumn, $teamId);
+        });
     }
 
     /**

@@ -36,16 +36,17 @@ return new class implements ErasureFixture
     {
         return [
             'principals' => [
-                ...array_fill_keys(['type', 'organisation_id', 'expires_at', 'deactivated_at', 'deactivation_reason', 'created_at', 'updated_at', 'organisation_key', 'instance_type'], 'other'),
-                ...array_fill_keys(['user_id', 'owner_principal_id', 'name', 'created_by', 'metadata'], 'personal'),
+                ...array_fill_keys(['type', 'organisation_id', 'expires_at', 'deactivated_at', 'deactivation_reason', 'created_at', 'updated_at', 'organisation_key', 'source_connection_key', 'instance_type'], 'other'),
+                ...array_fill_keys(['user_id', 'owner_principal_id', 'name', 'created_by', 'source', 'source_connection_public_id', 'external_id', 'metadata'], 'personal'),
                 'id' => 'retained',
             ],
-            'user_groups' => array_fill_keys(['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'created_at', 'updated_at', 'deleted_at', 'organisation_key'], 'other'),
+            'user_groups' => array_fill_keys(['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'created_at', 'updated_at', 'deleted_at', 'organisation_key', 'source_connection_key', 'deletion_key'], 'other'),
             'user_group_user' => [
-                ...array_fill_keys(['user_group_id', 'expires_at', 'created_at', 'updated_at'], 'other'),
-                'user_id' => 'personal',
+                ...array_fill_keys(['user_group_id', 'starts_at', 'expires_at', 'source', 'created_at', 'updated_at'], 'other'),
+                ...array_fill_keys(['user_id', 'granted_by'], 'personal'),
             ],
             'user_group_role' => array_fill_keys(['user_group_id', 'role_id', 'created_at', 'updated_at'], 'other'),
+            'access_locks' => array_fill_keys(['name', 'version'], 'other'),
             'roles' => array_fill_keys(['id', 'organisation_id', 'name', 'guard_name', 'created_at', 'updated_at'], 'other'),
             'permissions' => array_fill_keys(['id', 'name', 'guard_name', 'created_at', 'updated_at'], 'other'),
             'role_has_permissions' => array_fill_keys(['role_id', 'permission_id'], 'other'),
@@ -96,6 +97,9 @@ return new class implements ErasureFixture
             'organisation_id' => $organisationId,
             'created_by' => $person->userId,
             'name' => $person->identifiers[0],
+            'source' => 'scim',
+            'source_connection_public_id' => (string) Str::uuid(),
+            'external_id' => $person->identifiers[0],
             'metadata' => json_encode(['notes' => $person->identifiers[1]], JSON_THROW_ON_ERROR),
         ]);
         DB::table('principals')->insert([
@@ -105,6 +109,9 @@ return new class implements ErasureFixture
             'owner_principal_id' => $principalId,
             'created_by' => $person->userId,
             'name' => $person->identifiers[2],
+            'source' => 'scim',
+            'source_connection_public_id' => (string) Str::uuid(),
+            'external_id' => $person->identifiers[2],
             'metadata' => json_encode(['notes' => $person->otherPersonalValues[1]], JSON_THROW_ON_ERROR),
         ]);
 
@@ -113,7 +120,7 @@ return new class implements ErasureFixture
             'name' => 'Members '.Str::uuid(),
             'organisation_id' => $organisationId,
         ]);
-        DB::table('user_group_user')->insert(['user_group_id' => $groupId, 'user_id' => $person->userId]);
+        DB::table('user_group_user')->insert(['user_group_id' => $groupId, 'user_id' => $person->userId, 'starts_at' => now('UTC')->addDay(), 'granted_by' => $person->userId]);
 
         $roleId = DB::table('roles')->insertGetId(['organisation_id' => $organisationId, 'name' => 'Member '.Str::uuid(), 'guard_name' => 'web']);
         $permissionId = DB::table('permissions')->insertGetId(['name' => (string) Str::uuid(), 'guard_name' => 'web']);

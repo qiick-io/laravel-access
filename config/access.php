@@ -5,11 +5,11 @@ use Qiick\Access\Principals\Principal;
 
 /*
  * Package defaults for qiick/laravel-access. Products publish this file and bind
- * the required contracts (RoleCatalog, TwoFactorPolicy, TwoFactorResponder,
- * AuthorizationResponder). See docs/reference-contracts.md.
+ * the required contracts (RoleCatalogContract, TwoFactorPolicyContract, TwoFactorResponderContract,
+ * AuthorizationResponderContract). See docs/reference-contracts.md.
  *
  * Spatie's `permission.register_permission_check_method` must be false; the
- * package provider fails at boot otherwise (design R4 / AC1).
+ * package provider fails at boot otherwise.
  */
 
 return [
@@ -20,16 +20,13 @@ return [
     |--------------------------------------------------------------------------
     |
     | Guard names that mark the current actor as an API actor when that guard
-    | is the default. Either this signal or a bound ActorContext of kind
-    | ApiKey / OAuthGrant / PublicApi wins (design §3.3). Leave empty when the
+    | is the default. Either this signal or a bound ActorContextData of kind
+    | ApiKey / OAuthGrant / PublicApi wins. Leave empty when the
     | product never calls Auth::shouldUse() for keys (externa REST).
     |
     */
 
-    'api_guards' => array_values(array_filter(array_map(
-        static fn (string $guard): string => trim($guard),
-        explode(',', (string) env('ACCESS_API_GUARDS', '')),
-    ), static fn (string $guard): bool => $guard !== '')),
+    'api_guards' => [],
 
     /*
     |--------------------------------------------------------------------------
@@ -39,16 +36,12 @@ return [
     | Guard names of interactive web sessions. Every guard in auth.guards must
     | be listed here or in api_guards, or boot fails: a token guard classified
     | as neither would otherwise take the web path and reach the super-admin
-    | grant. EnsureUserHasPermission denies users of any other guard. Add a
-    | product's own session guard here (for example Filament's panel guard),
-    | comma-separated in ACCESS_WEB_GUARDS.
+    | grant. EnsureUserHasPermissionMiddleware denies users of any other guard. Add a
+    | product's own session guard here (for example Filament's panel guard).
     |
     */
 
-    'web_guards' => array_values(array_filter(array_map(
-        static fn (string $guard): string => trim($guard),
-        explode(',', (string) env('ACCESS_WEB_GUARDS', 'web')),
-    ), static fn (string $guard): bool => $guard !== '')),
+    'web_guards' => ['web'],
 
     /*
     |--------------------------------------------------------------------------
@@ -76,24 +69,42 @@ return [
     |
     */
 
-    'permission_enum' => env('ACCESS_PERMISSION_ENUM'),
+    'permission_enum' => null,
 
     /*
     |--------------------------------------------------------------------------
     | Package migrations
     |--------------------------------------------------------------------------
     |
-    | Each switch loads one set of package migrations (default true):
+    | Each switch loads one set of package migrations (default true).
+    | Publication preserves the migration names in Laravel's history. Turn
+    | off a loader when the product owns that schema. Turning
+    | `principals` off also turns off the guard
+    | that refuses to delete a user who still holds principals: keep it on
+    | unless the app owns that table and guards deletion itself.
     | - groups: the fixed group tables (user_groups / user_group_user /
     |   user_group_role). externa 1.x sets it to false and adopts the same
-    |   table shape through its own additive migration (Q5);
-    | - principals: the principals table (design §15).
+    |   table shape through its own additive migration;
+    | - principals: the principals table. Off also turns off the guard that
+    |   refuses to delete a user who still holds principals;
+    | - locks: the access_locks table, the mutex every super-admin write
+    |   takes. SuperAdminGuard and ExclusiveSuperAdmin::write() need it on the
+    |   users' connection: an app that turns this off creates it itself.
     |
     */
 
     'migrations' => [
         'groups' => true,
         'principals' => true,
+        'locks' => true,
+    ],
+
+    // Product resource types always enforce their perimeter after activation.
+    'resource_grants' => [
+        'enabled' => false,
+        'migrations' => true,
+        'prune_days' => 365,
+        'schedule' => true,
     ],
 
     /*
@@ -106,8 +117,8 @@ return [
     |   own (and any instance types).
     |
     | organisation_required and instance_types are read when the principals
-    | migration runs; changing them later changes nothing in the database
-    | (design §15.3).
+    | migration runs; changing them later changes nothing in the database.
+    |
     | - organisation_required: true in products with organisations. Adds a
     |   CHECK: every principal needs an organisation, except the
     |   instance_types, which must have none (and no user where the engine
@@ -119,7 +130,7 @@ return [
 
     'principals' => [
         'model' => Principal::class,
-        'types' => ['user', 'service', 'agent'],
+        'types' => ['user', 'service', 'agent', 'ceiling'],
         'organisation_required' => false,
         'instance_types' => [],
     ],
@@ -156,8 +167,8 @@ return [
     | Two-factor exemption routes
     |--------------------------------------------------------------------------
     |
-    | Named routes skipped by EnsureTwoFactorIsEnabled. This is the only grace
-    | (design R9). Products may append; they should not remove the defaults
+    | Named routes skipped by EnsureTwoFactorIsEnabledMiddleware. This is the only grace.
+    | Products may append; they should not remove the defaults
     | without a dated decision.
     |
     */
@@ -174,23 +185,32 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Legacy Gate::before and shadow mode (externa only, removed in v2)
+    | Passwords (NIST SP 800-63B-4)
     |--------------------------------------------------------------------------
     |
-    | Design §9.2 step 6 / §9.4. use_package_gate = false lets the product's
-    | bound Qiick\Access\Contracts\LegacyGateBefore decide instead of
-    | GateBefore; gate_shadow = true runs the other callback too and logs each
-    | disagreement (ability, actor kind, credential UUID, argument types; no
-    | secrets) on gate_shadow_log_channel (null: the default channel). Both
-    | switches must be real booleans: "true" / "false" in .env are, "1" / "0"
-    | are strings and fail at boot. Other products leave the defaults.
+    | The rule the package registers as Password::defaults(). policy is
+    | strong (15 characters, the default), medium (12) or weak (8, only with
+    | MFA enforced). No composition rules; the local blocklist always applies.
+    | breach_check turns on the Have I Been Pwned k-anonymity range check: the
+    | first five characters of the SHA-1 hash leave the server. mfa_required
+    | declares that every password sign-in also needs a second factor, which
+    | medium and weak require; boot fails without it. No env var: a product
+    | with an administrator setting maps it through PasswordPolicyService::rule()
+    | (see README).
+    |
+    | context_words are the product's own words a password may not be built
+    | from (NIST SP 800-63B-4 context-specific words), next to app.name and
+    | the account's email local part, name and username. Matching ignores
+    | case, separators, inserted digits and common letter substitutions;
+    | words under four letters are skipped. The product sets the list here.
     |
     */
 
-    'use_package_gate' => env('ACCESS_USE_PACKAGE_GATE', true),
-
-    'gate_shadow' => env('ACCESS_GATE_SHADOW', false),
-
-    'gate_shadow_log_channel' => env('ACCESS_GATE_SHADOW_LOG_CHANNEL'),
+    'passwords' => [
+        'policy' => 'strong',
+        'breach_check' => false,
+        'mfa_required' => false,
+        'context_words' => ['qiick'],
+    ],
 
 ];

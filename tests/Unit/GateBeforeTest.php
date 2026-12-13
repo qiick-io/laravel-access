@@ -3,11 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\GateBefore;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
@@ -15,22 +15,22 @@ use Qiick\Access\Tests\Support\PermissionedFakeUser;
 use Spatie\Permission\PermissionRegistrar;
 
 beforeEach(function (): void {
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn(null);
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->teams = false;
 
-    $this->app->instance(RoleCatalog::class, $roleCatalog);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
-    $this->app->instance(TeamContext::class, $teamContext);
+    $this->app->instance(RoleCatalogContract::class, $roleCatalog);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
+    $this->app->instance(TeamContextContract::class, $teamContext);
     $this->app->instance(PermissionRegistrar::class, $registrar);
     $this->app->forgetScopedInstances();
 });
@@ -41,7 +41,7 @@ it('abstains when the Gate user is null', function (): void {
 
 it('abstains unconditionally for API actors even when they are super-admin (AC2)', function (): void {
     $user = new PermissionedFakeUser(1, ['super-admin']);
-    AccessContext::enter(new ActorContext(ActorKind::ApiKey, $user, 'cred-1'));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, $user, 'cred-1'));
 
     $gateBefore = new GateBefore;
 
@@ -51,7 +51,7 @@ it('abstains unconditionally for API actors even when they are super-admin (AC2)
 
 it('grants when a web actor is super-admin and no Policy argument is present', function (): void {
     $user = new PermissionedFakeUser(1, ['super-admin']);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $user));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
 
     $gateBefore = new GateBefore;
 
@@ -60,7 +60,7 @@ it('grants when a web actor is super-admin and no Policy argument is present', f
 
 it('abstains for Policy-backed abilities so super-admin cannot pre-empt (AC3)', function (): void {
     $user = new PermissionedFakeUser(1, ['super-admin']);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $user));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
 
     $gate = Mockery::mock(Gate::class);
     $gate->shouldReceive('getPolicyFor')->once()->with('App\\Models\\Post')->andReturn(new stdClass);
@@ -73,7 +73,7 @@ it('abstains for Policy-backed abilities so super-admin cannot pre-empt (AC3)', 
 
 it('grants a bare permission ability through the resolver for web actors', function (): void {
     $user = new PermissionedFakeUser(1, ['member'], [FakePermissionEnum::CanShowUsers->value]);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $user));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
 
     $gateBefore = new GateBefore;
 
@@ -82,7 +82,7 @@ it('grants a bare permission ability through the resolver for web actors', funct
 
 it('never returns false', function (): void {
     $user = new PermissionedFakeUser(1, ['member'], []);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $user));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
 
     $gateBefore = new GateBefore;
 
@@ -91,7 +91,7 @@ it('never returns false', function (): void {
 
 it('does not grant a permission when arguments are present even without a Policy', function (): void {
     $user = new PermissionedFakeUser(1, ['member'], [FakePermissionEnum::CanShowUsers->value]);
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $user));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $user));
 
     $gate = Mockery::mock(Gate::class);
     $gate->shouldReceive('getPolicyFor')->once()->with('not-a-model')->andReturn(null);

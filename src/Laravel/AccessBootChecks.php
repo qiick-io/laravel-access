@@ -9,21 +9,21 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ConfigurationUrlParser;
 use InvalidArgumentException;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\LegacyGateBefore;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
+use Qiick\Access\Enums\PasswordPolicyEnum;
 use Qiick\Access\Principals\Principal;
 use RuntimeException;
 use Stringable;
 
 /**
- * Fail-closed boot assertions for the package (AC12, R4, A1). Extracted from
+ * Fail-closed boot assertions for the package (AC12). Extracted from
  * AccessServiceProvider so mutation targets cover the checks without mutating
- * the whole provider (design §11 / N4).
+ * the whole provider.
  *
  * @internal
  */
@@ -44,7 +44,7 @@ final class AccessBootChecks
         $this->assertSpatiePermissionCheckMethodDisabled($config);
         $this->assertSpatieEventsEnabled($config);
         $this->assertEveryGuardClassified($config);
-        $this->assertGateSelection($config);
+        $this->assertNoLegacyGateSwitches($config);
         $this->assertConnectionNamesMatchTheirKeys($config);
     }
 
@@ -55,7 +55,7 @@ final class AccessBootChecks
      * fails closed), so the misconfiguration is refused at boot instead of
      * silently emptying every group (issue #27). A member model that is not
      * an Eloquent model gets no group roles either and has no connection to
-     * compare, and a product that binds its own GroupRoleSource keeps its
+     * compare, and a product that binds its own GroupRoleSourceContract keeps its
      * own membership store, so neither is checked.
      *
      * It builds the member model, whose boot hooks may need services the
@@ -73,9 +73,9 @@ final class AccessBootChecks
             return;
         }
 
-        // The alias stays only while nothing rebinds GroupRoleSource; a
+        // The alias stays only while nothing rebinds GroupRoleSourceContract; a
         // product factory is never built here (it may need a request).
-        if (! $this->app->isAlias(GroupRoleSource::class) || $this->app->getAlias(GroupRoleSource::class) !== EloquentGroupRoleSource::class) {
+        if (! $this->app->isAlias(GroupRoleSourceContract::class) || $this->app->getAlias(GroupRoleSourceContract::class) !== EloquentGroupRoleSource::class) {
             return;
         }
 
@@ -112,7 +112,36 @@ final class AccessBootChecks
      */
     public function assertConfigValues(ConfigRepository $config): void
     {
-        foreach (['api_guards', 'web_guards', 'two_factor.exempt_route_names', 'principals.types'] as $key) {
+        $this->assertStringListSettings($config);
+        $this->assertBooleanSettings($config);
+        $this->assertOptionalStringSettings($config);
+        $this->assertClassSettings($config);
+        $this->assertPasswordPolicy($config);
+    }
+
+    /**
+     * An unknown policy would otherwise reach the first password form as a
+     * ValueError, and a short one without MFA breaks NIST SP 800-63B-4.
+     *
+     * @throws RuntimeException when the policy is unknown, or below strong without access.passwords.mfa_required
+     */
+    private function assertPasswordPolicy(ConfigRepository $config): void
+    {
+        $policy = $config->get('access.passwords.policy');
+        $policy = PasswordPolicyEnum::tryFrom(is_string($policy) ? $policy : get_debug_type($policy))
+            ?? throw new RuntimeException('access.passwords.policy must be strong, medium or weak.');
+
+        if ($policy !== PasswordPolicyEnum::Strong && $config->get('access.passwords.mfa_required') !== true) {
+            throw new RuntimeException("access.passwords.policy {$policy->value} needs access.passwords.mfa_required true: below 15 characters a password must never be the only factor.");
+        }
+    }
+
+    /**
+     * @throws RuntimeException when a guard, route or type list is not a list of strings
+     */
+    private function assertStringListSettings(ConfigRepository $config): void
+    {
+        foreach (['api_guards', 'web_guards', 'two_factor.exempt_route_names', 'principals.types', 'passwords.context_words'] as $key) {
             $value = $config->get("access.{$key}");
             $isListOfStrings = is_array($value) && array_is_list($value)
                 && array_filter($value, is_string(...)) === $value;
@@ -125,13 +154,34 @@ final class AccessBootChecks
                 throw new RuntimeException("access.{$key} must be a list of strings.");
             }
         }
+    }
 
-        foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'principals.organisation_required'] as $key) {
+    /**
+     * A string such as "1" would read as true and switch a feature without a word.
+     *
+     * @throws RuntimeException when a switch is not a boolean
+     */
+    private function assertBooleanSettings(ConfigRepository $config): void
+    {
+        foreach (['trust_api_guard_in_console', 'migrations.groups', 'migrations.principals', 'migrations.locks', 'principals.organisation_required',
+            'resource_grants.enabled', 'resource_grants.migrations', 'resource_grants.schedule', 'passwords.breach_check', 'passwords.mfa_required'] as $key) {
             if (! is_bool($config->get("access.{$key}"))) {
                 throw new RuntimeException("access.{$key} must be a boolean.");
             }
         }
 
+        $retention = $config->get('access.resource_grants.prune_days');
+
+        if (! is_int($retention) || $retention < 365) {
+            throw new RuntimeException('access.resource_grants.prune_days must be an integer of at least 365.');
+        }
+    }
+
+    /**
+     * @throws RuntimeException when a table, model or channel name is set but empty or not a string
+     */
+    private function assertOptionalStringSettings(ConfigRepository $config): void
+    {
         // A non-Eloquent member class is allowed (it gets no group roles); a
         // name that is no class would silently empty every group.
         $memberModel = $config->get('access.group_member_model');
@@ -140,14 +190,23 @@ final class AccessBootChecks
             throw new RuntimeException("access.group_member_model must be null or an existing class, got [{$memberModel}].");
         }
 
-        foreach (['users_table', 'group_member_model', 'gate_shadow_log_channel'] as $key) {
+        foreach (['users_table', 'group_member_model'] as $key) {
             $value = $config->get("access.{$key}");
 
             if ($value !== null && (! is_string($value) || $value === '')) {
                 throw new RuntimeException("access.{$key} must be null or a non-empty string.");
             }
         }
+    }
 
+    /**
+     * The instance types, the permission enum and the principal model.
+     *
+     * @throws RuntimeException when one of them names no usable class
+     * @throws InvalidArgumentException from the instance type and permission enum rules the migration and the vocabulary apply
+     */
+    private function assertClassSettings(ConfigRepository $config): void
+    {
         // The same rules the principals migration applies, before a migration needs them.
         MigrationSettings::instanceTypes();
 
@@ -188,27 +247,22 @@ final class AccessBootChecks
     }
 
     /**
-     * The design §9 compatibility switches must be real booleans, as for
-     * register_permission_check_method: an env string such as "false" would
-     * otherwise read as a different gate than the one the product meant. The
-     * legacy callback must be bound whenever it decides or is shadowed.
+     * The externa compatibility switches (access.use_package_gate,
+     * access.gate_shadow) were removed in 1.0: GateBefore always decides. A
+     * published config that still asks for the legacy gate would silently
+     * get the package gate instead, so boot fails; one that keeps the old
+     * defaults changes nothing and passes.
      *
-     * @throws RuntimeException naming the non-boolean switch or the missing binding
+     * @throws RuntimeException when a removed switch asks for the legacy gate
      */
-    public function assertGateSelection(ConfigRepository $config): void
+    public function assertNoLegacyGateSwitches(ConfigRepository $config): void
     {
         foreach (['access.use_package_gate' => true, 'access.gate_shadow' => false] as $key => $default) {
-            if (! is_bool($config->get($key, $default))) {
-                throw new RuntimeException("{$key} must be a boolean (design §9).");
+            $value = $config->get($key);
+
+            if ($value !== null && $value !== $default) {
+                throw new RuntimeException("{$key} was removed in 1.0: GateBefore always decides. Delete it from config/access.php; see UPGRADING.md.");
             }
-        }
-
-        $isLegacyGateUsed = $config->get('access.use_package_gate', true) === false || $config->get('access.gate_shadow', false) === true;
-
-        if ($isLegacyGateUsed && ! $this->app->bound(LegacyGateBefore::class)) {
-            throw new RuntimeException(
-                'access.use_package_gate = false or access.gate_shadow = true requires ['.LegacyGateBefore::class.'] to be bound before boot.',
-            );
         }
     }
 
@@ -354,11 +408,11 @@ final class AccessBootChecks
     public function assertRequiredBindings(): void
     {
         $required = [
-            ActorResolver::class,
-            RoleCatalog::class,
-            TwoFactorPolicy::class,
-            TwoFactorResponder::class,
-            AuthorizationResponder::class,
+            ActorResolverContract::class,
+            RoleCatalogContract::class,
+            TwoFactorPolicyContract::class,
+            TwoFactorResponderContract::class,
+            AuthorizationResponderContract::class,
         ];
 
         foreach ($required as $abstract) {
@@ -374,7 +428,7 @@ final class AccessBootChecks
      * Only boolean false is accepted: Spatie registers its own Gate::before for
      * any truthy value (1, "1", "false", "yes"), and an unset key falls back to
      * Spatie's default of true. Its callback would grant the Gate user's
-     * permissions to API actors, the gap GateBefore closes (R4 / AC1 / AC2).
+     * permissions to API actors, the gap GateBefore closes (AC1, AC2).
      *
      * @throws RuntimeException when the value is not exactly false
      */
@@ -387,7 +441,7 @@ final class AccessBootChecks
             $configuredType = get_debug_type($configuredValue);
 
             throw new RuntimeException(
-                "permission.register_permission_check_method must be boolean false, got {$configuredType}; GateBefore replaces Spatie's Gate::before (R4).",
+                "permission.register_permission_check_method must be boolean false, got {$configuredType}; GateBefore replaces Spatie's Gate::before.",
             );
         }
     }
@@ -395,7 +449,7 @@ final class AccessBootChecks
     /**
      * Every auth guard is either a web guard or an API guard. An unclassified
      * token guard would make its users look like web sessions, so API rules
-     * (no super-admin, scopes ∩ owner) would not apply to them (design §6).
+     * (no super-admin, scopes ∩ owner) would not apply to them.
      *
      * @throws RuntimeException naming the first unclassified guard
      */

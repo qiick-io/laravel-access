@@ -13,8 +13,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Arr;
 use LogicException;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 
 /**
@@ -36,7 +36,7 @@ final class ExclusiveSuperAdmin
 {
     public function __construct(
         private readonly EffectivePermissionResolver $resolver,
-        private readonly RoleCatalog $roleCatalog,
+        private readonly RoleCatalogContract $roleCatalog,
         private readonly ConfigRepository $config,
     ) {}
 
@@ -90,6 +90,7 @@ final class ExclusiveSuperAdmin
                 ->where($roleModel->qualifyColumn('name'), $superAdminName)
                 ->where('user_groups.is_instance', true)
                 ->whereNull('user_groups.deleted_at')
+                ->tap(EloquentGroupRoleSource::whereEffectiveMembership(...))
                 ->pluck('user_group_user.user_id')
                 ->all();
 
@@ -112,7 +113,7 @@ final class ExclusiveSuperAdmin
      */
     public function listsEveryHolder(): bool
     {
-        return Container::getInstance()->make(GroupRoleSource::class) instanceof EloquentGroupRoleSource;
+        return Container::getInstance()->make(GroupRoleSourceContract::class) instanceof EloquentGroupRoleSource;
     }
 
     /**
@@ -133,13 +134,16 @@ final class ExclusiveSuperAdmin
      * user's roles, or a group's roles or members (pass every member before
      * and after the change). One transaction on the users' connection, each
      * user row locked in key order; afterwards each user must hold
-     * super-admin alone or not at all, else everything rolls back.
+     * super-admin alone or not at all, else everything rolls back. Scheduled
+     * package group grants count as assignments for this check.
      *
      * Pass the acting user for a write someone asked for: a write that makes
      * a user an effective super-admin who was not one before (a promotion,
      * or a mixed holder cleaned up) is refused unless the actor may manage
-     * super-admins. Pass null only for trusted system writes (OIDC sync from
-     * the issuer's claims, the product's own commands).
+     * super-admins. The same authority is required when an affected user
+     * has a scheduled instance super-admin grant before or after the write.
+     * Pass null only for trusted system writes (OIDC sync from the issuer's
+     * claims, the product's own commands).
      *
      * @template TResult
      *
@@ -148,12 +152,12 @@ final class ExclusiveSuperAdmin
      * @return TResult
      *
      * @throws ExclusiveSuperAdminException after rolling the write back
-     * @throws LogicException when the users live on different connections or a user row is missing
+     * @throws LogicException when the users live on different connections or a user row is missing, or at READ UNCOMMITTED
+     * @throws \PDOException SQLSTATE 40001 when the transaction's snapshot predates another super-admin write
      *
-     * Open no other transaction around it, or only one whose first statement
-     * locked these users (SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()
-     * locks every active user first): an earlier plain read would fix an
-     * older snapshot on InnoDB.
+     * It takes SuperAdminMutex first, so inside another transaction whose
+     * snapshot predates another super-admin write it throws a serialization
+     * failure (SQLSTATE 40001) for that transaction's owner to retry.
      */
     public function write(Model|array $users, Closure $write, ?Authenticatable $actor = null): mixed
     {
@@ -161,11 +165,14 @@ final class ExclusiveSuperAdmin
         // A stable lock order, so two writes over the same users cannot deadlock.
         usort($users, fn (Model $first, Model $second): int => $first->getKey() <=> $second->getKey());
         $connection = $this->connectionOf($users);
+        SuperAdminMutex::assertCommittedIsolation($connection);
 
         try {
-            return $connection->transaction(function () use ($users, $write, $actor): mixed {
-                // Every lock first: on InnoDB the first plain read fixes the
-                // snapshot, so it must come after every user is locked.
+            return $connection->transaction(function () use ($connection, $users, $write, $actor): mixed {
+                // The mutex of every super-admin write first, then every user
+                // lock: on InnoDB the first plain read fixes the snapshot.
+                SuperAdminMutex::acquire($connection);
+
                 foreach ($users as $user) {
                     if ($user->newQueryWithoutScopes()->whereKey($user->getKey())->lockForUpdate()->first() === null) {
                         throw new LogicException('ExclusiveSuperAdmin::write() needs every user row to exist.');
@@ -178,6 +185,10 @@ final class ExclusiveSuperAdmin
                 $wasEffective = [];
 
                 foreach ($users as $index => $user) {
+                    if (! $actorMayManage && $this->resolver->hasScheduledSuperAdminRole($user)) {
+                        throw ExclusiveSuperAdminException::scheduledChangeBy($user);
+                    }
+
                     $this->resolver->forget($user);
                     $wasEffective[$index] = $this->resolver->isSuperAdmin($user);
                 }
@@ -189,7 +200,11 @@ final class ExclusiveSuperAdmin
                     // The write may have skipped Spatie's events (a raw pivot).
                     $this->resolver->forget($user);
 
-                    if (! $actorMayManage && ! $wasEffective[$index] && $this->resolver->isSuperAdmin($user)) {
+                    // Check pending first so a grant that starts between reads is still caught.
+                    if (! $actorMayManage
+                        && ($this->resolver->hasScheduledSuperAdminRole($user)
+                            || (! $wasEffective[$index] && $this->resolver->isSuperAdmin($user)))
+                    ) {
                         throw ExclusiveSuperAdminException::promotionBy($user);
                     }
                 }
@@ -227,12 +242,11 @@ final class ExclusiveSuperAdmin
     }
 
     /**
-     * @throws ExclusiveSuperAdminException when the user holds super-admin with another role
+     * @throws ExclusiveSuperAdminException when effective or scheduled assignments conflict
      */
     public function assertHeldAlone(Authenticatable $user): void
     {
-        // A fresh read: holdsMixedSuperAdmin() forgets the user and its loaded roles.
-        if ($this->resolver->holdsMixedSuperAdmin($user)) {
+        if ($this->resolver->hasConflictingSuperAdminAssignments($user)) {
             throw ExclusiveSuperAdminException::forUser($user);
         }
     }

@@ -10,30 +10,40 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Hashing\HashManager;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
-use Qiick\Access\Console\CheckAccessCommand;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\ActorResolver;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Illuminate\Validation\Rules\Password;
+use Qiick\Access\Console\Commands\CheckAccessCommand;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\ActorResolverContract;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
+use Qiick\Access\Contracts\PrincipalNarrowingContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
-use Qiick\Access\Http\EnsureTwoFactorIsEnabled;
+use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
+use Qiick\Access\Passwords\Argon2IdHasher;
+use Qiick\Access\Passwords\LegacyPasswordRehashService;
+use Qiick\Access\Passwords\PasswordPolicyService;
+use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
-use Qiick\Access\Principals\PrincipalDirectory;
+use Qiick\Access\Principals\NoPrincipalNarrowingService;
 use Qiick\Access\Principals\UserDeletionGuard;
+use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use RuntimeException;
 use Spatie\Permission\Events\PermissionAttachedEvent;
@@ -47,14 +57,14 @@ use Spatie\Permission\PermissionRegistrar;
  * `extra.laravel.providers` in composer.json.
  *
  * Boots Gate::before via GateBefore, scoped EffectivePermissionResolver,
- * required-binding checks (AC12), and refuses
- * permission.register_permission_check_method !== false (R4) and
- * permission.events_enabled !== true (A1). Also merges
+ * required-binding checks, and refuses
+ * permission.register_permission_check_method !== false and
+ * permission.events_enabled !== true. Also merges
  * config, binds AccessContext / ContainerActorResolver, stamps API actors onto
  * queued jobs, clears context and resolver caches on Octane / request / job
  * boundaries, isolates Spatie team ids via SpatieTeamQueueBoundary, and loads
- * package group and principal migrations per access.migrations.groups /
- * access.migrations.principals.
+ * package group, principal and lock migrations per access.migrations.groups /
+ * access.migrations.principals / access.migrations.locks.
  *
  * @api
  */
@@ -64,22 +74,45 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $this->mergeConfigDefaults();
 
+        $this->registerActorContext();
+        $this->registerTeamsAndGroups();
+        $this->registerPermissions();
+        $this->registerPrincipals();
+        $this->registerGuards();
+        $this->registerPasswords();
+
+        if ($this->app->make(ConfigRepository::class)->get('access.resource_grants.enabled') === true) {
+            $this->app->register(ResourceAccessServiceProvider::class);
+        }
+    }
+
+    /**
+     * Who is acting: the per-request actor context, its queue stamping and the resolver.
+     */
+    private function registerActorContext(): void
+    {
         $this->app->scoped(AccessContext::class, AccessContext::class);
         $this->app->singleton(ActorPayloadStamper::class, ActorPayloadStamper::class);
         // Scoped so concurrent Octane requests do not share the sync save stack.
         $this->app->scoped(SpatieTeamQueueBoundary::class, SpatieTeamQueueBoundary::class);
 
-        $this->app->scoped(ActorResolver::class, function (Application $app): ActorResolver {
+        $this->app->scoped(ActorResolverContract::class, function (Application $app): ActorResolverContract {
             return new ContainerActorResolver(
                 $app->make(ConfigRepository::class),
                 $app->make(AuthFactory::class),
                 $app,
             );
         });
+    }
 
-        $this->app->singleton(TeamContext::class, NoTeamContext::class);
+    /**
+     * The team context and the group roles read inside it.
+     */
+    private function registerTeamsAndGroups(): void
+    {
+        $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
 
-        // Products enabling teams bind TeamContext to SpatieTeamContext; this
+        // Products enabling teams bind TeamContextContract to SpatieTeamContext; this
         // binding is what wires the resolver flush into switchTo() (C29).
         $this->app->bind(SpatieTeamContext::class, function (Application $app): SpatieTeamContext {
             return new SpatieTeamContext(
@@ -93,25 +126,31 @@ final class AccessServiceProvider extends ServiceProvider
             );
         });
 
-        // Scoped: it holds the TeamContext, which a product may bind scoped (#66).
+        // Scoped: it holds the TeamContextContract, which a product may bind scoped (#66).
         // An alias, so the boot checks can tell the package default from a
         // product binding without building the product's (binding drops it).
         $this->app->scoped(EloquentGroupRoleSource::class, function (Application $app): EloquentGroupRoleSource {
             return new EloquentGroupRoleSource(
                 $app->make(DatabaseManager::class),
-                $app->make(TeamContext::class),
+                $app->make(TeamContextContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
-        $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSource::class);
+        $this->app->alias(EloquentGroupRoleSource::class, GroupRoleSourceContract::class);
+    }
 
-        $this->app->singleton(PermissionVocabulary::class, function (Application $app): PermissionVocabulary {
+    /**
+     * The permission vocabulary, the effective-permission resolver and the Gate hook.
+     */
+    private function registerPermissions(): void
+    {
+        $this->app->singleton(PermissionVocabularyContract::class, function (Application $app): PermissionVocabularyContract {
             $config = $app->make(ConfigRepository::class);
             $enumClass = $config->get('access.permission_enum');
 
             if (! is_string($enumClass) || $enumClass === '') {
                 throw new RuntimeException(
-                    'Set access.permission_enum to your PermissionEnum class, or bind PermissionVocabulary yourself.',
+                    'Set access.permission_enum to your PermissionEnum class, or bind PermissionVocabularyContract yourself.',
                 );
             }
 
@@ -120,22 +159,30 @@ final class AccessServiceProvider extends ServiceProvider
 
         $this->app->scoped(EffectivePermissionResolver::class, function (Application $app): EffectivePermissionResolver {
             return new EffectivePermissionResolver(
-                $app->make(RoleCatalog::class),
-                $app->make(GroupRoleSource::class),
-                $app->make(PermissionVocabulary::class),
-                $app->make(TeamContext::class),
+                $app->make(RoleCatalogContract::class),
+                $app->make(GroupRoleSourceContract::class),
+                $app->make(PermissionVocabularyContract::class),
+                $app->make(TeamContextContract::class),
                 $app->make(PermissionRegistrar::class),
             );
         });
 
         // Singleton is safe: GateBefore resolves scoped deps from the container
-        // on each invoke (B1). Closing over concrete scoped instances at boot
+        // on each invoke. Closing over concrete scoped instances at boot
         // would pin a warm resolver across requests.
         $this->app->singleton(GateBefore::class, function (Application $app): GateBefore {
             return new GateBefore;
         });
+    }
 
-        $this->app->singleton(PrincipalDirectory::class, function (Application $app): PrincipalDirectory {
+    /**
+     * The principal directory and the boot checks.
+     */
+    private function registerPrincipals(): void
+    {
+        $this->app->bindIf(PrincipalNarrowingContract::class, NoPrincipalNarrowingService::class);
+
+        $this->app->singleton(PrincipalDirectoryContract::class, function (Application $app): PrincipalDirectoryContract {
             return new EloquentPrincipalDirectory(
                 $app->make(DatabaseManager::class),
                 $app->make('events'),
@@ -146,26 +193,67 @@ final class AccessServiceProvider extends ServiceProvider
         $this->app->singleton(AccessBootChecks::class, function (Application $app): AccessBootChecks {
             return new AccessBootChecks($app);
         });
+    }
 
-        // Scoped: it holds the scoped ActorResolver and the product's policy (#66).
-        $this->app->scoped(EnsureTwoFactorIsEnabled::class, function (Application $app): EnsureTwoFactorIsEnabled {
-            return new EnsureTwoFactorIsEnabled(
-                $app->make(ActorResolver::class),
-                $app->make(TwoFactorPolicy::class),
-                $app->make(TwoFactorResponder::class),
+    /**
+     * The two-factor middleware and the super-admin guard.
+     */
+    private function registerGuards(): void
+    {
+        // Scoped: it holds the scoped ActorResolverContract and the product's policy (#66).
+        $this->app->scoped(EnsureTwoFactorIsEnabledMiddleware::class, function (Application $app): EnsureTwoFactorIsEnabledMiddleware {
+            return new EnsureTwoFactorIsEnabledMiddleware(
+                $app->make(ActorResolverContract::class),
+                $app->make(TwoFactorPolicyContract::class),
+                $app->make(TwoFactorResponderContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
 
-        // ActiveUsers is product-bound; resolving SuperAdminGuard fails closed until then.
+        // ActiveUsersContract is product-bound; resolving SuperAdminGuard fails closed until then.
         // Scoped like the resolver it holds: a singleton would keep the first
         // scope's resolver and its cached verdicts in a long-lived worker (#66).
         $this->app->scoped(SuperAdminGuard::class, function (Application $app): SuperAdminGuard {
             return new SuperAdminGuard(
                 $app->make(EffectivePermissionResolver::class),
-                $app->make(ActiveUsers::class),
-                $app->make(DatabaseManager::class),
+                $app->make(ActiveUsersContract::class),
             );
+        });
+    }
+
+    /**
+     * The fleet password policy and Argon2id hashing (NIST SP 800-63B-4, decided
+     * fleet-wide). Hashing is the fleet's choice, not a product setting, so the
+     * driver is set here; Laravel's `hashing.argon` costs apply. The package's
+     * argon2id driver also verifies legacy bcrypt hashes, which the next sign-in
+     * rehashes (`hashing.rehash_on_login`).
+     */
+    private function registerPasswords(): void
+    {
+        $this->app->scoped(LegacyPasswordRehashService::class);
+        $this->app->singleton(CommonPasswordRule::class);
+        $config = $this->app->make(ConfigRepository::class);
+        $config->set('hashing.driver', 'argon2id');
+        // A partly published hashing.argon would fall back to ArgonHasher's bare
+        // defaults (1 MiB); Laravel's shipped costs (64 MiB, 1 thread, 4 passes)
+        // fill the missing keys.
+        $argon = $config->get('hashing.argon');
+        $config->set('hashing.argon', ['memory' => 65536, 'threads' => 1, 'time' => 4, ...(is_array($argon) ? $argon : [])]);
+
+        $this->callAfterResolving('hash', function (HashManager $hash): void {
+            $hash->extend('argon2id', function (Application $app): Argon2IdHasher {
+                $options = $app->make(ConfigRepository::class)->get('hashing.argon');
+
+                return new Argon2IdHasher(is_array($options) ? $options : []);
+            });
+            // A provider that resolved a driver before this one would keep
+            // Laravel's own; drop it, and the Hasher contract singleton built on it.
+            $hash->forgetDrivers();
+            $this->app->forgetInstance('hash.driver');
+        });
+
+        $this->app->extend(UncompromisedVerifier::class, static function (mixed $verifier, Application $app): PwnedPasswordVerifierService {
+            return $app->make(PwnedPasswordVerifierService::class);
         });
     }
 
@@ -173,12 +261,17 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $config = $this->app->make(ConfigRepository::class);
 
+        $this->loadTranslationsFrom(__DIR__.'/../../lang', 'access');
+        // Packages boot before the product's providers, so a product's own
+        // Password::defaults() call replaces this one.
+        Password::defaults(static fn (): Password => Container::getInstance()->make(PasswordPolicyService::class)->rule());
+
         $this->app->make(AccessBootChecks::class)->assert();
         $this->app->booted(function (): void {
             $this->app->make(AccessBootChecks::class)->assertGroupMemberModelOnTheGroupConnection($this->app->make(ConfigRepository::class));
         });
 
-        foreach (['groups', 'principals'] as $migrationSet) {
+        foreach (['groups', 'principals', 'locks'] as $migrationSet) {
             if ($config->get("access.migrations.{$migrationSet}", true) === true) {
                 $this->loadMigrationsFrom(__DIR__."/../../database/migrations/{$migrationSet}");
             }
@@ -188,6 +281,13 @@ final class AccessServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../../config/access.php' => config_path('access.php'),
             ], 'access-config');
+
+            // Migration basenames identify applied migrations and order their dependencies.
+            $this->publishes([
+                __DIR__.'/../../database/migrations/groups' => database_path('migrations'),
+                __DIR__.'/../../database/migrations/principals' => database_path('migrations'),
+                __DIR__.'/../../database/migrations/locks' => database_path('migrations'),
+            ], 'access-migrations');
 
             $this->commands([CheckAccessCommand::class]);
         }
@@ -205,10 +305,10 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerReservedRoleNameGuard();
 
         // SQLite drops a table's triggers whenever a migration rebuilds it, so
-        // the package rules are restored after every migrate run (review R3).
-        // A dry run (--pretend) must not execute DDL (review N20). Only the
+        // the package rules are restored after every migrate run.
+        // A dry run (--pretend) must not execute DDL. Only the
         // default connection is restored, which is the migrated one under
-        // `migrate --database` (review N21).
+        // `migrate --database`.
         Event::listen(MigrationsEnded::class, static function (MigrationsEnded $event): void {
             if (($event->options['pretend'] ?? false) !== true) {
                 AccessSchema::ensureConstraints();
@@ -239,10 +339,10 @@ final class AccessServiceProvider extends ServiceProvider
 
     private function registerGateBefore(): void
     {
-        // Exactly one callback (AC1). With the default switches it is the
+        // Exactly one callback. With the default switches it is the
         // first-class callable of GateBefore, so getClosureThis() still
-        // identifies it; see GateBeforeSelector for the externa switches (§9).
-        $this->app->make(Gate::class)->before($this->app->make(GateBeforeSelector::class)->callback());
+        // identifies it.
+        $this->app->make(Gate::class)->before($this->app->make(GateBefore::class)(...));
     }
 
     private function registerOctaneClears(): void
@@ -251,8 +351,10 @@ final class AccessServiceProvider extends ServiceProvider
 
         // String names only — no Illuminate\Foundation imports in src/ (Arch).
         $octaneNamespace = 'Laravel\\Octane\\Events\\';
+
         foreach (['RequestReceived', 'RequestTerminated', 'TaskTerminated', 'TickTerminated'] as $shortName) {
             $event = $octaneNamespace.$shortName;
+
             if ($this->eventClassExists($event)) {
                 $events->listen($event, function (): void {
                     AccessContext::clear();
@@ -267,7 +369,7 @@ final class AccessServiceProvider extends ServiceProvider
         // String name — avoid importing Illuminate\Foundation\Http\Events\RequestHandled.
         // Flush the resolver immediately; clear AccessContext on terminate so
         // terminating/defer callbacks and nested app()->handle() sub-requests
-        // still see the actor (design §3.3 + actor-runtime invariant).
+        // still see the actor.
         $events = $this->app->make('events');
         $events->listen('Illuminate\\Foundation\\Http\\Events\\RequestHandled', function (): void {
             $this->flushResolver();
@@ -309,6 +411,7 @@ final class AccessServiceProvider extends ServiceProvider
     {
         $forget = function (object $event): void {
             $model = $event->model ?? null;
+
             if ($model instanceof Authenticatable) {
                 Container::getInstance()->make(EffectivePermissionResolver::class)->forget($model);
             }

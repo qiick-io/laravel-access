@@ -1,10 +1,11 @@
 {
-    "$comment": "qiick standards pack: https://github.com/qiick-io/app-ui/tree/v0.15.0/standards. Sync: node <app-ui>/scripts/sync-standards.mjs --target .",
-    "ref": "v0.15.0",
+    "$comment": "qiick standards pack: https://github.com/qiick-io/app-ui/tree/7b508f81e9c12b4b1156dc11901090b7703e8b0f/standards. Sync: node <app-ui>/scripts/sync-standards.mjs --target .",
+    "ref": "7b508f81e9c12b4b1156dc11901090b7703e8b0f",
     "php": true,
     "erasure": true,
     "requiredChecks": [
         "Databases (MariaDB 11.4)",
+        "Databases (MariaDB 10.11)",
         "Databases (MySQL 8.4)",
         "Databases (PostgreSQL 17)",
         "Erasure (E1–E14)",
@@ -15,5 +16,8 @@
         "pr-title / commitlint",
         "standards / standards"
     ],
-    "package": true
+    "package": true,
+    "conventions": {
+        "adopted": ["F36", "F41", "F43", "F44", "F45"]
+    }
 }

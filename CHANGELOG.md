@@ -8,6 +8,227 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-13
+
+### Upgrade notes
+
+- Read [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta) for the
+  config, API and schema changes from `0.1.0-beta.2` and `0.1.0-beta.3`.
+  The reset applies only to disposable beta databases.
+- The [public API](docs/public-api.md) and published migrations freeze at the
+  RC tag. Later schema changes use additive migrations with a tested,
+  data-preserving upgrade path from the previous release.
+
+### Added
+
+- Reusable test fakes for the role catalogue, authorization responder and
+  two-factor contracts under `Qiick\Access\Testing`.
+- One fleet password policy (NIST SP 800-63B-4): `PasswordPolicyService`
+  registers `Password::defaults()` with a 15-character minimum by default
+  (`PasswordPolicyEnum` strong 15, medium 12, weak 8), a 128-character
+  maximum, no composition rules, the shipped common-password blocklist and
+  an opt-in Have I Been Pwned range check (`access.passwords.breach_check`),
+  with messages and length guidance in en, de and it.
+- Argon2id password hashing: the provider sets `hashing.driver` to
+  `argon2id`, and legacy bcrypt hashes still verify, for passwords under 72
+  bytes without a NUL byte, and are rehashed on the next sign-in; legacy
+  passwords of 72 bytes or more are reset. `access:check` probes both hash writers
+  (the manager driver and the `Hasher` binding) with a hash round trip at the
+  OWASP cost baseline that the `hashed` cast must accept, and warns in production about a
+  `Password::defaults()` that breaks the policy. `medium` and `weak` need
+  `access.passwords.mfa_required`, the rule refuses hash-shaped passwords and
+  `PasswordPolicyService::validatedHash()` covers writers outside form
+  requests. Requires Laravel 12.6 or later on the 12 line.
+- Context-specific password words (NIST SP 800-63B-4): `ContextSpecificPasswordRule`
+  is part of `PasswordPolicyService::rule()` and refuses a password that, as a
+  whole, is a disguised `app.name`, `access.passwords.context_words` entry
+  (`['qiick']` by default), word a product passes to `rule()`, or the
+  account's email local part, name or username: NFKC and case folding,
+  separators, digits and symbols anywhere, and common substitutions, with a
+  four-letter minimum word length and bounded input.
+  `PasswordPolicyService::forAccount()` and `validatedHash($password, $owner)`
+  check the password owner on resets, admin edits and provisioning, and
+  `access:check` warns in production when `Password::defaults()` skips the rule.
+
+- Public `equals` compiler callbacks, a retained grant and source-slot
+  inventory, and credential ceiling inspection and rebinding. The public API
+  also documents role binding and synchronous governance snapshots.
+- `Contracts\PrincipalNarrowingContract` lets products retire access mirrors
+  inside the same transaction as principal deactivation and erasure, including
+  owned descendants and ceilings. The default binding is a no-op. If a
+  product hook throws, principal and epoch changes roll back with the mirror
+  writes. `PrincipalDeactivatedEvent` is published after the outermost commit.
+- Provider connection scopes for group and principal external IDs.
+  The create migrations carry the new columns and
+  keys, and principal erasure clears provenance on retained tombstones.
+- A written Externa 1.x group migration and application rollback rehearsal.
+
+### Fixed
+
+- `access:check` inspects the live schema on the write connection even when
+  Laravel has recorded the migrations. It reports drift in columns,
+  generated keys, indexes, foreign keys and row constraints, including
+  resource grants when enabled (#133). An ordinary lookup index may cover
+  extra trailing columns. Primary and unique keys must match exactly (#135).
+- Preserve the basenames of published package migrations so Laravel applies
+  their dependencies in order and uses the same history for loaded copies.
+- Use the MariaDB server's case-exact collation for resource grants and keep
+  the group and principal generated keys consistent under the `mysql` driver.
+- Key `user_group_user` and `user_group_role` on their pair with a primary key
+  instead of a unique index, so the migrations run on MySQL with
+  `sql_require_primary_key` (Laravel Cloud, DigitalOcean); `access:check`
+  names a group pivot without it.
+- Store and compare package timestamps in UTC under any application timezone.
+- Refuse account erasure that would remove the last active super-admin. Native
+  recounts load possible holders instead of the full active user set.
+- Preserve the shared Spatie permission cache across queue and team boundaries.
+- Fence all grant-row inventory reads to an explicit boundary and allow a
+  credential ceiling with only revoked arms to receive a rebind.
+- The shared group model guards provisioning and boundary fields in product
+  fillable lists. The group policy checks the bound actor and refreshes the
+  instance super-admin verdict. Lifecycle updates and group pivot mutations
+  use the guarded group transaction when resource grants are enabled. The
+  schema assertion rejects global names that prevent reuse across organisations.
+- Resource group guards cover lifecycle upserts, explicit boundary updates,
+  and user-side membership relations using `UserGroup::groupsFor()`.
+- The super-admin guard works on MariaDB before 11.1 (10.11 LTS): its
+  isolation check read `@@transaction_isolation`, which those versions do
+  not have, so every super-admin write failed with error 1193. It now reads
+  `@@tx_isolation` there. CI runs the engine tests on MariaDB 10.11 too.
+- Resource perimeter SQL is shallower, so SQLite before 3.46 (Debian bookworm
+  ships 3.40), whose parser stack is fixed, fits more product nesting before
+  "parser stack overflow". Role witnesses and role bindings are flat `IN`
+  subqueries or joins instead of an `EXISTS` inside an `EXISTS`, subject and
+  term alternatives are no longer parenthesised one by one, an attribute with
+  one operator has no operator group, and live grant representatives are
+  grouped without a derived table. Results are unchanged. Tested depths on
+  SQLite 3.40 and 3.45, as host `whereIn` subqueries around `constraintFor()`:
+  six for a role-heavy perimeter, five for one with attribute terms, and two
+  for a role-bound credential child, whose parent perimeter stays nested.
+  Deeper nesting can still overflow there.
+
+### Changed
+
+- **Breaking (schema):** `resource_grants.effect` is a case-exact
+  `VARCHAR(96)`. PHP validates effects, and `access:check` reports legacy
+  effect storage or unrecognised values. See
+  [The 1.0 schema](UPGRADING.md#the-10-schema) for the upgrade (#145).
+- Resource types can register named candidate relations and pass a
+  candidate to `constraintFor()` to authorize one branch of a multi-table
+  projection. The deploy check validates the candidate's projected columns
+  on the writer. Existing registrations and stored grants work as before
+  (#141).
+- Apply NFKC before password blocklist checks and Argon2id hashing, and
+  count submitted Unicode code points for length limits. Successful
+  sign-in upgrades Argon2id hashes that still verify against the original
+  beta password bytes.
+- **Breaking:** Resolve `Qiick\Access\Contracts\PrincipalDirectoryContract`
+  in place of `Qiick\Access\Principals\PrincipalDirectory`. Grant DTOs and
+  governance snapshots expose public IDs for group and role subjects.
+- The pre-RC create migrations widen provisioning sources and version-tag both
+  stored resource digests. Rebuild disposable beta databases with the updated
+  create migrations and run `access:check`. See [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta).
+- **Breaking:** `ResourceRoleDelegationContract::assertPrincipalActivation()`
+  receives the existing principal's public UUID on reactivation and `null`
+  on first creation. Update product adapters with the package upgrade.
+- **Breaking:** Principal lifecycle events carry immutable `PrincipalData`
+  snapshots. The withheld super-admin bypass event carries a nullable user
+  public UUID.
+- Freeze the resource-grant operators and trace-only provenance exercised by
+  Instituta and Excubia. Other operators and live source witness options
+  remain internal.
+- Require PHP 8.4 or later.
+- Documented why the package tables carry no `schema_version` column
+  (`docs/decisions/2026-12-01-no-schema-version.md`). No schema change.
+- **Breaking:** every public type carries its role suffix. The twelve
+  contracts end with `Contract`, `ActorContext` becomes
+  `Data\ActorContextData`, `ActorKind` and `DeactivationReason` move to
+  `Enums\*Enum`, the two middleware move to `Http\Middleware\*Middleware`,
+  `AuthorizesWithPermission` takes the `Trait` suffix and the check command
+  moves to `Console\Commands`. The named arguments `fresh:` and `async:`
+  become `shouldBypassCache:` and `isAsyncConnection:`. Stored values and
+  behaviour are unchanged; UPGRADING.md maps every name (#94).
+- The provider's `register()`, the config boot checks and the
+  direct-check scanner are split into named steps, and comments and
+  exception messages give the reason instead of a private design id. No
+  behaviour changes (#94).
+- Pint now requires a blank line before control-flow statements (#94).
+- The migrations publish under the fleet tag `access-migrations`. The two
+  migration switches stay, as a written exception to the fleet's single
+  `migrations.load` (docs/decisions/2026-11-29-migration-switches.md) (#94).
+- **Breaking (schema):** every date column of `user_groups`,
+  `user_group_user`, `user_group_role` and `principals` is `dateTime`
+  instead of MySQL `TIMESTAMP` (2038), and `user_groups` gains the stored
+  `deletion_key` that both unique keys end with, so a soft-deleted group's
+  name and `external_id` can be used again. The `create_` migrations
+  changed: a beta database needs `migrate:fresh` (see
+  [UPGRADING.md](UPGRADING.md#100-rc1)).
+- The 2026-11-29 renames shipped without aliases.
+
+### Removed
+
+- **Breaking:** Set guard arrays and the permission enum in `config/access.php`
+  in place of `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` and
+  `ACCESS_PERMISSION_ENUM`. See [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta).
+- **Breaking:** nothing deprecated ships in 1.0. `PrincipalDirectoryContract::eraseUser()`
+  is removed (users are deleted through the product's erasure orchestrator,
+  which runs `AccessEraser`), and so is the externa compatibility gate:
+  `Contracts\LegacyGateBeforeContract` and the config keys
+  `access.use_package_gate`, `access.gate_shadow` and
+  `access.gate_shadow_log_channel`. A published config that still asks for
+  the legacy gate stops the boot. See [UPGRADING.md](UPGRADING.md#100-rc1).
+- **Breaking:** `SuperAdminGuard` no longer takes a `DatabaseManager`; it
+  runs its transaction on the connection of `ActiveUsersContract::query()`.
+  See [UPGRADING.md](UPGRADING.md#100-rc1).
+
+### Fixed
+
+- `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` locks, recounts and
+  rolls back on the active users' connection, so a change on a non-default
+  users connection is undone when it would leave no super-admin.
+- **Breaking (schema):** every super-admin write takes one mutex first, the
+  `super_admin` row of the new `access_locks` table (migration set `locks`,
+  switch `access.migrations.locks`), and bumps its version.
+  `SuperAdminGuard::wouldLeaveNoActiveSuperAdmin()` and
+  `ExclusiveSuperAdmin::write()` throw a retryable serialization failure
+  (SQLSTATE 40001) when their transaction's snapshot predates another
+  super-admin write, and the guard recounts with locking reads only (role
+  pivots, role names, memberships and their groups, soft-delete state
+  included). Before, a guard nested in a transaction that had already read
+  could commit the last demotion: two pivot-only demotions, or a demotion
+  next to a group soft-delete, left zero super-admins on MySQL / MariaDB
+  REPEATABLE READ (session or one-shot) and PostgreSQL SERIALIZABLE. It now
+  runs nested in a savepoint at READ COMMITTED, REPEATABLE READ or
+  SERIALIZABLE, refuses READ UNCOMMITTED (SQLite's `read_uncommitted`
+  pragma included), and forgets the resolver verdicts it read once it ends.
+  It now owns its transaction: an optional `$lock` callback
+  takes the caller's locks (locking reads only) first, the guard then locks
+  the active users and their roles, an optional `$authorize` callback
+  re-authorises against that locked state, and `$attempts` retries the whole
+  transaction after a deadlock.
+- The actor stamp and the Spatie team boundary treat a queue connection as
+  in-process by its driver (`sync`, `deferred`, `background`), not by the
+  name `sync`, so a deferred job restores the request actor and team.
+- `PrincipalDeactivatedEvent` carries the stored reason when the principal
+  was already deactivated, not the reason of the no-op call.
+- A team-local role cannot take the reserved super-admin name in another
+  letter case.
+
+### Added
+
+- `Export\AccessExporter`: the GDPR Art. 15 / 20 export (fleet F37) of one
+  person's principals, group memberships and direct Spatie grants, from the
+  stores `AccessEraser` writes, in the same organisation scope. Supplied
+  public ids never make a record the person's.
+- Group memberships can schedule access with a nullable `starts_at`.
+  Existing beta databases need the column before upgrading. See
+  [UPGRADING.md](UPGRADING.md#upgrading-from-a-beta).
+- Schema for identity-provider groups ahead of SCIM / OIDC sync:
+  `user_groups.source` and `external_id` (unique per source within an
+  organisation), `user_group_user.source` and `granted_by` (null on delete,
+  nulled by erasure). Null keeps today's behaviour. Existing beta databases
+  need the columns before upgrading. See [UPGRADING.md](UPGRADING.md#upgrading-from-a-beta).
+
 ## [0.1.0-beta.3] - 2026-11-27
 
 The 1.0 release-candidate groundwork: the frozen public API inventory and
@@ -433,7 +654,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...v1.0.0-rc.1
 [0.1.0-beta.3]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.2...v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.1...v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/qiick-io/laravel-access/releases/tag/v0.1.0-beta.1

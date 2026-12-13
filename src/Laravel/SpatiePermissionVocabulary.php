@@ -6,16 +6,16 @@ namespace Qiick\Access\Laravel;
 
 use BackedEnum;
 use InvalidArgumentException;
-use Qiick\Access\Contracts\PermissionVocabulary;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
 use UnitEnum;
 
 /**
- * PermissionVocabulary over a product string-backed PermissionEnum class
- * configured as access.permission_enum (design §2.2).
+ * PermissionVocabularyContract over a product string-backed PermissionEnum class
+ * configured as access.permission_enum.
  *
  * @api
  */
-final class SpatiePermissionVocabulary implements PermissionVocabulary
+final class SpatiePermissionVocabulary implements PermissionVocabularyContract
 {
     /** @var class-string<BackedEnum&UnitEnum> */
     private readonly string $enumClass;
@@ -48,6 +48,7 @@ final class SpatiePermissionVocabulary implements PermissionVocabulary
     public function all(): array
     {
         $names = [];
+
         foreach ($this->enumClass::cases() as $case) {
             $names[] = (string) $case->value;
         }

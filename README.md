@@ -8,13 +8,16 @@
 
 # qiick/laravel-access
 
-> **Pre-1.0 (`0.x`): public APIs may change in any minor. Not on Packagist yet.**
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-access/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-access)
+
+PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
+
 
 Shared authorization core for qiick Laravel products: one `Gate::before`, the
 effective-permission resolver (direct ∪ group roles, soft-deleted groups
 excluded), a typed actor context so API actors never get the super-admin pass,
-enforced 2FA middleware, the `EnsureUserHasPermission` route middleware and the
-`AuthorizesWithPermission` FormRequest trait.
+enforced 2FA middleware, the `EnsureUserHasPermissionMiddleware` route middleware and the
+`AuthorizesWithPermissionTrait` FormRequest trait.
 
 Part of the qiick fleet. Binding design:
 `projects/qiick/packages/laravel-access-design.md` in the knowledge base
@@ -24,53 +27,195 @@ Part of the qiick fleet. Binding design:
 
 ## Status
 
-`0.1.0-beta.3` is the current tagged pre-release (the first was
-`0.1.0-beta.1`), for beta adoption in the qiick products. Public APIs may change in any 0.x release; see
-[UPGRADING.md](./UPGRADING.md). Packagist publishing waits for the
-maintainer's go; until then products install it from the tag.
+`1.0.0-rc.1` is the first 1.0 release candidate. Its tag freezes the
+[public API](./docs/public-api.md) and the published package migrations.
+See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
+`0.1.0-beta.3`.
 
 ## Requirements
 
-- PHP `^8.3`
-- Illuminate auth / contracts / database / http / support `^12.0 \|\| ^13.0`
+- PHP `^8.4` with Argon2id (`PASSWORD_ARGON2ID`, from libargon2 or libsodium)
+- Illuminate auth / contracts / database / hashing / http / support `^12.0 \|\| ^13.0`, validation `^12.6 \|\| ^13.0`
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
+- A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
+  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS.
 
-## Install (when published)
+## Install
 
 ```bash
-composer require qiick/laravel-access
+composer require qiick/laravel-access:1.0.0-rc.1
 php artisan vendor:publish --tag=access-config
 ```
 
-Products must bind `RoleCatalog`, `TwoFactorPolicy`, `TwoFactorResponder` and
-`AuthorizationResponder`, set `permission.register_permission_check_method` to
+Products must bind `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorResponderContract` and
+`AuthorizationResponderContract`, set `permission.register_permission_check_method` to
 `false`, and call `AccessContext::enter()` after verifying a credential. See
 [docs/adoption.md](./docs/adoption.md) and
 [docs/reference-contracts.md](./docs/reference-contracts.md).
+
+Products can replace the default principal directory by binding
+`Qiick\Access\Contracts\PrincipalDirectoryContract` in the container.
+
+After binding the contracts and running the required migrations, run
+`php artisan access:check` before serving traffic. Use it as a deploy gate.
+
+## Passwords
+
+The package owns the fleet password policy (NIST SP 800-63B-4) and the
+password hash, so no product keeps its own copy.
+
+- **Rule.** The provider registers `Password::defaults()` with
+  `PasswordPolicyService::rule()`: a minimum length only (15 characters by
+  default, counted in characters), a maximum of 128, no composition rules,
+  the shipped blocklist of common and breached passwords
+  (`CommonPasswordRule`, no network) and the context-specific words
+  (`ContextSpecificPasswordRule`). There is no forced rotation.
+- **Context-specific words.** A password that is a disguised `app.name`, a
+  word in `access.passwords.context_words` (`['qiick']` by default; the
+  product sets its own names and role words there, no env var), or the
+  account's email local part, name or username (whole, or one of its first
+  four parts) is refused. The whole password is compared: after NFKC
+  normalisation and case folding, its letters must spell exactly the word,
+  and every other character must be a separator, digit or symbol anywhere,
+  or a substitution for the next letter (`4`/`@` for a, `3` for e,
+  `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). So
+  `5U-p3r9@DM!n#2026` matches `superadmin`, but `Willow-copper-orbit` does
+  not match `will`. Words under four letters are skipped. An account word
+  over 64 letters is skipped (never cut), a raw account value over 255 bytes
+  is ignored, and passwords over 256 characters are not compared: the
+  package's 128-character maximum refuses them, so a product that raises
+  `Password::max()` above 256 leaves longer passwords uncompared. The account is the signed-in user plus the
+  validated data (`email`, `name`, `username`), which covers registration and
+  the user's own password change. A reset, an admin edit and provisioning set
+  another account's password, so they use
+  `PasswordPolicyService::forAccount($owner)` (the user the reset broker
+  resolved, the edited user) in place of `Password::defaults()`, or
+  `validatedHash($plaintext, $owner)`. With an explicit owner only the
+  owner's attributes count, never other fields of the request, and each call
+  returns a new rule, so a registered `Password` instance is never changed. A product whose app name is an
+  administrator setting passes it as the fourth argument of `rule()`.
+- **Policies.** `access.passwords.policy` is `strong` (15, the default),
+  `medium` (12) or `weak` (8). NIST allows fewer than 15 characters only when
+  the password is never the only factor, so `medium` and `weak` need
+  `access.passwords.mfa_required` set to `true`: boot fails without it, and
+  `rule()` throws for those policies when the product passes `$isMfaRequired`
+  false. Set it, or pass `true`, only when the password sign-in path itself
+  always challenges a second factor (TOTP or passkey) for every account. A
+  setting that only asks users to enrol, or accepts an enrolled passkey
+  without challenging it at password sign-in, does not qualify.
+  Boot also fails on an unknown policy and on a switch that is not a boolean.
+- **Have I Been Pwned.** Off by default. `access.passwords.breach_check`
+  turns on the k-anonymity range check: the first five characters of the
+  password's SHA-1 hash go to `api.pwnedpasswords.com` with padding, with a
+  three-second timeout; an outage accepts the password and logs the status
+  only. A product that has administrator settings registers the rule again
+  in its own provider, which boots after the package, with values it owns:
+
+  ```php
+  Password::defaults(fn (): Password => app(PasswordPolicyService::class)->rule(
+      PasswordPolicyEnum::from($settings->passwordPolicy()),
+      $isBreachCheckEnabled, // the product's opt-in setting, false by default
+      $isSecondFactorChallengedAtEveryPasswordSignIn, // see Policies above
+  ));
+  ```
+
+- **Every writer validates and hashes.** The rule also refuses a value that is
+  shaped like a password hash, because Laravel's `hashed` cast stores such a
+  value as it is, skipping the policy. Writers outside a form request
+  (seeders, provisioning, console and admin actions) call
+  `PasswordPolicyService::validatedHash($plaintext, $owner)`, which validates
+  against `forAccount($owner)` and returns an explicit Argon2id hash;
+  `$owner` is the account (or `['email' => …, 'name' => …]`) whose password
+  is set, never the signed-in user. See
+  [UPGRADING.md](./UPGRADING.md#shared-password-policy-and-argon2id) for the
+  list of writers each product checks.
+
+- **Messages.** `access::passwords.common` (the blocklist error),
+  `access::passwords.context_specific` (a context-specific word),
+  `access::passwords.hashed` (a hash-shaped value) and
+  `access::passwords.guidance` (`PasswordPolicyService::guidance()`, the hint
+  under a new-password field) ship in English, German and Italian. The length
+  errors are Laravel's own `validation.min.string` and `validation.max.string`.
+- **Hashing.** The provider sets `hashing.driver` to `argon2id` and replaces
+  any driver or `Hasher` singleton resolved before it. The costs are
+  Laravel's `hashing.argon` defaults: 64 MiB memory, 4 iterations, 1 thread,
+  above the OWASP baseline (19 MiB, 2 iterations, 1 thread); a partly
+  published `hashing.argon` gets the missing ones from these defaults, never
+  from the hasher's bare 1 MiB. Raise them in `config/hashing.php` if sign-in
+  latency allows; never lower them below the baseline.
+  Argon2id reads the whole password after NFKC normalisation. The package
+  counts Unicode code points in the submitted password for length limits
+  and checks the normalised value against the blocklists. A successful sign-in with a
+  raw pre-RC Argon2id hash upgrades it at the configured cost. See the
+  [normalisation decision](docs/decisions/2026-12-13-password-normalisation.md).
+- **Legacy bcrypt.** The package's `argon2id` driver also verifies bcrypt
+  (`$2y$`) hashes, whatever `hashing.argon.verify` says, and reports them as
+  needing a rehash, so Laravel's `hashing.rehash_on_login` (on by default)
+  replaces each one with Argon2id at the next successful sign-in. Nothing ever
+  writes a bcrypt hash: new hashes are Argon2id and the `hashed` cast refuses
+  any other algorithm. No other algorithm verifies.
+- **The 72-byte boundary.** bcrypt hashed only the first 72 bytes of the
+  original and PHP's verifier stops at a NUL byte, so a match on 72 bytes or
+  more cannot prove the original had nothing after them. A legacy bcrypt hash
+  is therefore accepted only for a submitted password of fewer than 72 bytes
+  with no NUL byte; anything else fails. Every accepted legacy match then
+  proves the complete original, so both the rehash on sign-in and the forced
+  one (`Auth::logoutOtherDevices()`) store the right Argon2id hash. A user
+  whose legacy password is 72 bytes or longer resets it through the normal
+  password-reset flow.
+- **Check.** `access:check` fails without Argon2id support, when
+  `hashing.driver` is not `argon2id` or `hashing.rehash_on_login` is off, when
+  the effective manager driver or the `Hasher` binding is not the package's
+  or writes hashes the `hashed` cast refuses,
+  and when an Argon2id hash made with the effective costs cannot be made (no
+  Argon2id in PHP, invalid costs), does not verify, or uses costs below the
+  OWASP baseline. It runs on the CLI's PHP: check
+  the web and queue runtimes run the same build. In production it warns when `Password::defaults()`
+  accepts fewer than 15 characters, caps below 64, has composition rules or
+  skips the blocklist.
+
+The blocklist is the entries of 8 or more characters of SecLists'
+`100k-most-used-passwords-NCSC.txt` (MIT); see
+[resources/data/common-passwords.LICENSE](./resources/data/common-passwords.LICENSE).
+
+## Resource grant retention
+
+When resource grants are enabled, Access schedules `access:prune-resource-grants`
+daily on one server by default. Share the scheduler cache across hosts. Set
+`access.resource_grants.schedule` to `false` to manage the schedule in the host app.
+Grants become eligible 365 days after revocation or expiry, as configured by
+`access.resource_grants.prune_days`. Preview the count with
+`php artisan access:prune-resource-grants --dry-run`.
 
 ## Threat model (short)
 
 | Threat | Mitigation |
 | --- | --- |
-| Super-admin elevation through a key, grant or public door | `Gate::before` step 2 abstains for API actors; Spatie's permission callback off; AC2 |
-| Future model-less check on an API path | Step 2 unconditional; `permission:` middleware and trait give API actors only scopes ∩ the owner ceiling (assigned permissions, the vocabulary for a super-admin owner), never the Gate bypass, and deny them when no `ApiActorScopeCheck` is bound; Policies use the resolver, never `$actor->can(<permission>)`; AC2, AC8, AC9 |
-| Forged actor kind | Context bound only after verification; resolver never reads request input; either-signal rule; AC4 |
-| Job escaping the key's limits | `CarriesActorContext` job middleware; AC5 |
-| Stale permissions after demotion | `fresh` use-time checks, event and lifecycle clears, scoped resolver; AC6, AC11 |
+| Super-admin elevation through a key, grant or public door | `Gate::before` step 2 abstains for API actors; Spatie's permission callback off |
+| Future model-less check on an API path | Step 2 unconditional; `permission:` middleware and trait give API actors only scopes ∩ the owner ceiling (assigned permissions, the vocabulary for a super-admin owner), never the Gate bypass, and deny them when no `ApiActorScopeCheckContract` is bound; Policies use the resolver, never `$actor->can(<permission>)` |
+| Forged actor kind | Context bound only after verification; resolver never reads request input; either-signal rule |
+| Job escaping the key's limits | `CarriesActorContext` job middleware |
+| Stale permissions after demotion | `shouldBypassCache` use-time checks, event and lifecycle clears, scoped resolver |
 | Soft-deleted group still grants | SQL `whereNull(deleted_at)`; C7 |
 | Organisation bleed | Team id in the cache key; `switchTo()` clears; C29 |
-| A grant changed in the same request or job still counting, or a new one not counting yet | The resolver caches per scope; it is cleared between requests, jobs and Octane events, by `TeamContext::switchTo()`, by fresh checks, and for one user by Spatie's role and permission attach and detach events on that user. Nothing else clears it: after writing `user_group_user` or `user_group_role`, soft-deleting or restoring a group, or changing a role's permissions, the product calls `EffectivePermissionResolver::forget($user)` for each member it changed or `flush()` for a group- or role-wide change before checking again in the same request or job; a membership that expires mid-job counts until then. Under Octane the Gate, these clears and `switchTo()` use the request's own container (#69) |
+| A grant changed in the same request or job still counting, or a new one not counting yet | The resolver caches per scope. Requests, jobs, Octane events, `TeamContextContract::switchTo()`, and fresh checks clear the cache. Spatie's role and permission attach and detach events clear it for the affected user. After writing `user_group_user` or `user_group_role`, soft-deleting or restoring a group, or changing a role's permissions, call `EffectivePermissionResolver::forget($user)` for each affected member or `flush()` for a group- or role-wide change. Use a fresh check when a membership starts or expires during a long-running job. Under Octane the Gate, these clears and `switchTo()` use the request's own container (#69). |
 | Spatie's team filter seen off by another request | The resolver turns `PermissionRegistrar::$teams` off while it builds one `roles()` relation and restores it in `finally`. On the standard Spatie Eloquent path that window runs no query and cannot yield; one process serves one request or job at a time (PHP-FPM, queue workers, Octane on Swoole, RoadRunner or FrankenPHP). Outside the model: a custom user whose `roles()` is not an Eloquent relation (its role names are then read inside the window), a `roles()` that queries while it is built, Swoole's preemptive coroutine scheduler, or any runtime that serves two requests at once in one process |
-| Super-admin overriding a Policy | Step 3 abstains when a Policy exists; AC3 |
-| 2FA skipped | API actors exempt but get no Gate pass; exempt list minimal; AC10 |
-| Missing binding failing open | Boot check; AC12 |
+| Super-admin overriding a Policy | Step 3 abstains when a Policy exists |
+| 2FA skipped | API actors exempt but get no Gate pass; exempt list minimal |
+| Missing binding failing open | Boot check |
 | Domain logic leaking into the package | Arch test against `App\`; no domain hook |
-| A deleted user keeping a principal, or erasure leaving a principal behind | `principals.user_id` is `ON DELETE RESTRICT`, so the database refuses any hard delete of a user with principals; `eraseUser()` erases, unlinks and deletes the user in one transaction; `UserDeletionGuard` turns an Eloquent hard delete into `UserHasPrincipalsException` (a soft delete keeps the row and passes) |
+| A deleted user keeping a principal, or erasure leaving a principal behind | `principals.user_id` is `ON DELETE RESTRICT`, so the database refuses any hard delete of a user with principals; `AccessEraser`, run by the product's erasure orchestrator, erases and unlinks them before the user row goes; `UserDeletionGuard` turns an Eloquent hard delete into `UserHasPrincipalsException` (a soft delete keeps the row and passes) |
 | A principal owned across organisations, or a deactivated owner still counting | Owners must be active and in the same organisation; `isActive()` walks the owner chain uncached and counts a chain longer than eight (a cycle included) as inactive; deactivation cascades to every owned principal in one transaction and `PrincipalDeactivatedEvent` fires after commit |
-| Two principals for one membership, two instance principals of one type, or an organisation-less member | Membership unique index on every engine (P1); with `access.principals.organisation_required`, the instance singleton index and the organisation CHECK (triggers on SQLite, P2, P3); race-safe `forMember()` and `instance()` |
-| Principals config drifting from the schema | `Testing\AssertsPrincipalsSchema` proves the refusals on the product's migrated database; P9 |
+| Two principals for one membership, two instance principals of one type, or an organisation-less member | Membership unique index on every engine; with `access.principals.organisation_required`, the instance singleton index and the organisation CHECK (triggers on SQLite); race-safe `forMember()` and `instance()` |
+| Principals config drifting from the schema | `Testing\AssertsPrincipalsSchema` proves the refusals on the product's migrated database |
 | Supply chain | Pinned Actions, `composer audit`, no lockfile, weekly grouped Dependabot updates into `develop` (Composer and Actions) |
+
+## Documentation
+
+- [Public API](./docs/public-api.md)
+- [Security checklist](./docs/security-checklist.md)
+- [Dependency register](./docs/dependencies.md)
 
 ## Development
 
@@ -83,8 +228,8 @@ composer analyse   # PHPStan level max
 
 Every class in `src/` runs mutation per class at MSI ≥ 95 via
 `scripts/mutate-per-class.sh` in CI (all classes on push and nightly, the
-changed ones on a pull request). Real-HTTP middleware tests use `php -S`
-(no shell wrapper; torn down in `tearDown`).
+changed ones on a pull request). The test harness rejects outbound Laravel
+HTTP requests and process calls that lack a matching fake.
 
 ## License
 

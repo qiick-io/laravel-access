@@ -10,18 +10,18 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
+use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Groups\GroupRoleBoundaryService;
 
 /**
  * Group roles from the fixed package tables (user_groups / pivots). Soft-deleted
- * groups contribute nothing (C7). Memberships whose expires_at is in the past
- * contribute nothing (standards MUST A2 / AC15). Table names are fixed by the
- * package (Q5) — never configurable.
+ * groups contribute nothing (C7). Memberships grant roles from their start
+ * instant up to their expiry instant. The package fixes the
+ * table names.
  *
  * Applies instance groups always, organisation groups when
- * {@see TeamContext::currentId()} matches `organisation_id`, and legacy
+ * {@see TeamContextContract::currentId()} matches `organisation_id`, and legacy
  * unscoped rows (`is_instance = false`, `organisation_id` null) for products
  * that do not use organisations (externa 1.x). Super-admin elevation through
  * groups uses only {@see instanceRoleIdsFor()} (is_instance groups).
@@ -36,13 +36,37 @@ use Qiick\Access\Contracts\TeamContext;
  *
  * @api
  */
-final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRoles
+final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
 {
     public function __construct(
         private readonly DatabaseManager $database,
-        private readonly TeamContext $teamContext,
+        private readonly TeamContextContract $teamContext,
         private readonly ConfigRepository $config,
     ) {}
+
+    /** Set only inside withLockingReads(): role lookups take FOR UPDATE. */
+    private bool $isLockingReads = false;
+
+    /**
+     * Runs `$read` with every role lookup as a locking (current) read of the
+     * membership, its group (soft-delete state included) and the group's
+     * roles, for SuperAdminGuard's recount.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $read
+     * @return TResult
+     */
+    public function withLockingReads(Closure $read): mixed
+    {
+        $this->isLockingReads = true;
+
+        try {
+            return $read();
+        } finally {
+            $this->isLockingReads = false;
+        }
+    }
 
     /**
      * @return list<int|string>
@@ -71,9 +95,28 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
      */
     public function instanceRoleIdsFor(Authenticatable $user): array
     {
-        return $this->pluckRoleIds($user, function (Builder $query): void {
-            $query->where('user_groups.is_instance', true);
-        });
+        return $this->pluckRoleIds($user, self::whereInstanceGroup(...));
+    }
+
+    /**
+     * Finds future instance grants so an actor cannot schedule a super-admin
+     * promotion that they would be barred from making immediately.
+     *
+     * @return list<int|string>
+     */
+    public function scheduledInstanceRoleIdsFor(Authenticatable $user): array
+    {
+        return $this->pluckRoleIds($user, self::whereInstanceGroup(...), self::whereScheduledMembership(...));
+    }
+
+    /**
+     * Pending roles in every organisation matter when checking write exclusivity.
+     *
+     * @return list<int|string>
+     */
+    public function scheduledRoleIdsFor(Authenticatable $user): array
+    {
+        return $this->pluckRoleIds($user, static function (Builder $query): void {}, self::whereScheduledMembership(...));
     }
 
     /**
@@ -87,18 +130,75 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
     }
 
     /**
+     * Uses the same instant for both ends of a membership's effective window.
+     *
+     * @internal
+     */
+    public static function whereEffectiveMembership(Builder $query): void
+    {
+        $now = now('UTC');
+
+        $query->where(function (Builder $starts) use ($now): void {
+            $starts->whereNull('user_group_user.starts_at')
+                ->orWhere('user_group_user.starts_at', '<=', $now);
+        })->where(function (Builder $expires) use ($now): void {
+            $expires->whereNull('user_group_user.expires_at')
+                ->orWhere('user_group_user.expires_at', '>', $now);
+        });
+    }
+
+    private static function whereScheduledMembership(Builder $query): void
+    {
+        $query->where('user_group_user.starts_at', '>', now('UTC'))
+            ->where(function (Builder $expires): void {
+                $expires->whereNull('user_group_user.expires_at')
+                    ->orWhereColumn('user_group_user.expires_at', '>', 'user_group_user.starts_at');
+            });
+    }
+
+    /**
+     * A superset of possible instance holders. Include scheduled memberships so
+     * a start time crossing the recount cannot hide a valid candidate.
+     *
+     * @param  list<mixed>  $roleIds
+     * @return list<mixed>
+     *
+     * @internal
+     */
+    public function possibleInstanceHolders(Authenticatable $user, array $roleIds): array
+    {
+        $connectionName = $this->database->getDefaultConnection();
+
+        if ($roleIds === [] || ! $this->isGroupMember($user, $connectionName)) {
+            return [];
+        }
+
+        $members = $this->database->connection($connectionName)->table('user_group_user')
+            ->join('user_groups', 'user_groups.id', '=', 'user_group_user.user_group_id')
+            ->join('user_group_role', 'user_group_role.user_group_id', '=', 'user_groups.id')
+            ->where('user_groups.is_instance', true)->whereNull('user_groups.deleted_at')
+            ->whereIn('user_group_role.role_id', $roleIds)->lockForUpdate()->pluck('user_group_user.user_id');
+
+        return array_values($members->all());
+    }
+
+    private static function whereInstanceGroup(Builder $query): void
+    {
+        $query->where('user_groups.is_instance', true);
+    }
+
+    /**
      * @param  Closure(Builder): void  $constrainGroups
+     * @param  (Closure(Builder): void)|null  $constrainMembership
      * @return list<int|string>
      */
-    private function pluckRoleIds(Authenticatable $user, Closure $constrainGroups): array
+    private function pluckRoleIds(Authenticatable $user, Closure $constrainGroups, ?Closure $constrainMembership = null): array
     {
         $groupConnectionName = $this->database->getDefaultConnection();
 
         if (! $this->isGroupMember($user, $groupConnectionName)) {
             return [];
         }
-
-        $now = now();
 
         $query = $this->database->connection($groupConnectionName)
             ->table('user_group_user')
@@ -116,20 +216,32 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
             )
             ->where('user_group_user.user_id', $user->getAuthIdentifier())
             ->whereNull('user_groups.deleted_at')
-            ->where(function (Builder $expires) use ($now): void {
-                $expires->whereNull('user_group_user.expires_at')
-                    ->orWhere('user_group_user.expires_at', '>', $now);
-            });
+            ->tap($constrainMembership ?? self::whereEffectiveMembership(...));
 
         $constrainGroups($query);
 
-        $roleIds = $query
-            ->distinct()
+        if ($this->config->get('permission.teams') === true) {
+            $roleClass = $this->config->get('permission.models.role');
+            $teamColumn = $this->config->get('permission.column_names.team_foreign_key', 'team_id');
+
+            if (! is_string($roleClass) || ! is_a($roleClass, Model::class, true) || ! is_string($teamColumn)) {
+                return [];
+            }
+
+            $role = new $roleClass;
+            $query->join($role->getTable(), $role->getQualifiedKeyName(), '=', 'user_group_role.role_id');
+            GroupRoleBoundaryService::restrict($query, $role->qualifyColumn($teamColumn));
+        }
+
+        // PostgreSQL refuses FOR UPDATE with DISTINCT; the locking caller only
+        // looks names up by these ids, where a duplicate changes nothing.
+        $roleIds = ($this->isLockingReads ? $query->lockForUpdate() : $query->distinct())
             ->orderBy('user_group_role.role_id')
             ->pluck('user_group_role.role_id')
             ->all();
 
         $normalized = [];
+
         foreach ($roleIds as $roleId) {
             if (is_int($roleId) || is_string($roleId)) {
                 $normalized[] = $roleId;
@@ -137,6 +249,25 @@ final class EloquentGroupRoleSource implements GroupRoleSource, ListsAllGroupRol
         }
 
         return $normalized;
+    }
+
+    /**
+     * Locks the user's memberships with a locking read, so SuperAdminGuard's
+     * recount waits for a membership change in flight and then sees it, even
+     * where a plain read would use an older snapshot. Only a member on the
+     * group tables' connection has memberships, so the lock is taken in the
+     * transaction that recounts.
+     */
+    public function lockMembershipsOf(Authenticatable $user): void
+    {
+        $groupConnectionName = $this->database->getDefaultConnection();
+
+        if (! $this->isGroupMember($user, $groupConnectionName)) {
+            return;
+        }
+
+        $this->database->connection($groupConnectionName)->table('user_group_user')
+            ->where('user_id', $user->getAuthIdentifier())->lockForUpdate()->get();
     }
 
     /**

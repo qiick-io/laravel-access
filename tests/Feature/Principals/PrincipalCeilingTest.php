@@ -9,16 +9,16 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\PrincipalDirectoryContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Enums\DeactivationReasonEnum;
 use Qiick\Access\Laravel\NoTeamContext;
 use Qiick\Access\Laravel\SpatieTeamContext;
-use Qiick\Access\Principals\DeactivationReason;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\Principals\PrincipalCeiling;
-use Qiick\Access\Principals\PrincipalDirectory;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\UuidTeamPermissionMigration;
@@ -27,7 +27,7 @@ use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
 /*
- * The owner ceiling behind an API key (design §15.4): the principal is active,
+ * The owner ceiling behind an API key: the principal is active,
  * its nearest `user` principal up the owner chain, in the same organisation,
  * actually holds the permission in that organisation, or is an instance
  * super-admin and the permission is in the vocabulary (read fresh). Services without a user owner and instance principals have an
@@ -44,7 +44,7 @@ beforeEach(function (): void {
     config()->set('access.principals.instance_types', ['instance_service']);
 
     foreach (['principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
-        Schema::dropIfExists($table);
+        Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists($table));
     }
 
     Schema::create('users', function (Blueprint $table): void {
@@ -60,15 +60,15 @@ beforeEach(function (): void {
     $registrar->teams = true;
     $registrar->forgetCachedPermissions();
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     // Every group of the user: here the current-team and instance ones.
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturnUsing(fn (Authenticatable $user): array => [...$groupRoles->roleIdsFor($user), ...$groupRoles->instanceRoleIdsFor($user)]);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
-    $this->app->singleton(TeamContext::class, SpatieTeamContext::class);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
+    $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $this->app->forgetInstance(PrincipalDirectory::class);
+    $this->app->forgetInstance(PrincipalDirectoryContract::class);
 
     Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
     Permission::create(['name' => FakePermissionEnum::CanEditUsers->value, 'guard_name' => 'web']);
@@ -78,9 +78,11 @@ beforeEach(function (): void {
 afterEach(function (): void {
     app(PermissionRegistrar::class)->setPermissionsTeamId(null);
 
-    foreach (['principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
-        Schema::dropIfExists($table);
-    }
+    Schema::withoutForeignKeyConstraints(static function (): void {
+        foreach (['principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users'] as $table) {
+            Schema::dropIfExists($table);
+        }
+    });
 
     config()->set('access.principals.organisation_required', false);
     config()->set('access.principals.instance_types', []);
@@ -111,9 +113,9 @@ function ceiling(): PrincipalCeiling
     return app(PrincipalCeiling::class);
 }
 
-function principals(): PrincipalDirectory
+function principals(): PrincipalDirectoryContract
 {
-    return app(PrincipalDirectory::class);
+    return app(PrincipalDirectoryContract::class);
 }
 
 it('allows what the user behind a membership principal holds in that organisation', function (): void {
@@ -148,7 +150,7 @@ it('gives nothing once any principal up the chain is inactive', function (string
     $agent = principals()->createService('agent', $organisationId, 'Agent', $owner);
 
     match ($change) {
-        'owner deactivated' => principals()->deactivate($owner, DeactivationReason::Admin),
+        'owner deactivated' => principals()->deactivate($owner, DeactivationReasonEnum::Admin),
         'owner expired' => DB::table('principals')->where('id', $owner->id)->update(['expires_at' => now()->subMinute()]),
         'agent expired' => DB::table('principals')->where('id', $agent->id)->update(['expires_at' => now()->subMinute()]),
     };
@@ -210,9 +212,9 @@ it('works without organisations, as in a single-tenant product', function (): vo
     (require dirname(__DIR__, 3).'/database/migrations/principals/2026_11_24_100000_create_principals_table.php')->up();
     app(PermissionRegistrar::class)->teams = false;
     app(PermissionRegistrar::class)->forgetCachedPermissions();
-    $this->app->singleton(TeamContext::class, NoTeamContext::class);
+    $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
     Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
-    $this->app->forgetInstance(PrincipalDirectory::class);
+    $this->app->forgetInstance(PrincipalDirectoryContract::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
     $user = SpatieUser::query()->create(['email' => 'single@example.com']);
     $user->givePermissionTo(FakePermissionEnum::CanShowUsers->value);
@@ -262,7 +264,7 @@ it('reads the ceiling fresh and restores the current team afterwards, also on fa
     $organisationId = (string) Str::uuid();
     $editor = editorIn($organisationId);
     $principal = principals()->forMember($editor, $organisationId);
-    $teams = app(TeamContext::class);
+    $teams = app(TeamContextContract::class);
     $teams->switchTo('current-organisation');
 
     expect(ceiling()->allows($principal->id, FakePermissionEnum::CanShowUsers->value))->toBeTrue()

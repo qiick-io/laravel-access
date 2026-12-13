@@ -1,16 +1,421 @@
 # Upgrading
 
-This package is **pre-release** (`0.x`). Breaking changes are allowed between
-minor versions while the major is `0`, and each break is recorded here before a
-tagged release.
+The first 1.0 release candidate freezes the public API and the published
+package migrations. The notes below record breaking changes and upgrade
+steps from the earlier betas.
 
 ## Deprecation policy
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Unreleased
+## 1.0.0-rc.1
 
-Nothing yet.
+### Shared password policy and Argon2id
+
+The package now registers the fleet password rule and hashes with Argon2id.
+
+**Deploy in two releases**, so no sign-in ever rewrites an Argon2id hash as
+bcrypt or fails to read one:
+
+1. **Preparation release**, on the current package version: set
+   `hashing.bcrypt.verify` to `false` (Laravel's bcrypt driver then also
+   verifies Argon2id) and `hashing.rehash_on_login` to `false` (an old process
+   never rehashes a new hash back to bcrypt at sign-in). A product without
+   its own `config/hashing.php` (Externa 1.x has none) adds one, or sets both
+   values from its own provider, for this release. Rebuild and verify the
+   config cache before any worker starts or traffic is served, deploy, then
+   restart every web and queue process (`php artisan queue:restart`,
+   `octane:reload`, `horizon:terminate`).
+2. **Adoption release**, with this package version: remove both overrides
+   (the package sets the driver; rehash on sign-in must be on again). Deploy
+   only after every process older than the preparation release is drained,
+   and restart web and queue processes again.
+
+**Pause password writes while old and new processes overlap.** The guarantee
+covers ordinary sign-in only: a preparation process reads both hashes and
+rehashes nothing. A password write on a preparation process (reset, change,
+admin edit, a forced rehash through `logoutOtherDevices()`) stores bcrypt,
+with its 72-byte limit, and the adoption release then refuses a long one.
+So pause those writes for as long as preparation and adoption processes run
+side by side: during a rolling adoption deploy until every preparation
+process is drained, and for the whole of a rollback. Alternatively, drain
+every preparation process before any adoption process serves traffic.
+
+To roll back, go to the preparation release, never further; each account
+written during the rollback moves back to Argon2id at its next sign-in after
+the adoption release is restored. A rollback past the preparation release
+would reject or downgrade every hash written after the adoption.
+
+**Legacy passwords of 72 bytes or more.** A bcrypt hash is accepted only for
+a submitted password of fewer than 72 bytes with no NUL byte. bcrypt hashed
+only the first 72 bytes, so a match on 72 bytes or more cannot prove the
+original had nothing after them, and rehashing it would replace the user's
+real password with that prefix. A user whose old password is 72 bytes or
+longer can no longer sign in with it and resets it through the normal
+password-reset flow; keep that flow reachable without signing in (and
+without a verified email gate in front of it).
+
+**In each product:**
+
+1. Delete its own password rules, blocklist and `PwnedPasswordVerifierService`
+   (or the `UncompromisedVerifier` binding), and its 72-byte rule: Argon2id has
+   no byte limit.
+2. Accept the package `Password::defaults()`, or, when it has administrator
+   settings, register it again with
+   `PasswordPolicyService::rule($policy, $isBreachCheckEnabled, $isMfaRequired)`
+   (see the README). Settings that stored composition flags drop them. A
+   `medium` or `weak` policy needs the password sign-in path itself to
+   challenge a second factor for every account; a product that cannot
+   guarantee that uses `strong`, and a product that later allows
+   password-only sign-in asks users with a shorter password to change it
+   first.
+3. Route every password writer through validation and an explicit hash:
+   - registration, invitation acceptance and first-run setup;
+   - password reset (Fortify `ResetUserPassword`);
+   - the user's own password change (Fortify `UpdateUserPassword`);
+   - administrator create and edit of users, including API and MCP tools;
+   - seeders, the initial super-admin and any provisioning or import
+     (`PasswordPolicyService::validatedHash()`, never the raw config value);
+   - console commands that set a password.
+   Form requests and Fortify actions use `Password::defaults()`; anything
+   else calls `validatedHash()`. Never assign a value that came from outside
+   to a `hashed` cast without one of the two: the cast stores a hash-shaped
+   string as it is.
+   The password owner reaches the context-specific check explicitly wherever
+   it is not the signed-in user: the reset action validates with
+   `PasswordPolicyService::forAccount($user)` (the user the broker resolved),
+   admin create and edit with `forAccount($target)` or the new user's
+   attributes, and writers outside a form call
+   `validatedHash($password, $owner)`.
+4. Show `PasswordPolicyService::guidance()` under new-password fields.
+   Set `access.passwords.context_words` to the product's own names and role
+   words, and pass an app name that administrators can change as the fourth
+   argument of `PasswordPolicyService::rule()`. Remove any product-owned
+   context-word rule.
+5. Remove any `hashing.driver`, `HASH_DRIVER` or `hashing.verify` override in
+   the adoption release. Test fixtures that store a literal bcrypt hash
+   through the `hashed` cast use `Hash::make()` instead.
+6. Run `php artisan access:check` on every host: it fails if PHP lacks
+   Argon2id, if another hasher is effective or if the costs are too low.
+
+Nothing is migrated: bcrypt hashes of passwords under 72 bytes keep
+verifying and move to Argon2id at each user's next successful sign-in.
+
+**Externa 1.x adoption notes.** Externa is the one product with real users.
+
+- Use the `strong` policy. Its project "two-factor required" setting is not
+  a valid `$isMfaRequired`: Fortify's password login challenges only a
+  confirmed TOTP, and the middleware accepts an enrolled passkey, so a user
+  with a passkey and no TOTP signs in with the password alone. `medium` or
+  `weak` become possible only once password sign-in challenges TOTP or a
+  passkey for every account; passkey enrolment alone is not enough.
+- Its released default policy (`weak`, 6 characters) goes away; existing
+  short passwords keep working until changed, since the rule applies to new
+  passwords only.
+- Add an app-owned `config/hashing.php` (or provider overrides) for the
+  preparation release, as above.
+- Route the super-admin seeder through `validatedHash()`, and keep the
+  password-reset route reachable for users whose legacy password is 72 bytes
+  or longer.
+- Wire the breach-check toggle to a setting of its own; version 1.5 has none.
+
+The package now needs Laravel 12.6 or later on the 12 line
+(`Password::appliedRules()`).
+
+### Narrower resource read relations
+
+Products with a perimeter view spanning several record types can register
+dedicated branch views in `ResourceTypeData::candidateTables` and pass the
+registered candidate name as the second argument to `constraintFor()`.
+Run `php artisan access:check` after deploying those views to verify the
+projected columns on the writer. Existing resource registrations and
+stored grants continue to work with the same authorization rules (#141).
+See the [candidate relation contract](docs/resource-grants.md#query-and-field-apis).
+
+### Event payloads and resource grants
+
+- `PrincipalCreatedEvent::principal` and `PrincipalDeactivatedEvent::principal`
+  now hold `Data\PrincipalData`. Use `principal->publicId` for the principal
+  UUID (formerly `principal->id`), `principal->kind` for `type`, and
+  camel-case names for the other snapshot fields. The directory still
+  returns the Eloquent model to callers. Listeners that need a product
+  relation can query their configured principal model by the public UUID.
+  Update listener tests and any code constructing these events directly.
+- `SuperAdminBypassWithheldEvent::userPublicId` replaces `user`. Resolve the
+  product's user by its public UUID when present. A null UUID still reports
+  the withheld bypass.
+- When upgrading Access, change the third parameter of product implementations
+  of `ResourceRoleDelegationContract::assertPrincipalActivation()` to
+  `?string $principalPublicId`. It is `null` on first creation and the existing
+  principal's public UUID on reactivation. Checks that only distinguish these
+  cases can keep the null check. An adapter that must support both pre-release
+  versions during rollout can accept `Principal|string|null` temporarily.
+- Use the public operators `equals`, `prefix` and `at_most` and the
+  trace-only grant provenance options described in
+  [Public API](docs/public-api.md#constraint-terms-and-provenance).
+  The compiler registration and Laravel WHERE-builder callback are supported
+  for `equals`. Other operators and live witness options remain internal.
+- Replace product reads of grant rows and source slots with
+  `ResourceGrantInventoryService`. Pass the exact organisation to every
+  grant-row read, or pass `INSTANCE_BOUNDARY` explicitly for instance grants.
+  `sourceSlots()` is global maintenance metadata for replay protection.
+  Use `CredentialCeilingService` to inspect
+  and rebind enumerated credential ceilings and `ResourceGrantData::roleBinding()`
+  to build a role selection. Existing grants and role bindings need no data
+  migration. The [governance callback contract](docs/public-api.md#governance-callbacks)
+  documents the audit fields, callback timing and replacement order.
+
+### No `schema_version` column
+
+- Nothing to do: the package tables keep their shape and gain no
+  `schema_version` column before 1.0. The reason is recorded in
+  `docs/decisions/2026-12-01-no-schema-version.md`.
+
+### Nothing deprecated ships in 1.0
+
+- `PrincipalDirectoryContract::eraseUser()` is removed. Delete users only through the
+  product's erasure orchestrator, which runs `Erasure\AccessEraser` (it
+  erases and unlinks the principals) before it hard-deletes the user row.
+  `UserHasPrincipalsException` still refuses an Eloquent hard delete of a
+  user who has principals.
+- The externa compatibility gate is removed: `Contracts\LegacyGateBeforeContract`
+  and the config keys `access.use_package_gate`, `access.gate_shadow` and
+  `access.gate_shadow_log_channel` (env `ACCESS_USE_PACKAGE_GATE`,
+  `ACCESS_GATE_SHADOW`, `ACCESS_GATE_SHADOW_LOG_CHANNEL`). `GateBefore` is
+  always the one `Gate::before`. Delete the three keys from a published
+  `config/access.php`: one left at its old default is ignored, one that asks
+  for the legacy gate (`use_package_gate` not `true`, `gate_shadow` not
+  `false`) stops the boot.
+
+### The 1.0 schema
+
+The `create_` migrations of the group, principal and resource grant tables
+changed before the freeze.
+
+- every date column of `user_groups`, `user_group_user`, `user_group_role`
+  and `principals` is `dateTime` (MySQL `TIMESTAMP` ends in 2038).
+- `user_groups` has a stored `deletion_key` (`''` while a group is active,
+  its `public_id` once soft-deleted), and both unique keys end with it, so a
+  soft-deleted group no longer reserves its name or `external_id`.
+- `user_groups.source_connection_public_id` scopes an external group ID to
+  a connection. Local and single-connection rows can keep a null connection.
+- Principal provenance uses nullable `source`, `source_connection_public_id`
+  and `external_id`. The user and owner links both require restrictive
+  foreign keys.
+- **Grant effects (#145).** `resource_grants.effect` uses a case-exact
+  `VARCHAR(96)`. Remove the old effect enum and its value CHECK while
+  keeping the grant row-shape constraints. PHP validates effects and
+  authorization fails closed for an eligible unrecognised effect. For a
+  populated store, change the column through a product migration, preserve
+  recognised values, and review and correct unrecognised values before
+  serving traffic.
+
+### Deploy checks
+
+Run `php artisan access:check` against the write connection after applying
+the schema changes. The command now inspects the live schema even when the
+migration ledger shows the migrations as applied (#133). It checks
+nullability, generated columns, indexes, unique keys, foreign keys and
+required checks or triggers. The resource grant checks run when the feature
+is enabled. Product-owned group and principal tables may use the supported
+legacy shapes described in the [public API](docs/public-api.md#tables).
+
+For ordinary lookup indexes, the required columns must be the leading
+columns in the documented order. Extra trailing columns are valid
+(#135). Primary and unique keys must enforce the exact required columns.
+
+### Upgrading from a beta
+
+The RC reset applies to disposable `0.1.0-beta.2` and `0.1.0-beta.3`
+databases. Use the populated-store procedure below for data you need to keep.
+Laravel records migration filenames, so `php artisan migrate` will not replay
+a create migration that ran on a beta. The pre-RC schema widens provisioning
+sources to 96 characters and stores tagged grant digests and epoch keys.
+The package now interprets principal and group dates as UTC, regardless of
+`app.timezone`. The group pivots `user_group_user` and `user_group_role` use
+their column pair as the primary key, as required by managed MySQL with
+`sql_require_primary_key`.
+
+Move any values from `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` and
+`ACCESS_PERMISSION_ENUM` into the product's `config/access.php`. Set
+`api_guards` and `web_guards` to arrays of guard names and `permission_enum`
+to the enum class when using `SpatiePermissionVocabulary`. Replace old
+`env()` calls in a copy published from a beta and rebuild the config cache.
+
+1. Select the disposable beta database in the application's configuration.
+   `php artisan migrate:fresh --seed` drops **every** table on that connection.
+2. Replace any package-owned published beta migration copies with the RC
+   versions. Remove superseded beta copies and republish with
+   `php artisan vendor:publish --tag=access-migrations` and, if enabled,
+   `php artisan vendor:publish --tag=access-resource-migrations`. Remove the
+   previous copies with matching basenames too so publishing writes the RC
+   file for every migration. Keep product-owned migration files and ensure
+   the host's users, roles, groups and principals are created before resource
+   grants.
+3. Run `php artisan migrate:fresh --seed` with the new package installed.
+4. Run the [deploy checks](#deploy-checks) before serving traffic.
+
+Deploy [NFKC-aware password hashing](docs/decisions/2026-12-13-password-normalisation.md)
+to all password-authenticating processes together. Older processes compare
+the original bytes and can reject a newly normalised password. Current
+processes verify raw beta hashes and rehash eligible passwords on sign-in,
+with `hashing.rehash_on_login` enabled. Existing account passwords need no
+bulk migration.
+
+For a populated database, preserve the existing data and bring the schema
+up to date with product migrations. Rehearse on a copy and compare the
+stored grants and effective access before deploying. A populated Externa
+1.x database follows the [group rehearsal](docs/externa-groups-rehearsal.md).
+
+Replace imports, type hints and container bindings for
+`Qiick\Access\Principals\PrincipalDirectory` with
+`Qiick\Access\Contracts\PrincipalDirectoryContract`. Use public group and
+role UUIDs in `ResourceGrantData` and grant inventory lookups. Update
+governance consumers to the [public snapshot fields](docs/public-api.md#governance-callbacks).
+
+### After the RC
+
+The `v1.0.0-rc.1` tag freezes the published migrations. Keep those files and
+basenames intact. Add a new, additive migration for each later schema
+change. Test the upgrade from the previous release on a populated database
+and verify that existing rows, public IDs, relationships and effective
+grants survive. Keep the previous application version usable against the
+expanded schema so an application rollback preserves the data.
+
+### Export
+
+`Export\AccessExporter::export($userId, $userPublicId, $publicIds = [],
+$organisationId = null)` returns this package's part of a person's data
+export. It takes no mode and no free-text identifiers. `$publicIds` are
+checked like the eraser's but never make a record the person's: principals
+belong to the person through their stored user link only, so passing ids
+cannot export someone else's data. The product's export orchestrator calls
+it with the person's ids and organisation scope and merges the result with
+the other packages' exports.
+
+### SuperAdminGuard constructor
+
+`SuperAdminGuard` drops its third argument (`DatabaseManager`): the guard now
+transacts on the connection of `ActiveUsersContract::query()`. Products that
+resolve it from the container need no change; code that calls
+`new SuperAdminGuard($resolver, $activeUsers, $database)` drops `$database`.
+
+`wouldLeaveNoActiveSuperAdmin($change, $lock = null, $authorize = null, $attempts = 1)`
+now owns its transaction. It and `ExclusiveSuperAdmin::write()` first take
+the super-admin mutex, the `super_admin` row of the new `access_locks` table
+(migration set `locks`, on by default; an app that turns
+`access.migrations.locks` off creates the table on the users' connection
+itself, and `access:check` asks for it). Inside another transaction on that
+connection (a test transaction, a caller's own `DB::transaction()`) the guard
+runs in a savepoint, at any committed isolation level. When that outer
+transaction's snapshot predates another super-admin write, both throw a
+`PDOException` with SQLSTATE 40001 before any callback runs: the owner of
+the outer transaction retries it (`DB::transaction(..., $attempts)` does).
+The guard refuses READ UNCOMMITTED with a `LogicException`, SQLite's
+`read_uncommitted` pragma included. Write every super-admin change on the
+active users' connection, through the guard or `ExclusiveSuperAdmin::write()`:
+another write takes no mutex.
+
+A product that wrapped the guard in its own retryable transaction (lock the
+rows the write hangs on, lock the users, re-authorise, then call the guard)
+splits that work: the locks go into `$lock`, the re-authorisation into
+`$authorize`, and its retry count into `$attempts`. The guard runs `$lock`,
+then locks candidate active users and their roles, then `$authorize`, then the
+change:
+
+```php
+// Before
+DB::transaction(function () use ($user, $actor): void {
+    $this->lockUsers([$user->id]);
+    Gate::forUser($actor)->authorize('delete', $user);
+    $guard->wouldLeaveNoActiveSuperAdmin(fn () => $this->delete($user));
+}, 3);
+
+// After
+$guard->wouldLeaveNoActiveSuperAdmin(
+    change: fn () => $this->delete($user),
+    lock: fn () => $this->lockUsers([$user->id]),
+    authorize: fn () => Gate::forUser($actor)->authorize('delete', $user),
+    attempts: 3,
+);
+```
+
+`$lock` uses locking reads only (`lockForUpdate()`): a plain read there fixes
+the InnoDB snapshot before the guard's locks, and the recount could miss a
+demotion committed while it waited. No callback keeps state across
+attempts.
+
+### Role suffixes and clearer names
+
+The public types renamed in this beta use their role suffixes. Their config
+keys, stored values (enum backing values), events and behaviour are the same.
+There are no aliases: update imports, bindings, type hints and route
+middleware with the table below (a search and replace on the short name is
+enough), then clear the config and route caches.
+
+| Previous class | Current class |
+| --- | --- |
+| `Contracts\ActiveUsers` | `Contracts\ActiveUsersContract` |
+| `Contracts\ActorResolver` | `Contracts\ActorResolverContract` |
+| `Contracts\ApiActorScopeCheck` | `Contracts\ApiActorScopeCheckContract` |
+| `Contracts\AuthorizationResponder` | `Contracts\AuthorizationResponderContract` |
+| `Contracts\GroupRoleSource` | `Contracts\GroupRoleSourceContract` |
+| `Contracts\LegacyGateBefore` | removed (see "Nothing deprecated ships in 1.0") |
+| `Contracts\ListsAllGroupRoles` | `Contracts\ListsAllGroupRolesContract` |
+| `Contracts\PermissionVocabulary` | `Contracts\PermissionVocabularyContract` |
+| `Contracts\RoleCatalog` | `Contracts\RoleCatalogContract` |
+| `Contracts\TeamContext` | `Contracts\TeamContextContract` |
+| `Contracts\TwoFactorPolicy` | `Contracts\TwoFactorPolicyContract` |
+| `Contracts\TwoFactorResponder` | `Contracts\TwoFactorResponderContract` |
+| `Contracts\ActorContext` | `Data\ActorContextData` |
+| `Contracts\ActorKind` | `Enums\ActorKindEnum` |
+| `Principals\DeactivationReason` | `Enums\DeactivationReasonEnum` |
+| `Http\EnsureTwoFactorIsEnabled` | `Http\Middleware\EnsureTwoFactorIsEnabledMiddleware` |
+| `Http\EnsureUserHasPermission` | `Http\Middleware\EnsureUserHasPermissionMiddleware` |
+| `Http\Concerns\AuthorizesWithPermission` | `Http\Concerns\AuthorizesWithPermissionTrait` |
+| `Console\CheckAccessCommand` | `Console\Commands\CheckAccessCommand` |
+
+All names are under `Qiick\Access`. Re-register the middleware aliases
+(`permission`, the 2FA gate) with the new class names. Two named arguments
+changed: `EffectivePermissionResolver::hasPermission()`,
+`hasAssignedPermission()` and `isWithinOwnerCeiling()` take
+`shouldBypassCache:` instead of `fresh:`, and
+`AccessContext::beginJob()` / `endJob()` take `isAsyncConnection:` instead
+of `async:`. Positional calls need no change. Drain queued jobs that
+serialise an `ActorContext` before deploying.
+
+The [migration tags](docs/public-api.md#migrations) publish the fixed
+filenames. Laravel records a package-loaded migration and its published
+copy under the same basename. Turn off a set's loader when the product
+takes ownership of its schema.
+
+The group-table create migration now includes a nullable
+`user_group_user.starts_at` dateTime column. Fresh databases get it when
+they migrate; an existing beta database gets it from the cutover in "The 1.0
+schema" above. Leaving it null preserves existing grants.
+
+Package timestamps use UTC. If a populated database stored principal or
+membership dates as local wall time, convert them from their original time
+zone before deploying the new reader. Direct SQL writes must supply UTC.
+
+The group-table create migration also includes the identity-provider
+columns. This is schema only: nothing reads them before 1.0.
+
+- `user_groups.source`: string(96), nullable.
+- `user_groups.external_id`: string, nullable, with a NO PAD binary
+  collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`)
+  so `'abc'` and `'abc '` stay distinct as on SQLite and PostgreSQL.
+- The unique index `user_groups_organisation_source_external_unique` on
+  (`organisation_key`, `source`, `external_id`, `deletion_key`) (see "The 1.0
+  schema").
+- `user_group_user.source`: string(96), nullable.
+- `user_group_user.granted_by`: nullable, indexed, foreign key to the users
+  table with `ON DELETE SET NULL`.
+
+Null in all of them keeps today's behaviour. An existing beta database gets
+every column, the NO PAD collation and the unique key from the cutover in
+"The 1.0 schema" above. Products that own their group tables add the same,
+or `AssertsGroupTablesSchema` fails.
 
 ## 0.1.0-beta.3
 
@@ -139,7 +544,7 @@ There is no earlier version. A product adopting 0.1.0-beta.1 follows
   keeps its own group tables (externa 1.x) sets `groups` to `false`. The
   pre-release key `access.migrations.load` makes boot fail.
 - Every guard in `auth.guards` is classified in `access.web_guards` or
-  `access.api_guards`, or boot fails (Sanctum: `ACCESS_API_GUARDS=sanctum`).
+  `access.api_guards`, or boot fails (Sanctum: add `'sanctum'` to the array).
 - Product permission middleware and FormRequest helpers are replaced by
   `EnsureUserHasPermission` (alias it as `permission`) and
   `AuthorizesWithPermission`; Policies check permissions through the resolver,

@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Laravel;
 
-use Qiick\Access\Contracts\ActorContext;
+use Qiick\Access\Data\ActorContextData;
 
 /**
  * Request-scoped (and job-scoped) store for the verified actor.
  * Bound as a scoped container instance so Laravel flushes it per request,
- * per job and per test (design §3.3). Static enter/current/clear delegate
+ * per job and per test. Static enter/current/clear delegate
  * to that instance for the product call site.
  *
  * Nested job frames (sync dispatch inside a request, or CarriesActorContext)
@@ -20,26 +20,26 @@ use Qiick\Access\Contracts\ActorContext;
  */
 final class AccessContext
 {
-    private ?ActorContext $current = null;
+    private ?ActorContextData $current = null;
 
     /**
      * Previous actors saved around nested job / middleware frames.
      *
-     * @var list<?ActorContext>
+     * @var list<?ActorContextData>
      */
     private array $nestingStack = [];
 
-    public function get(): ?ActorContext
+    public function get(): ?ActorContextData
     {
         return $this->current;
     }
 
-    public function set(?ActorContext $context): void
+    public function set(?ActorContextData $context): void
     {
         $this->current = $context;
     }
 
-    public function push(ActorContext $context): void
+    public function push(ActorContextData $context): void
     {
         $this->nestingStack[] = $this->current;
         $this->current = $context;
@@ -60,9 +60,9 @@ final class AccessContext
      * Start a job frame. Async workers replace the store; sync jobs nest so
      * the surrounding request actor is restored by endJob().
      */
-    public function beginJob(?ActorContext $context, bool $async): void
+    public function beginJob(?ActorContextData $context, bool $isAsyncConnection): void
     {
-        if ($async) {
+        if ($isAsyncConnection) {
             $this->nestingStack = [];
             $this->current = $context;
 
@@ -80,9 +80,9 @@ final class AccessContext
      * End a job frame started by beginJob().
      * Sync with no open frame is a no-op so clear()+enter() is not wiped.
      */
-    public function endJob(bool $async): void
+    public function endJob(bool $isAsyncConnection): void
     {
-        if ($async) {
+        if ($isAsyncConnection) {
             $this->nestingStack = [];
             $this->current = null;
         } elseif ($this->nestingStack !== []) {
@@ -90,13 +90,13 @@ final class AccessContext
         }
     }
 
-    /** Products call this after a credential verifies (design §3.3). */
-    public static function enter(ActorContext $context): void
+    /** Products call this after a credential verifies. */
+    public static function enter(ActorContextData $context): void
     {
         self::store()->set($context);
     }
 
-    public static function current(): ?ActorContext
+    public static function current(): ?ActorContextData
     {
         return self::store()->get();
     }

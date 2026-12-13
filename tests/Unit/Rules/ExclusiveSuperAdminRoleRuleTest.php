@@ -42,3 +42,10 @@ it('compares the role name case-insensitively', function (): void {
 it('rejects roles that are not given by name', function (): void {
     expect(roleErrors([1, 'admin']))->toBe(['Roles must be given by name.']);
 });
+
+it('uses the package role validation messages in the current locale', function (): void {
+    app()->setLocale('de');
+
+    expect(roleErrors([1]))->toBe(['Rollen müssen mit ihrem Namen angegeben werden.'])
+        ->and(roleErrors(['super-admin', 'admin']))->toBe(['Die Rolle Super-Admin kann nicht mit anderen Rollen kombiniert werden.']);
+});

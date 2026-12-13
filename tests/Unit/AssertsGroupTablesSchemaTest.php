@@ -62,6 +62,7 @@ it('fails AC17 when a required pivot index is missing', function (): void {
     Schema::create('user_group_user', function (Blueprint $table): void {
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+        $table->dateTime('starts_at')->nullable();
         $table->dateTime('expires_at')->nullable();
         $table->timestamps();
         $table->unique(['user_group_id', 'user_id']);
@@ -81,38 +82,7 @@ it('fails AC17 when a required pivot index is missing', function (): void {
 })->group('engines');
 
 it('fails AC17 when a surrogate id appears on a pivot', function (): void {
-    Schema::create('user_groups', function (Blueprint $table): void {
-        $table->id();
-        $table->uuid('public_id')->unique();
-        $table->string('name')->unique();
-        $table->text('description')->nullable();
-        $table->json('metadata')->nullable();
-        $table->uuid('organisation_id')->nullable()->index();
-        $table->boolean('is_instance')->default(false);
-        $table->timestamps();
-        $table->softDeletes();
-    });
-
-    // XOR holds so assertShape reaches the surrogate-id check on the pivot.
-    AccessSchema::ensureConstraints();
-
-    Schema::create('user_group_user', function (Blueprint $table): void {
-        $table->id();
-        $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
-        $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
-        $table->dateTime('expires_at')->nullable()->index();
-        $table->timestamps();
-        $table->unique(['user_group_id', 'user_id']);
-        $table->index('user_id');
-    });
-    Schema::create('user_group_role', function (Blueprint $table): void {
-        $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
-        $table->unsignedBigInteger('role_id');
-        $table->timestamps();
-        $table->unique(['user_group_id', 'role_id']);
-        $table->index('role_id');
-        $table->foreign('role_id')->references('id')->on('roles')->cascadeOnDelete();
-    });
+    createGroupTablesBreaking('user_group_user.surrogate:id');
 
     expect(fn () => (new AssertsGroupTablesSchema(app('db')->connection()))->assertShape())
         ->toThrow(RuntimeException::class, 'surrogate');
@@ -120,7 +90,7 @@ it('fails AC17 when a surrogate id appears on a pivot', function (): void {
 
 /**
  * Group tables in every way valid except, possibly, the name uniqueness:
- * 'global' is externa 1.x's own table, 'per organisation id' lets NULL
+ * a remaining global index leaks names, and a nullable scope key lets NULL
  * duplicates through on every engine.
  */
 function createGroupTablesWithNameUniqueness(string $nameUniqueness): void
@@ -133,10 +103,16 @@ function createGroupTablesWithNameUniqueness(string $nameUniqueness): void
         $table->json('metadata')->nullable();
         $table->uuid('organisation_id')->nullable()->index();
         $table->boolean('is_instance')->default(false);
+        $table->string('source')->nullable();
+        $table->uuid('source_connection_public_id')->nullable();
+        $table->string('source_connection_key', 36)->default('');
+        $table->string('external_id')->nullable();
         $table->timestamps();
         $table->softDeletes();
 
         if ($nameUniqueness === 'global') {
+            $table->string('organisation_key', 36)->default('');
+            $table->unique(['organisation_key', 'name']);
             $table->unique('name');
         } elseif ($nameUniqueness === 'per organisation id') {
             $table->unique(['organisation_id', 'name']);
@@ -150,26 +126,29 @@ function createGroupTablesWithNameUniqueness(string $nameUniqueness): void
     Schema::create('user_group_user', function (Blueprint $table): void {
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+        $table->dateTime('starts_at')->nullable();
         $table->dateTime('expires_at')->nullable()->index();
+        $table->string('source')->nullable();
+        $table->foreignId('granted_by')->nullable()->index()->constrained('users')->nullOnDelete();
         $table->timestamps();
-        $table->unique(['user_group_id', 'user_id']);
+        $table->primary(['user_group_id', 'user_id']);
         $table->index('user_id');
     });
     Schema::create('user_group_role', function (Blueprint $table): void {
         $table->foreignId('user_group_id')->constrained('user_groups')->cascadeOnDelete();
         $table->unsignedBigInteger('role_id');
         $table->timestamps();
-        $table->unique(['user_group_id', 'role_id']);
+        $table->primary(['user_group_id', 'role_id']);
         $table->index('role_id');
         $table->foreign('role_id')->references('id')->on('roles')->cascadeOnDelete();
     });
 }
 
-it('accepts globally unique group names, for products without organisations (externa 1.x)', function (): void {
+it('rejects a remaining global group-name constraint even with scoped uniqueness', function (): void {
     createGroupTablesWithNameUniqueness('global');
 
-    (new AssertsGroupTablesSchema(app('db')->connection()))->assertShape();
-    expect(true)->toBeTrue();
+    expect(fn () => (new AssertsGroupTablesSchema(app('db')->connection()))->assertShape())
+        ->toThrow(RuntimeException::class, 'AC-a: remove the global unique index');
 })->group('engines');
 
 it('fails AC-a when two organisation-less groups may share a name', function (string $nameUniqueness, string $failure): void {
@@ -185,9 +164,8 @@ it('fails AC-a when two organisation-less groups may share a name', function (st
 ])->group('engines');
 
 /**
- * The valid group tables (with externa's global unique name, which needs no
- * generated column) with exactly one requirement of §2.4–2.6 broken, so each
- * check of the helper has a test that fails without it.
+ * The reference group table requirements, with one requirement broken at a
+ * time so each check of the helper can be isolated.
  *
  * @param  string  $break  `<table>.<kind>:<column>`, or '' for the valid shape
  */
@@ -233,6 +211,9 @@ function createGroupTablesBreaking(string $break): void
         $column($table, 'user_groups', 'metadata', fn (Blueprint $table) => $table->json('metadata'), true);
         $column($table, 'user_groups', 'organisation_id', fn (Blueprint $table) => $table->uuid('organisation_id'), true);
         $column($table, 'user_groups', 'is_instance', fn (Blueprint $table) => $table->boolean('is_instance')->default(false), false);
+        $column($table, 'user_groups', 'source', fn (Blueprint $table) => $table->string('source'), true);
+        $column($table, 'user_groups', 'source_connection_public_id', fn (Blueprint $table) => $table->uuid('source_connection_public_id'), true);
+        $column($table, 'user_groups', 'external_id', fn (Blueprint $table) => $table->string('external_id'), true);
         $column($table, 'user_groups', 'created_at', fn (Blueprint $table) => $table->timestamp('created_at'), true);
         $column($table, 'user_groups', 'updated_at', fn (Blueprint $table) => $table->timestamp('updated_at'), true);
         $column($table, 'user_groups', 'deleted_at', fn (Blueprint $table) => $table->timestamp('deleted_at'), true);
@@ -247,10 +228,24 @@ function createGroupTablesBreaking(string $break): void
             $table->unique('public_id');
         }
 
+        $table->string('organisation_key', 36)->default('');
+
         if ($isBroken('user_groups', 'plain', 'name')) {
             $table->index('name');
         } elseif (! $isBroken('user_groups', 'missing', 'name')) {
-            $table->unique('name');
+            $table->unique(['organisation_key', 'name']);
+        }
+
+        if ($isBroken('user_groups', 'perrow', 'source,external_id')) {
+            $table->string('source_connection_key', 36)->storedAs('public_id');
+        } else {
+            $table->string('source_connection_key', 36)->default('');
+        }
+
+        if ($isBroken('user_groups', 'plain', 'source,external_id')) {
+            $table->index(['organisation_key', 'source', 'source_connection_key', 'external_id']);
+        } elseif (! $isBroken('user_groups', 'missing', 'source') && ! $isBroken('user_groups', 'missing', 'external_id')) {
+            $table->unique(['organisation_key', 'source', 'source_connection_key', 'external_id'], 'group_external_identity');
         }
 
         if (! $isBroken('user_groups', 'unindexed', 'organisation_id') && ! $isBroken('user_groups', 'missing', 'organisation_id')) {
@@ -277,14 +272,17 @@ function createGroupTablesBreaking(string $break): void
 
         $column($table, 'user_group_user', 'user_group_id', fn (Blueprint $table) => $table->unsignedBigInteger('user_group_id'), false);
         $column($table, 'user_group_user', 'user_id', fn (Blueprint $table) => $table->unsignedBigInteger('user_id'), false);
+        $column($table, 'user_group_user', 'starts_at', fn (Blueprint $table) => $table->dateTime('starts_at'), true);
         $column($table, 'user_group_user', 'expires_at', fn (Blueprint $table) => $table->dateTime('expires_at'), true);
+        $column($table, 'user_group_user', 'source', fn (Blueprint $table) => $table->string('source'), true);
+        $column($table, 'user_group_user', 'granted_by', fn (Blueprint $table) => $table->unsignedBigInteger('granted_by'), true);
         $column($table, 'user_group_user', 'created_at', fn (Blueprint $table) => $table->timestamp('created_at'), true);
         $column($table, 'user_group_user', 'updated_at', fn (Blueprint $table) => $table->timestamp('updated_at'), true);
 
         if (! $isBroken('user_group_user', 'missing', 'user_group_id') && ! $isBroken('user_group_user', 'missing', 'user_id')) {
             $isBroken('user_group_user', 'plain', 'user_group_id,user_id')
                 ? $table->index(['user_group_id', 'user_id'])
-                : $table->unique(['user_group_id', 'user_id']);
+                : ($isBroken('user_group_user', 'surrogate', 'id') ? $table->unique(['user_group_id', 'user_id']) : $table->primary(['user_group_id', 'user_id']));
         }
 
         if (! $isBroken('user_group_user', 'unindexed', 'user_id') && ! $isBroken('user_group_user', 'missing', 'user_id')) {
@@ -293,6 +291,15 @@ function createGroupTablesBreaking(string $break): void
 
         if (! $isBroken('user_group_user', 'unindexed', 'expires_at') && ! $isBroken('user_group_user', 'missing', 'expires_at')) {
             $table->index('expires_at');
+        }
+
+        if (! $isBroken('user_group_user', 'unindexed', 'granted_by') && ! $isBroken('user_group_user', 'missing', 'granted_by')) {
+            $table->index('granted_by');
+        }
+
+        if (! $isBroken('user_group_user', 'missing', 'granted_by') && ! $isBroken('user_group_user', 'unconstrained', 'granted_by')) {
+            $table->foreign('granted_by')->references('id')->on('users')
+                ->onDelete($isBroken('user_group_user', 'cascade', 'granted_by') ? 'cascade' : 'set null');
         }
 
         if (! $isBroken('user_group_user', 'missing', 'user_group_id') && ! $isBroken('user_group_user', 'unconstrained', 'user_group_id')) {
@@ -319,7 +326,7 @@ function createGroupTablesBreaking(string $break): void
         if (! $isBroken('user_group_role', 'missing', 'user_group_id') && ! $isBroken('user_group_role', 'missing', 'role_id')) {
             $isBroken('user_group_role', 'plain', 'user_group_id,role_id')
                 ? $table->index(['user_group_id', 'role_id'])
-                : $table->unique(['user_group_id', 'role_id']);
+                : ($isBroken('user_group_role', 'surrogate', 'id') ? $table->unique(['user_group_id', 'role_id']) : $table->primary(['user_group_id', 'role_id']));
         }
 
         if (! $isBroken('user_group_role', 'unindexed', 'role_id') && ! $isBroken('user_group_role', 'missing', 'role_id')) {
@@ -383,11 +390,11 @@ it('fails on each broken requirement of the group tables with its own message (A
 })->with(function (): array {
     $cases = [];
 
-    foreach (['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'created_at', 'updated_at', 'deleted_at'] as $column) {
+    foreach (['id', 'public_id', 'name', 'description', 'metadata', 'organisation_id', 'is_instance', 'source', 'source_connection_public_id', 'external_id', 'created_at', 'updated_at', 'deleted_at'] as $column) {
         $cases["user_groups without {$column}"] = ["user_groups.missing:{$column}", "AC17: expected column [user_groups.{$column}]"];
     }
 
-    foreach (['user_group_id', 'user_id', 'expires_at', 'created_at', 'updated_at'] as $column) {
+    foreach (['user_group_id', 'user_id', 'starts_at', 'expires_at', 'source', 'granted_by', 'created_at', 'updated_at'] as $column) {
         $cases["user_group_user without {$column}"] = ["user_group_user.missing:{$column}", "AC17: expected column [user_group_user.{$column}]"];
     }
 
@@ -401,7 +408,7 @@ it('fails on each broken requirement of the group tables with its own message (A
         }
     }
 
-    foreach (['user_groups' => ['description', 'metadata', 'organisation_id', 'deleted_at'], 'user_group_user' => ['expires_at']] as $table => $columns) {
+    foreach (['user_groups' => ['description', 'metadata', 'organisation_id', 'source', 'source_connection_public_id', 'external_id', 'deleted_at'], 'user_group_user' => ['starts_at', 'expires_at', 'source', 'granted_by']] as $table => $columns) {
         foreach ($columns as $column) {
             $cases["not nullable {$table}.{$column}"] = ["{$table}.notnull:{$column}", "AC17: column [{$table}.{$column}] must be nullable"];
         }
@@ -420,6 +427,11 @@ it('fails on each broken requirement of the group tables with its own message (A
         'membership group FK missing' => ['user_group_user.unconstrained:user_group_id', 'AC17: expected cascade FK [user_group_user.user_group_id] → [user_groups]'],
         'membership user FK restrict' => ['user_group_user.restrict:user_id', 'AC17: [user_group_user.user_id] FK onDelete must be cascade, got [restrict]'],
         'membership user FK elsewhere' => ['user_group_user.elsewhere:user_id', 'AC17: [user_group_user.user_id] must reference [users], got [roles]'],
+        'external_id not unique' => ['user_groups.plain:source,external_id', 'AC17: expected a unique index on [user_groups.organisation_key,source,source_connection_key,external_id]'],
+        'external_id unique per row' => ['user_groups.perrow:source,external_id', 'AC17: two groups of one organisation were saved with the same source and external_id.'],
+        'membership granted_by not indexed' => ['user_group_user.unindexed:granted_by', 'AC17: expected index on [user_group_user.granted_by]'],
+        'membership grantor FK cascade' => ['user_group_user.cascade:granted_by', 'AC17: [user_group_user.granted_by] FK onDelete must be set null, got [cascade]'],
+        'membership grantor FK missing' => ['user_group_user.unconstrained:granted_by', 'AC17: expected set null FK [user_group_user.granted_by] → [users]'],
         'role surrogate id' => ['user_group_role.surrogate:id', 'AC17: column [user_group_role.id] must be absent'],
         'role link not unique' => ['user_group_role.plain:user_group_id,role_id', 'AC17: expected unique index on [user_group_role.user_group_id,role_id]'],
         'role_id not indexed' => ['user_group_role.unindexed:role_id', 'AC17: expected index on [user_group_role.role_id]'],

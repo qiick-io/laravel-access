@@ -4,21 +4,22 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Erasure;
 
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SubjectErasedEvent;
-use Qiick\Access\Laravel\MigrationSettings;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
+use Qiick\Access\Resources\ResourceGrantPrivacyService;
+use Qiick\Access\SuperAdminGuard;
+use Qiick\Access\SuperAdminMutex;
 use RuntimeException;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -41,15 +42,16 @@ final class AccessEraser
         private readonly DatabaseManager $database,
         private readonly EffectivePermissionResolver $permissions,
         private readonly Dispatcher $events,
-        private readonly RoleCatalog $roleCatalog,
+        private readonly RoleCatalogContract $roleCatalog,
         private readonly PermissionRegistrar $registrar,
     ) {}
 
     /**
-     * @param  list<string>  $publicIds  the subject's principal and credential UUIDs
+     * @param  list<string>  $publicIds  trusted principal and credential UUIDs from the subject's verified erasure snapshot
      * @param  list<string>  $identifiers  free-text markers supplied by the product
      *
      * @throws InvalidArgumentException when the erasure inputs are invalid
+     * @throws LogicException when erasure would remove the last active super-admin
      */
     public function erase(
         string $userId,
@@ -60,54 +62,16 @@ final class AccessEraser
         ?string $organisationId = null,
         bool $dryRun = false,
     ): ErasureReport {
-        if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)
-            || ! Str::isUuid($userPublicId)
-            || ($organisationId !== null && ! Str::isUuid($organisationId))
-            || ! array_is_list($publicIds) || ! array_is_list($identifiers)) {
+        if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)) {
             throw new InvalidArgumentException('Invalid access erasure arguments.');
         }
 
-        foreach ($publicIds as $publicId) {
-            if (! is_string($publicId) || ! Str::isUuid($publicId)) {
-                throw new InvalidArgumentException('Invalid access erasure public identifier.');
-            }
-        }
-
-        foreach ($identifiers as $identifier) {
-            if (! is_string($identifier) || trim($identifier) === '') {
-                throw new InvalidArgumentException('Invalid access erasure free-text identifier.');
-            }
-        }
-
-        $user = new (MigrationSettings::userModel());
-
-        if (! $user instanceof Authenticatable) {
-            throw new LogicException('Access erasure requires an authenticatable Eloquent users model.');
-        }
-
-        // Bind numeric keys as integers to avoid a lossy string comparison against bigint.
-        $key = Str::isUuid($userId) && $user->getKeyType() === 'string'
-            ? strtolower($userId)
-            : filter_var($userId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-
-        if ($key === false) {
-            throw new InvalidArgumentException('Invalid access erasure user key.');
-        }
-
-        // Build the identity for Spatie and the resolver without reading a user row.
-        // The product can resume with only its encrypted subject snapshot.
-        $user->setRawAttributes([$user->getAuthIdentifierName() => $key]);
-        $connection = $this->principals->erasureConnection();
-
-        if ($connection->getName() !== $user->getConnection()->getName() || $connection->getName() !== $this->database->getDefaultConnection()) {
-            throw new LogicException('Access erasure requires principals, users, groups and Spatie grants on the default connection.');
-        }
-
-        $publicIds = array_map(strtolower(...), $publicIds);
-        $organisationId = $organisationId === null ? null : strtolower($organisationId);
+        $subject = ErasureSubject::resolve('erasure', $userId, $userPublicId, $publicIds, $identifiers, $organisationId, $this->principals, $this->database);
+        $connection = $subject->connection;
+        $user = $subject->user;
 
         try {
-            $stores = $connection->transaction(fn (): array => $this->eraseDatabaseStores($connection, $key, $user->getMorphClass(), $publicIds, $organisationId, $dryRun));
+            $stores = $connection->transaction(fn (): array => $this->eraseInTransaction($subject, $dryRun));
         } catch (QueryException) {
             // Laravel includes SQL bindings in QueryException messages.
             throw new RuntimeException('Access erasure database operation failed.');
@@ -126,6 +90,57 @@ final class AccessEraser
         return $report;
     }
 
+    /** @return array<string, StoreCounts> */
+    private function eraseInTransaction(ErasureSubject $subject, bool $isDryRun): array
+    {
+        $connection = $subject->connection;
+        $schema = $connection->getSchemaBuilder();
+        $erase = fn (): array => $this->eraseDatabaseStores($connection, $subject->key, $subject->user->getMorphClass(), $subject->publicIds, $subject->organisationId, $isDryRun);
+
+        if ($isDryRun) {
+            return $erase();
+        }
+
+        $hasRoleStore = $schema->hasTable(config()->string('permission.table_names.roles'));
+        $hasDirectGrants = $hasRoleStore && $schema->hasTable(config()->string('permission.table_names.model_has_roles'));
+        $hasGroupGrants = $hasRoleStore && $schema->hasTable('user_group_user') && $schema->hasTable('user_group_role');
+        $usesLifecycleMutex = $schema->hasTable('resource_grants')
+            || ($schema->hasTable('principals') && $this->principals->shouldUseLifecycleMutex());
+
+        if (($subject->organisationId === null && ($hasDirectGrants || $hasGroupGrants)) || $usesLifecycleMutex) {
+            SuperAdminMutex::assertCommittedIsolation($connection);
+            SuperAdminMutex::acquire($connection, shouldAdvance: $usesLifecycleMutex);
+        }
+
+        // Organisation removal preserves instance roles and memberships. For
+        // account erasure, inspect role holders after taking the write mutex.
+        if ($subject->organisationId !== null || ! $this->permissions->withLockingReads(
+            fn (): bool => $this->permissions->holdsErasableSuperAdminRole($subject->user, $hasDirectGrants, $hasGroupGrants),
+        )) {
+            return $erase();
+        }
+
+        $activeUsers = app()->bound(ActiveUsersContract::class) ? app(ActiveUsersContract::class) : null;
+
+        if ($activeUsers === null || $activeUsers->query()->getConnection() !== $connection) {
+            throw new LogicException('Super-admin erasure requires the active users query on the erasure connection.');
+        }
+
+        $stores = [];
+
+        // The guard flushes its cache on rollback and commit. Keep the
+        // enclosing request's unrelated verdicts and the erasure counts intact.
+        $guard = new SuperAdminGuard(clone $this->permissions, $activeUsers);
+
+        if ($guard->wouldLeaveNoActiveSuperAdmin(static function () use ($erase, &$stores): void {
+            $stores = $erase();
+        })) {
+            throw new LogicException('Access erasure would remove the last active super-admin.');
+        }
+
+        return $stores;
+    }
+
     /**
      * @param  list<string>  $publicIds
      * @return array<string, StoreCounts>
@@ -133,7 +148,13 @@ final class AccessEraser
     private function eraseDatabaseStores(Connection $connection, int|string $userId, string $morphClass, array $publicIds, ?string $organisationId, bool $isDryRun): array
     {
         $schema = $connection->getSchemaBuilder();
-        $principals = $schema->hasTable('principals')
+        $hasResourceGrants = $schema->hasTable('resource_grants');
+        $hasPrincipals = $schema->hasTable('principals');
+
+        $resourceGrants = $hasResourceGrants
+            ? (new ResourceGrantPrivacyService($this->principals))->erase($connection, $userId, $organisationId, $isDryRun)
+            : null;
+        $principals = $hasPrincipals
             ? $this->principals->erasePrincipals($userId, $publicIds, $organisationId, $isDryRun)
             : ['anonymised' => 0, 'tombstones' => 0];
         $stores = [
@@ -142,16 +163,24 @@ final class AccessEraser
             'user_group_user' => $this->counts(),
         ];
 
-        if ($schema->hasTable('user_group_user')) {
-            $memberships = $connection->table('user_group_user')->where('user_id', $userId);
+        if ($resourceGrants !== null) {
+            $stores['resource_grants'] = $this->counts(deleted: $resourceGrants['deleted'], anonymised: $resourceGrants['anonymised']);
+            $stores['resource_grant_terms'] = $this->counts(deleted: $resourceGrants['terms']);
+        }
 
-            if ($organisationId !== null) {
-                $memberships->whereIn('user_group_id', $connection->table('user_groups')
-                    ->where('organisation_id', $organisationId)->where('is_instance', false)->select('id'));
-            }
+        if ($schema->hasTable('user_group_user')) {
+            $inScope = static fn (Builder $query): Builder => $organisationId === null ? $query : $query->whereIn('user_group_id', $connection->table('user_groups')
+                ->where('organisation_id', $organisationId)->where('is_instance', false)->select('id'));
+            $memberships = $inScope($connection->table('user_group_user')->where('user_id', $userId));
+            // Other members' grants keep the membership and forget the grantor;
+            // the subject's own rows are deleted below, so a dry run counts them once.
+            $grants = $inScope($connection->table('user_group_user')->where('granted_by', $userId)->where('user_id', '!=', $userId));
 
             // The membership is only a link with a required subject foreign key.
-            $stores['user_group_user'] = $this->counts(deleted: $isDryRun ? $memberships->count() : $memberships->delete());
+            $stores['user_group_user'] = $this->counts(
+                deleted: $isDryRun ? $memberships->count() : $memberships->delete(),
+                anonymised: $isDryRun ? $grants->count() : $grants->update(['granted_by' => null]),
+            );
         }
 
         $morphKey = config()->string('permission.column_names.model_morph_key');

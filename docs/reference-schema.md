@@ -2,14 +2,20 @@
 
 The package owns and migrates `user_groups`, `user_group_user`,
 `user_group_role` and `principals` (see `docs/public-api.md`,
-Migrations). It never creates or edits Spatie's tables: Spatie's migration is
-published into each product and becomes the product's own file. This page is
-the normative shape of those product-owned tables (standards review A4,
-design §2.1–§2.3). Products assert it with `Testing\AssertsRolesSchema`
+Migrations). Each product owns its published Spatie migration. The optional
+resource grants migration adds and backfills `roles.public_id` for legacy roles.
+Products assert their Spatie schema with `Testing\AssertsRolesSchema`
 (the `roles` columns) and `Testing\AssertsSpatieTeamSchema` (the team
 columns, A3).
 
-Timestamps are stored in UTC. Future-dated columns are `dateTime`.
+The package stores and compares every managed timestamp as UTC `dateTime`,
+independently of `app.timezone`. Package model and group membership writes
+normalize input instants to UTC. Direct SQL writes must supply UTC values.
+The managed user foreign keys require a bigint users primary key.
+
+Provisioning `source` columns on `user_groups`, `user_group_user`, `principals`
+and resource grants use 96 characters with case-exact comparisons. Match
+organisations by immutable UUID.
 
 ## `roles`
 
@@ -42,15 +48,18 @@ the value of the product's `PermissionEnum`; it has no `public_id`.
 
 No other column. Expiry and grantor columns are deliberately absent: Spatie's
 `hasRole()` and `assignRole()` ignore extra pivot columns, so an expiry there
-could not be enforced. Time-boxed access is a group membership with
-`user_group_user.expires_at`, which `EloquentGroupRoleSource` filters in SQL.
+could not be enforced. For time-boxed group access, use the nullable UTC
+dateTime columns `user_group_user.starts_at` (inclusive) and `expires_at`
+(exclusive). `EloquentGroupRoleSource` applies both bounds in SQL. A group
+membership records its grantor in `user_group_user.granted_by` (null on
+delete).
 
-## Audit property shape (A5)
+## Audit property shape
 
 The package writes no audit entries. The product action that changes roles,
 permissions, groups or memberships writes one activity entry (Spatie events
 do not cover group tables), with **public identifiers only**: no bigint id
-in `properties` (conformance AC16).
+in `properties`.
 
 | Event | Subject | Properties |
 | --- | --- | --- |

@@ -49,7 +49,7 @@ final class PublishedConfigBootPhpUnitTest extends PackageTestCase
     {
         parent::setUp();
 
-        $this->assertSame(['groups' => false, 'principals' => true], config('access.migrations'));
+        $this->assertSame(['groups' => false, 'principals' => true, 'locks' => true], config('access.migrations'));
         $this->assertSame(Principal::class, config('access.principals.model'));
         $this->assertSame(['user', 'service'], config('access.principals.types'));
         $this->assertContains('logout', config('access.two_factor.exempt_route_names'));
@@ -88,7 +88,7 @@ final class PublishedConfigBootPhpUnitTest extends PackageTestCase
         unset($this->publishedConfig['migrations']);
         parent::setUp();
 
-        $this->assertSame(['groups' => true, 'principals' => true], config('access.migrations'));
+        $this->assertSame(['groups' => true, 'principals' => true, 'locks' => true], config('access.migrations'));
     }
 
     public function test_a_group_member_model_that_is_not_a_class_stops_the_boot(): void

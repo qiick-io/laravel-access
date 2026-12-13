@@ -1,9 +1,6 @@
 # Public API
 
-This page describes `develop` once the 1.0 pull requests #59, #60, #62 and
-#67 have merged; each statement that depends on one names it.
-
-Everything listed here is the public API frozen at `1.0.0`: it changes only as
+Everything listed here is the public API frozen at `v1.0.0-rc.1`. It changes only as
 the [deprecation policy](#deprecation-policy) allows. Everything else in `src/`
 is tagged `@internal` and may change in any release; products never call or
 extend it. `tests/Arch/PublicApiTest.php` fails when a class is neither `@api`
@@ -17,9 +14,8 @@ Public means the class name, its public methods, constructor, public
 properties and constants (`ActorPayloadStamper::PAYLOAD_KEY`,
 `AccessEraser::DELETE` / `ANONYMISE`, `ProbeAbility::NAME`, the readonly
 properties of the events), and for enums the case names and backing values
-(backing values are stored and compared). A method tagged `@internal` on a
-public class (`EffectivePermissionResolver::cachedVerdictCount()`, the
-erasure hooks of `EloquentPrincipalDirectory`) is not public.
+(backing values are stored and compared). The `@internal` tag excludes
+individual members, constructor options and input values from the freeze.
 
 ### `Qiick\Access`
 
@@ -31,41 +27,82 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 
 ### `Qiick\Access\Contracts`
 
-- `ActiveUsers` (interface)
-- `ActorContext` (class)
-- `ActorKind` (enum)
-- `ActorResolver` (interface)
-- `ApiActorScopeCheck` (interface)
-- `AuthorizationResponder` (interface)
-- `GroupRoleSource` (interface)
-- `LegacyGateBefore` (interface)
-- `ListsAllGroupRoles` (interface)
-- `PermissionVocabulary` (interface)
-- `RoleCatalog` (interface)
-- `TeamContext` (interface)
-- `TwoFactorPolicy` (interface)
-- `TwoFactorResponder` (interface)
+- `ActiveUsersContract` (interface)
+- `ActorResolverContract` (interface)
+- `ApiActorScopeCheckContract` (interface)
+- `AuthorizationResponderContract` (interface)
+- `GroupRoleSourceContract` (interface)
+- `GroupRoleWriteSourceContract` (interface)
+- `ListsAllGroupRolesContract` (interface)
+- `PerimeterActorResolverContract` (interface)
+- `PermissionVocabularyContract` (interface)
+- `PrincipalDirectoryContract` (interface)
+- `PrincipalNarrowingContract` (interface)
+- `ResourceConstraintCompilerContract` (interface)
+- `ResourceGrantGovernanceContract` (interface)
+- `ResourceRoleDelegationContract` (interface)
+- `RoleCatalogContract` (interface)
+- `TeamContextContract` (interface)
+- `TwoFactorPolicyContract` (interface)
+- `TwoFactorResponderContract` (interface)
+
+### `Qiick\Access\Data`
+
+- `ActorContextData` (class)
+- `PerimeterActorData` (class)
+- `PerimeterConstraintData` (class)
+- `PerimeterRequestData` (class)
+- `PrincipalData` (class)
+- `ResourceAttributeData` (class)
+- `ResourceCredentialWitnessData` (class)
+- `ResourceGrantData` (class)
+- `ResourceGrantInventoryData` (class)
+- `ResourceRelationData` (class)
+- `ResourceScopeData` (class)
+- `ResourceSourceData` (class)
+- `ResourceTypeData` (class)
+
+### `Qiick\Access\Enums`
+
+- `ActorKindEnum` (enum)
+- `BypassReasonEnum` (enum)
+- `DeactivationReasonEnum` (enum)
+- `GrantEffectEnum` (enum)
+- `GrantSubjectEnum` (enum)
+- `PasswordPolicyEnum` (enum)
 
 ### `Qiick\Access\Erasure`
 
 - `AccessEraser` (class)
 - `ErasureReport` (class)
 
+### `Qiick\Access\Export`
+
+- `AccessExporter` (class)
+
 ### `Qiick\Access\Events`
 
 - `PrincipalCreatedEvent` (class)
 - `PrincipalDeactivatedEvent` (class)
+- `ResourceGrantCreatedEvent` (class)
+- `ResourceGrantRevokedEvent` (class)
 - `SubjectErasedEvent` (class)
 - `SuperAdminBypassWithheldEvent` (class)
 
-### `Qiick\Access\Http`
+### `Qiick\Access\Groups`
 
-- `EnsureTwoFactorIsEnabled` (class)
-- `EnsureUserHasPermission` (class)
+- `UserGroup` (class)
+- `UserGroupPolicy` (class)
+- `WriteResourceGroupAction` (class)
 
 ### `Qiick\Access\Http\Concerns`
 
-- `AuthorizesWithPermission` (trait)
+- `AuthorizesWithPermissionTrait` (trait)
+
+### `Qiick\Access\Http\Middleware`
+
+- `EnsureTwoFactorIsEnabledMiddleware` (class)
+- `EnsureUserHasPermissionMiddleware` (class)
 
 ### `Qiick\Access\Laravel`
 
@@ -81,17 +118,37 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `SpatieTeamContext` (class)
 - `SpatieTeamQueueBoundary` (class)
 
+### `Qiick\Access\Passwords`
+
+- `PasswordPolicyService` (class)
+
 ### `Qiick\Access\Principals`
 
-- `DeactivationReason` (enum)
 - `EloquentPrincipalDirectory` (class)
 - `Principal` (class)
 - `PrincipalCeiling` (class)
-- `PrincipalDirectory` (interface)
 - `UserHasPrincipalsException` (class)
+
+### `Qiick\Access\Resources`
+
+- `ActivateResourcePolicyAction` (class)
+- `CredentialCeilingService` (class)
+- `GuardsResourcePerimeterTrait` (trait)
+- `GuardsResourceRoleWritesTrait` (trait)
+- `PerimeterBuilder` (class)
+- `PerimeterEvaluatorService` (class)
+- `PerimeterMissingException` (class)
+- `ResourceGrantContainmentService` (class)
+- `ResourceGrantInventoryService` (class)
+- `ResourceMaintenanceService` (class)
+- `ResourceRegistryService` (class)
+- `SyncResourceRolesAction` (class)
+- `WriteResourceGrantAction` (class)
 
 ### `Qiick\Access\Rules`
 
+- `CommonPasswordRule` (class)
+- `ContextSpecificPasswordRule` (class)
 - `ExclusiveSuperAdminRoleRule` (class)
 
 ### `Qiick\Access\Testing`
@@ -101,42 +158,305 @@ erasure hooks of `EloquentPrincipalDirectory`) is not public.
 - `AssertsRolesSchema` (class)
 - `AssertsSpatieTeamSchema` (class)
 - `DirectPermissionCheckScanner` (class)
+- `FakeAuthorizationResponderService` (class)
+- `FakeRoleCatalogService` (class)
+- `FakeTwoFactorPolicy` (class)
+- `FakeTwoFactorResponderService` (class)
+- `PerimeterConformanceService` (class)
 - `ProbeAbility` (class)
+- `ResourcePerimeterScanner` (class)
 - `TrustApiGuardInConsole` (class)
+
+The four fakes implement the app-provided authorization, role catalogue and
+two-factor contracts for Testbench and product tests. Test code binds them
+explicitly.
 
 ## Behaviour frozen at 1.0
 
 These rules are part of the contract, not implementation details; each has a
 test named in [security-checklist.md](security-checklist.md).
 
-- **`Gate::before` order** (design §3.1), with the default switches:
+### Resource grants
+
+Enable `access.resource_grants.enabled` and bind `ResourceRegistryService`,
+`PerimeterActorResolverContract`, `ActiveUsersContract`,
+`ResourceGrantGovernanceContract` and `ResourceRoleDelegationContract`.
+The registry describes managed types, resource relations, actions,
+constraints and sources. The actor adapter verifies the effective principal
+and coarse credential scopes before returning a context. It supplies
+`ResourceCredentialWitnessData` for a credential on the grants connection.
+For delegated subjects, it supplies the verified human owner's audience
+names separately in `PerimeterActorData::ownerAudiences`.
+Ordinary grant and enrollment actions prove containment against fresh
+package grants of the verified human actor under the write lock. Product
+governance and role-delegation adapters can restrict those writes further.
+`ResourceRoleDelegationContract::assertPrincipalActivation()` receives the
+offboarded principal's public UUID on reactivation and `null` on first
+creation. The check runs under the write lock before either change.
+When the package cannot prove a delegation, use a separately authorized
+provisioning action. Server code fixes `isProvisioning: true`, the policy
+authorizes the `provision-` operation, and the audit records the mode.
+Group and role audit snapshots include the affected subject and previous
+and resulting memberships or roles. The sink maps internal user keys
+to pseudonymous audit references.
+
+#### Constraint terms and provenance
+
+The `@api` constraint operators are `equals` for typed equality,
+`prefix` for whole path segments and `at_most` for an inclusive bound
+in the attribute's registered order. The public envelope includes
+`mode: allowlist` for equality and `access.any-of` for alternative
+branches. Instituta uses all three operators. Excubia uses equality.
+
+Register a `ResourceConstraintCompilerContract` as `ResourceAttributeData::compiler`
+for an attribute supporting `equals`. `constrain()` runs while the evaluator
+builds the SQL, once for each registered comparison it builds. It receives the
+Laravel query builder for one grouped WHERE clause, the operator `equals`,
+and the qualified candidate and typed operand columns. Treat both column
+strings as opaque identifiers and use the builder's `where`, `whereColumn`,
+`whereIn`, or `whereExists` methods and `getConnection()` for subqueries.
+Bind all runtime values. An empty predicate fails closed. The evaluator
+still applies the complete grant, resource, organisation and registered
+relation conditions. A compiler may use trusted request context, and should
+produce SQL without executing a query or changing state. Access proves
+delegation over the envelope and treats each compiled equality operand as an
+independent predicate. A compiler must preserve that property.
+
+`not_equals`, `not_prefix`, `at_least`, `empty`, `not_empty`, `less_than`,
+`at_or_below`, `greater_than`, `at_or_above`, `contains` and custom operators
+remain `@internal`, including their use with a compiler. Generated term
+operators such as `constant_true` and `constant_false` are internal.
+
+`ResourceGrantData::source`, `sourcePublicId`, `sourceSlot` and
+`sourceRevision` are `@api` for the trace-only sources exercised by
+Excubia. Use `new ResourceSourceData()` to register a trace-only source.
+Pass its registered name, the source UUID, a nonnegative slot up to
+65535 and a positive revision. The source name, UUID and slot identify the
+assignment across revisions. Manual grants use `manual` with the UUID,
+slot and revision omitted. `ResourceSourceData`'s live witness options
+(`table`, `publicIdColumn`, `slotColumn`, `revisionColumn`,
+`organisationColumn` and `principalColumn`) are `@internal`.
+
+#### Grant inventory and credential ceilings
+
+`ResourceGrantInventoryService::find()` looks up a grant by public UUID,
+`forSubjects()` lists grants for named subjects and `forSource()` lists
+grants from one source, optionally restricted to its source UUIDs. Every
+grant-row read requires one exact `organisationId`. Pass
+`ResourceGrantInventoryService::INSTANCE_BOUNDARY` explicitly to read
+instance grants. `null` is rejected. Collections are ordered by grant
+issuance, oldest first. These trusted server-side reads use the default
+write connection and apply no user policy.
+`ResourceGrantData::subject` and `forSubjects()` use public UUIDs for
+principals, groups and roles. An audience uses its registered name.
+Use `WriteResourceGrantAction::withinTransaction()` when reconciliation
+combines multiple reads or writes. It supplies the default connection with
+the Access writer lock held and verifies the registry revision before the
+callback. Grant methods still run their regular governance checks.
+These readers can also be used with evaluation disabled if the grant schema
+is installed.
+
+Each `ResourceGrantInventoryData` contains the public grant UUID, a
+`ResourceGrantData` with decoded canonical constraints and original
+provenance, and the UTC revocation instant and reason, when present. JSON
+object keys are unordered on every engine. An unrevoked row may still be
+scheduled or expired. `sourceSlots()` is instance-scoped maintenance data
+and operates across organisations because the source tuple has no
+organisation component. It returns only the source UUID, slot and highest
+applied revision, even after pruning. The result carries no grant rows,
+subject data, constraints or retirement reasons. Revocation reasons on
+retained grant rows are exact caller-supplied strings.
+Use a distinct reason for supersession and preserve explicit revocation when
+reconciling. `replace()` alone does not classify the reason or make it safe
+to recreate a deleted grant. Retired and expired rows may disappear after
+`access.resource_grants.prune_days`, or earlier on erasure or group deletion.
+If the distinction must outlive grant retention, persist it in the product's
+governance sink. Treat a slot with missing history as already applied and
+never infer permission from its high-water mark.
+
+Use `ResourceGrantData::roleBinding($rolePublicId)` to add the public
+`access.role-binding` version 1 allowlist envelope to an enumerated ceiling
+arm's top-level constraints. Supply a role public UUID. The binding requires
+the selected role's live matching authority. The writer also checks the
+subject type and normal grant rules.
+
+`CredentialCeilingService::inspect()` validates and returns the unrevoked
+arms of an available ceiling, including their original time windows. It
+reads from the primary connection without acquiring the writer lock and
+fails when the stored predicate or its materialized terms disagree.
+`rebind()` verifies the original profile again under the writer lock and
+moves every enumerated arm to a distinct ceiling in the same boundary
+with no unrevoked arms. Revoked history can remain on the destination.
+It preserves predicates, action, scope, windows, metadata and
+source slots, advances sourced revisions, and retires the original rows
+through the audited writer. Owner-equivalent profiles require separate
+provisioning. The product authorizes the credential move and keeps the
+credential update and previous principal's retirement in the same outer
+transaction on the default grants connection. Read-only previews can use
+`inspect()` directly. Repeat the inspection and all product reads that the
+confirmation depends on under `withinTransaction()` before moving the key.
+
+#### Governance callbacks
+
+`authorize()` runs inside the management transaction before its write. Its
+operation names are `create`, `provision-create`, `revoke`, `activate-registry`,
+`bypass-migration`, `bypass-erasure`, `bypass-maintenance`, `role-sync`,
+`group-membership`, `group-member-removal`, `group-role-sync`, `group-restore`,
+`group-delete`, `group-force-delete` and `principal-activation`. The provisioning variants
+`provision-role-sync`, `provision-group-membership`, `provision-group-role-sync`,
+`provision-group-restore` and `provision-principal-activation` identify
+explicit server-side provisioning.
+`assertDelegable()` runs for ordinary grant creation after the package
+containment check. Authorization may run even for a replay or no-op.
+
+`record()` is synchronous under the write lock. Use its supplied connection
+for transactional evidence or mirrors. An exception aborts the encompassing
+operation. The grant operations have these shapes and timing.
+
+| Operation | Before | After | Timing |
+| --- | --- | --- | --- |
+| `create` | `null` | Grant fields and `is_provisioning` | After inserting the row and terms and advancing the revision and epoch. A replay has no record. |
+| `revoke` | Original grant fields | Grant fields with `revoked_at`, `revoked_by_public_id`, `revocation_reason` and `updated_at` changed | After updating the row and epoch, while the retired row is still readable. An already-retired or missing row has no record. |
+| `prune`, `group-grant-removal` | Original grant fields | `null` | Before deleting the grant and its terms. |
+| `erase` | `public_id`, `organisation_id`, `source`, `source_public_id`, `source_slot` | `null` | Before deleting the grant and its terms. The reduced snapshot keeps predicates and subject identities out of erasure audit. |
+
+The grant fields include `public_id`, `organisation_id`, `subject_kind` and
+`subject` (the corresponding public UUID or audience name),
+`resource_type`, `scope_kind`, `scope_public_id`, `action_kind`, `action_key`,
+`action_version`, `effect`, the JSON `constraints`, `starts_at`, `expires_at`,
+and `source`, `source_public_id`, `source_slot`, `source_revision`. Grant
+snapshots include `created_by_public_id`, `revoked_by_public_id`, `created_at`
+and `updated_at`. User attribution is null when no public UUID is available.
+Use nullable fields as such and allow for integer representations from the SQL driver. A
+replacement records `revoke` followed by `create` in one transaction.
+`ResourceGrantCreatedEvent` and `ResourceGrantRevokedEvent` are delivered
+after the outermost commit, independently of synchronous audit.
+
+Role and group `record()` calls use the corresponding unprefixed operation
+after writing. A role snapshot has `organisation_id`, `subject_public_id`,
+`is_provisioning` and `role_public_ids`. A group snapshot has `public_id`,
+`organisation_id`, `is_deleted`, `role_public_ids`, `member_public_id`, `membership`
+(`starts_at` and `expires_at` or `null`) and `is_provisioning`. A forced
+deletion has a null after snapshot. `activate-registry` records before and
+after `revision` values after switching. `bypass` records a null before and
+`organisation_id`, `resource_type` and `reason` after, before maintenance runs.
+`principal-activation` records after the member principal is created or reactivated
+and its epoch advances. The before snapshot is null on creation or contains
+`public_id`, `organisation_id` and the prior `deactivated_at` on reactivation.
+The after snapshot uses the same keys with `deactivated_at` null and adds
+`is_provisioning`. Provisioning uses the same record operation.
+
+#### Evaluation and storage
+
+`PerimeterEvaluatorService` returns the authorized SQL relation for
+list, search and export, plus record and field queries. The builder returned
+by `PerimeterConstraintData::query()` exposes `access_authorized.record_key`
+for registered types. It includes `access_authorized.boundary_key` for a type
+with an organisation column and `access_authorized.field_key` for a type
+with a field column. Pass a name registered in `ResourceTypeData::candidateTables`
+as the optional second argument to `constraintFor()` to authorize a
+subset of that resource from a dedicated table or view. The subset must
+expose equivalent resource keys, boundaries, field keys, direct scopes and
+attribute values. Use the same registered name and action for its grants.
+`access:check` checks the projected columns on the writer. See the
+[candidate relation contract](resource-grants.md#query-and-field-apis).
+
+Use `orderedKeys()` for a keyset page. For sparse equality policies, register
+`ResourceTypeData::pageIndexAttribute` and `pageIndexName` for a composite
+index on the tenant, attribute and record columns. `ResourceAttributeData::pageIndexName`
+names that index directly on each built-in equality or ordinal attribute.
+Ordinal bounds expand over the registered finite `order` to look up covered
+values. Use typed columns whose equality collation matches their operands.
+
+For sparse paths, register `pagePrefixAttribute`, `pagePrefixRelation` and
+`pagePrefixIndexName`. The relation contains each record's complete path
+and every ancestor obtained by removing whole path segments. Its
+`scopeColumn` contains the exact prefix. Index the boundary, prefix and
+record columns together and maintain the relation in the same transaction
+as the resource path. Register the ancestor relation for resources that
+need consistently sparse pages across several independently granted prefixes.
+It looks up each prefix separately. A direct prefix attribute can use a
+binary-collated index on the resource table's boundary, path and record
+columns. Its range spans the active prefix operands, so widely separated
+prefixes can still cover many paths.
+
+Within a grant branch, a registered equality requirement drives candidate
+selection ahead of prefix and ordinal terms. Alternative branches keep
+their own lookups. Branches with no usable anchor use the ordered resource
+index, so a custom predicate or an unindexed column has a data-dependent
+cost. The final perimeter checks every required term on the actual resource
+and deduplicates authorized keys before applying the page limit.
+
+Authorization SQL uses the current transaction connection. A reusable,
+nonlocking primary connection compares committed epochs for the reader's
+boundary and dependency subjects with the transaction snapshot. The probe
+reconnects if its connection drops. Budget one additional database session per
+worker and connection used for these freshness checks. Instance-group membership and role changes
+are checked for affected readers across tenant boundaries. A
+relevant change raises SQLSTATE `40001`. Retry the whole transaction to
+see the new policy. An unrelated subject or tenant leaves that snapshot
+valid. Protected writes serialize on the instance-wide Access write mutex.
+Use
+`GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
+`PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
+restoration fails closed. Product queue payloads carry public record IDs.
+Use separately authorized SQL relations to compose joins, unions and
+subquery projections. A protected model builder refuses raw `getQuery()`.
+Its `toBase()` query supports reads and refuses mutations.
+Registered write adapters check the existing relation and pass a single
+typed SQL candidate to `allowsProspective()` in the same write transaction.
+Use role-write guards on subject models and `SyncResourceRolesAction` for
+Spatie pivots. Product tests register production entry points and independent
+expected observations through `PerimeterConformanceService`. Scan product
+queries including legacy ACL tables retained for rollback.
+
+The package loads `resource_grants`, `resource_grant_terms`,
+`resource_grant_source_slots`, `resource_grant_epochs` and
+`resource_grant_registry` with `access.resource_grants.migrations`
+enabled. Products retaining their own migrations use
+`access-resource-migrations` and disable the package migration loader.
+`GrantEffectEnum` defines `allow` and `deny`, stored as case-exact strings.
+The current writer accepts only `allow`. A matching effect other than `allow` fails closed on read.
+Activate a reviewed registry with `ActivateResourcePolicyAction`.
+Readers and writers using a different revision fail closed.
+`access:prune-resource-grants --dry-run` counts eligible rows.
+The daily schedule is controlled by `access.resource_grants.schedule`.
+Retention defaults to 365 days and can be extended with
+`access.resource_grants.prune_days`.
+Expired memberships, soft-deleted groups, principal tombstones, epoch counters
+and source slot high-water marks remain in storage until the product explicitly
+retires them. Source slot marks continue to block stale replays after grant
+pruning.
+
+- **`Gate::before` order**:
   no user → abstain; a bound actor that is not the Gate user → abstain; an
-  API actor → abstain (AC2); a Policy-backed ability → abstain (AC3);
+  API actor → abstain; a Policy-backed ability → abstain;
   super-admin → grant; a vocabulary permission with **no arguments** that
   the resolver grants → grant; otherwise abstain. It never returns `false`.
-  With `access.use_package_gate = false` (externa, until v2) the product's
-  `LegacyGateBefore` is the one registered callback instead; with
-  `access.gate_shadow` the other one also runs and only logs.
+  `GateBefore` is the one registered callback; the externa compatibility
+  switches were removed before 1.0, and a published config that still sets
+  them to a non-default value stops the boot.
 - **Super-admin stands alone** (decision
   [2026-11-26](decisions/2026-11-26-super-admin-key-ceiling.md), Excubia
   #474). `isSuperAdmin()` is false for a holder of super-admin and any other
   role, in any team, direct or through a live group. Such a holder keeps only
   the other roles, and `SuperAdminBypassWithheldEvent` is dispatched. With
-  teams on, a group source without `ListsAllGroupRoles` withholds every
-  bypass. `SuperAdminGuard::isProtectedFrom()` follows the assignment
-  (`holdsSuperAdminRole()`). `ExclusiveSuperAdmin::write()` is the
-  supported write path. It locks every affected user and rolls back a
-  breaking write, or a promotion by an actor who may not manage
-  super-admins.
+  teams on, a group source without `ListsAllGroupRolesContract` withholds every
+  bypass. `SuperAdminGuard::isProtectedFrom()` protects both effective and
+  scheduled instance super-admin assignments. `ExclusiveSuperAdmin::write()`
+  locks every affected user and rolls back an unauthorised promotion or a
+  role conflict. A conflict includes effective and scheduled grants through
+  the package group source. An actor needs super-admin management authority
+  when a scheduled instance grant exists before or after the write.
 - **Owner ceiling of an API actor** (`isWithinOwnerCeiling()`): for an
   ordinary owner, the permissions assigned to them (direct and group). For a
   super-admin owner, the whole vocabulary: never the Gate bypass, and never
   a permission outside the vocabulary. That last exclusion belongs to the
   super-admin ceiling only (decision
   [2026-11-26](decisions/2026-11-26-super-admin-key-ceiling.md)). The
-  ceiling is cached for the scope unless called with `fresh: true`. The
-  package's use sites (`EnsureUserHasPermission`,
-  `AuthorizesWithPermission`, `PrincipalCeiling::allows()`) always read it
+  ceiling is cached for the scope unless called with `shouldBypassCache: true`. The
+  package's use sites (`EnsureUserHasPermissionMiddleware`,
+  `AuthorizesWithPermissionTrait`, `PrincipalCeiling::allows()`) always read it
   fresh. The two middleware sites also intersect it with the credential's
   scopes.
 - **`PrincipalCeiling::allows($principal, $permission)`** checks the ceiling
@@ -147,9 +467,10 @@ test named in [security-checklist.md](security-checklist.md).
   organisation or reaches an instance type first, and a missing user give
   an empty ceiling.
 - **Group memberships** count only for exactly the member model class on the
-  default connection, skip soft-deleted groups (C7) and memberships whose
-  `expires_at` has passed (AC15); super-admin through a group counts only
-  `is_instance` groups (C30).
+  default connection and for groups that are live (C7). On a fresh read,
+  `starts_at` must be null or at or before the current time, and `expires_at`
+  must be null or later than the current time. Group super-admin
+  grants require `is_instance` (C30).
 - **Principals:** `principals.user_id` is `ON DELETE RESTRICT`, so a user
   with principals is deleted only through erasure. `deactivate()` changes
   an active principal only and never rewrites an inactive one's reason or
@@ -160,13 +481,40 @@ test named in [security-checklist.md](security-checklist.md).
   principal, so restoring the user does not bring its principals back.
   Erasure itself anonymises the row and clears that link. `isActive()` follows at
   most eight principals, the subject included.
-- **`PrincipalDirectory::eraseUser()`** is deprecated and stays until 2.0:
-  products erase users through their erasure orchestrator, which calls
-  `Erasure\AccessEraser`.
-- **Boot fails closed** on a missing required binding (AC12), Spatie's
-  permission check method on or its events off (R4, A1), an unclassified
+- **Principal narrowing:** Bind the `@api` `PrincipalNarrowingContract` to
+  retire access mirrors synchronously. Access provides a no-op default for
+  products without a mirror. A product binding runs after `deactivate()`,
+  `markErased()` or the write phase of `AccessEraser` narrows the principal
+  subtree, with the lifecycle mutex and principal row locks held. The
+  `access_locks` table must be on the principal connection. Each invocation
+  receives the organisation (null for instance scope) and before/after maps
+  keyed by affected principal public IDs, including owned service, agent and
+  ceiling principals. The maps contain type, owner principal ID, UTC
+  deactivation cutoff and reason. Implementations must support retries and
+  use the supplied connection for every write. Throwing rolls back the
+  mirror, principal and epoch changes together. Dry runs skip the hook.
+  From 1.0, adding a method, changing the signature of `narrow()` or making
+  an incompatible change to the `PrincipalState` map shape requires a major
+  release. New optional capabilities can use a separate opt-in interface.
+  `PrincipalDeactivatedEvent` is published after the outermost transaction
+  on the principal connection commits.
+- **Export (F37):** `Export\AccessExporter::export($userId, $userPublicId,
+  $publicIds = [], $organisationId = null)` reads the stores `AccessEraser`
+  writes, in the same organisation scope. `$publicIds` are checked like the
+  eraser's but never make a record the person's: principals belong to the
+  person through their stored user link only. It returns
+  `store => {basis, rows}` with `basis` `observed` for every store, rows of
+  JSON scalars, dates in RFC 3339 UTC, and no other person's user id. Records
+  that belong to the person are exported in full; records they only acted on
+  for someone else (a principal they created, a membership they granted) are
+  references: public id, what they did, when. No store holds a secret. It
+  writes and logs nothing.
+- **User deletion** goes only through the product's erasure orchestrator,
+  which calls `Erasure\AccessEraser`; `1.0.0` ships nothing deprecated.
+- **Boot fails closed** on a missing required binding, Spatie's
+  permission check method on or its events off, an unclassified
   guard, a connection that reports another name, an Eloquent group member
-  model on another connection while the package `GroupRoleSource` is bound
+  model on another connection while the package `GroupRoleSourceContract` is bound
   (#59), and an invalid `access.*` value (#60). Group roles of a member on
   another connection are refused at lookup time as well.
 
@@ -177,41 +525,49 @@ their meaning are public; renaming or removing one is a breaking change.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `access.api_guards` | `ACCESS_API_GUARDS`, empty | Guards whose users are API actors |
-| `access.web_guards` | `ACCESS_WEB_GUARDS`, `web` | Interactive session guards; every guard is in one of the two lists |
+| `access.api_guards` | `[]` | Guards whose users are API actors |
+| `access.web_guards` | `['web']` | Interactive session guards; every guard is in one of the two lists |
 | `access.trust_api_guard_in_console` | `false` | Tests only: honour the API-guard signal in console |
-| `access.permission_enum` | `ACCESS_PERMISSION_ENUM`, null | The product's PermissionEnum for `SpatiePermissionVocabulary` |
+| `access.permission_enum` | `null` | The product's PermissionEnum for `SpatiePermissionVocabulary` |
 | `access.migrations.groups` | `true` | Load the package group migration |
 | `access.migrations.principals` | `true` | Load the package principals migration |
+| `access.migrations.locks` | `true` | Load the `access_locks` migration (the super-admin mutex SuperAdminGuard and ExclusiveSuperAdmin need) |
 | `access.principals.model` | `Principal::class` | Principal model (a subclass is allowed) |
-| `access.principals.types` | `user`, `service`, `agent` | Principal types the product uses |
+| `access.principals.types` | `user`, `service`, `agent`, `ceiling` | Principal types the product uses |
 | `access.principals.organisation_required` | `false` | Organisation CHECK on principals; read when the migration runs |
 | `access.principals.instance_types` | empty | Singleton instance-level types; read when the migration runs |
-| `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `principals.user_id` and `principals.created_by`, and for the erasure check |
+| `access.users_table` | null (the users model's table) | Users table for the foreign keys of `user_group_user.user_id`, `user_group_user.granted_by`, `principals.user_id` and `principals.created_by`, and for the erasure check |
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
-| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabled` skips |
-| `access.use_package_gate` | `ACCESS_USE_PACKAGE_GATE`, `true` | Externa only, removed in v2: `false` lets `LegacyGateBefore` decide |
-| `access.gate_shadow` | `ACCESS_GATE_SHADOW`, `false` | Externa only, removed in v2: also run the other callback and log disagreements |
-| `access.gate_shadow_log_channel` | `ACCESS_GATE_SHADOW_LOG_CHANNEL`, null (default channel) | Externa only, removed in v2: the shadow log channel |
+| `access.resource_grants.enabled` | `false` | Enable the resource grant and perimeter integration |
+| `access.resource_grants.migrations` | `true` | Run the resource grant migrations when the integration is enabled |
+| `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365 |
+| `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
+| `access.passwords.policy` | `strong` | `PasswordPolicyEnum` value of the rule the package registers as `Password::defaults()`: `strong` (15), `medium` (12), `weak` (8, only with MFA enforced) |
+| `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
+| `access.passwords.mfa_required` | `false` | The product requires a second factor at every password sign-in; `medium` and `weak` need it |
+| `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be a disguised form of, next to `app.name` and the account's email local part, name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
+| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
-Environment variables: `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` (both
-comma-separated), `ACCESS_PERMISSION_ENUM`, and, for externa until v2,
-`ACCESS_USE_PACKAGE_GATE`, `ACCESS_GATE_SHADOW` and
-`ACCESS_GATE_SHADOW_LOG_CHANNEL`.
+Set guard classifications and the permission enum in the product's
+`config/access.php`.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `access:check` | Deploy check (F2, #62): the boot checks, the permission resolver, and the default connection (write PDO) with the Spatie tables, the group tables and `principals` when its migration is on; one line per problem, exit 1 on any. Read-only. A boot check that fails stops every Artisan command first, this one included, with the same message |
+| `access:prune-resource-grants {--dry-run}` | When resource grants are enabled, prune grants past the `access.resource_grants.prune_days` retention window. `--dry-run` counts eligible grants without deleting them. |
 
 ## Other names products depend on
 
 | Name | What |
 | --- | --- |
 | Queue payload key `qiick_access` | `{kind, credential_uuid}` of the API actor, stamped by `ActorPayloadStamper` and read back in the worker |
-| `qiick-standards.json` `access.direct_checks` | Listed direct `hasPermission()` sites for `Testing\DirectPermissionCheckScanner` (AC9): `site`, `reason`, `decision`, `review_by` |
-| Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for AC2 tests |
+| `qiick-standards.json` `access.direct_checks` | Listed direct `hasPermission()` sites for `Testing\DirectPermissionCheckScanner`: `site`, `reason`, `decision`, `review_by` |
+| Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for tests |
+| Translation keys `access::passwords.common`, `access::passwords.context_specific`, `access::passwords.hashed`, `access::passwords.guidance` | The blocklist and context-word messages and the length guidance (`:min`, `:max`), shipped in en, de and it |
+| Translation keys `access::roles.names_required`, `access::roles.super_admin_exclusive` | Role-list validation messages in en, de and it |
+| `hashing.driver` = `argon2id` | The provider hashes NFKC-normalised passwords and verifies eligible legacy bcrypt and raw Argon2id hashes. A successful sign-in upgrades a legacy match when `hashing.rehash_on_login` is enabled. |
 
 ## Middleware and validation rules
 
@@ -220,18 +576,29 @@ themselves (see [adoption.md](adoption.md)).
 
 | Class | Use |
 | --- | --- |
-| `Http\EnsureUserHasPermission` | `->middleware(EnsureUserHasPermission::class.':<permission>')` on routes |
-| `Http\EnsureTwoFactorIsEnabled` | On the web stack; skips `access.two_factor.exempt_route_names` |
-| `Http\Concerns\AuthorizesWithPermission` | FormRequest `authorize()` with the same decision |
+| `Http\Middleware\EnsureUserHasPermissionMiddleware` | `->middleware(EnsureUserHasPermissionMiddleware::class.':<permission>')` on routes |
+| `Http\Middleware\EnsureTwoFactorIsEnabledMiddleware` | On the web stack; skips `access.two_factor.exempt_route_names` |
+| `Http\Concerns\AuthorizesWithPermissionTrait` | FormRequest `authorize()` with the same decision |
 | `Rules\ExclusiveSuperAdminRoleRule` | Role list validation: super-admin never combined with another role |
+| `Rules\CommonPasswordRule` | Rejects a password in the shipped blocklist; part of `PasswordPolicyService::rule()` |
+| `Rules\ContextSpecificPasswordRule` | Rejects a password that as a whole is a context-specific word (`app.name`, `access.passwords.context_words`, the words a product passes to `rule()`, and the account's email local part, name and username) plus separators, digits, symbols and common substitutions; the account is the signed-in user and the validated data, or the owner given to `forAccount()`; part of `PasswordPolicyService::rule()` |
 
 ## Events and exceptions
 
 | Type | When |
 | --- | --- |
-| `Events\PrincipalCreatedEvent` | After commit: a new principal row was created by `forMember`, `createService` or `instance` (not when an existing one is returned); a rolled-back creation never reaches a listener |
-| `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call and once per principal `eraseUser()` erases. `deactivate()` preserves an inactive principal's stored reason. `markErased()` records `Erased` while retaining the user link and the original cutoff. `ownedIds` lists all directly and transitively owned principals so a listener can revoke their keys too. |
-| `Principals\UserHasPrincipalsException` | An Eloquent hard delete of a user with principals outside `eraseUser()`; other deletes fail on the restrict foreign key |
+| `Events\PrincipalCreatedEvent` | After commit when `forMember`, `createService` or `instance` creates a new principal. `principal` is a `PrincipalData` snapshot. |
+| `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call. `principal` is a `PrincipalData` snapshot. `reason` reports the stored deactivation reason. `markErased()` records `Erased` while retaining the user link and original cutoff. `ownedIds` lists the public IDs of directly and transitively owned principals so listeners can revoke their keys. |
+| `Events\SuperAdminBypassWithheldEvent` | When a mixed super-admin holder's bypass is first withheld in the current scope. `userPublicId` is the UUID from the user's stored `public_id`, or null when the user has no such UUID. |
+| `Principals\UserHasPrincipalsException` | An Eloquent hard delete of a user who still has principals (erase them first through `AccessEraser`); other deletes fail on the restrict foreign key |
+
+Both principal events capture `PrincipalData` when the directory performs
+the operation. It contains `publicId` (the principal UUID), `kind`,
+`organisationId`, `ownerPrincipalId`, provenance (`source`,
+`sourceConnectionPublicId`, `externalId`) and nullable
+`DateTimeImmutable` values (`createdAt`, `expiresAt`, `deactivatedAt`).
+Listeners receive the snapshot only after the surrounding transaction
+commits. A rollback discards the event.
 
 Other refusals use PHP's own exceptions: `InvalidArgumentException` for a
 wrong argument (an unknown principal type, an owner in another organisation),
@@ -250,22 +617,85 @@ real (not dry-run) erasure commits.
 | --- | --- | --- |
 | Groups | `database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php` | `access.migrations.groups` |
 | Principals | `database/migrations/principals/2026_11_24_100000_create_principals_table.php` | `access.migrations.principals` |
+| Locks | `database/migrations/locks/2026_12_01_000000_create_access_locks_table.php` | `access.migrations.locks` |
+| Resource grants | `database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php` | `access.resource_grants.migrations` |
 
-Both freeze at `1.0.0` (forward-only afterwards).
+The migration files freeze at the first RC or stable tag, whichever comes first.
+`access-migrations` publishes groups, principals and locks.
+`access-resource-migrations` publishes the optional resource grant set.
+Both tags preserve migration basenames and timestamps. Apply the host's user
+and Spatie role schemas before the package migrations. Resource grants require
+the group and principal tables.
 
-The package owns `user_groups`, `user_group_user`, `user_group_role` and
-`principals`; their names are fixed. Spatie's tables stay Spatie's: the
-package never creates or alters them. Products own the columns they add to
-`roles` (`public_id`, …), asserted by `Testing\AssertsRolesSchema`.
+The package owns `user_groups`, `user_group_user`, `user_group_role`,
+`principals` and `access_locks` (the super-admin mutex row); their names are
+fixed. The optional set owns `resource_grants`, `resource_grant_terms`,
+`resource_grant_source_slots`, `resource_grant_epochs` and
+`resource_grant_registry`. Products own the published Spatie tables. The
+resource grant migration adds or backfills `roles.public_id`. `Testing\AssertsRolesSchema`
+checks that public identifier and the product's role columns.
+
+- **Dates.** Every date column in the package tables uses `dateTime`. Values are UTC.
+- **Soft-deleted groups free their keys:** `user_groups.deletion_key` is a
+  stored generated column, `''` while a group is active and its `public_id`
+  once `deleted_at` is set. Both unique keys end with it
+  (`organisation_key, name, deletion_key` and
+  `organisation_key, source, source_connection_key, external_id, deletion_key`), so a deleted
+  group's name and identity-provider `external_id` can be used again.
+  `Testing\AssertsGroupTablesSchema` accepts the keys with or without it. A
+  product that owns these tables may keep deleted names reserved within each
+  organisation. The group-name key must allow reuse in sibling organisations.
+- **Source connection.** `user_groups.source_connection_public_id` identifies
+  the product's source connection. The generated `source_connection_key`
+  maps a null connection to `''` so the source's default slot stays unique.
+- **Principal provenance.** Nullable `source`, `source_connection_public_id`
+  and `external_id` reserve a provisioning identity, unique within each
+  organisation and source connection. A null connection uses the source's
+  default slot. The principal directory exports and clears these fields for
+  subject and owned records during export and erasure respectively.
+- **Case-exact identifiers.** `user_groups.external_id`, `principals.external_id`
+  and provisioning `source` columns use a NO PAD binary
+  collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`),
+  so `'abc'` and `'abc '` differ on every engine, as on PostgreSQL and
+  SQLite. Provisioning source names allow up to 96 characters.
+- **Row formats.** `resource_grants.schema_version` versions the grant
+  envelope, which includes canonical `constraints` and `predicate_digest`.
+  Groups, memberships, role links, principals and locks keep relational
+  fields and product-owned metadata. See
+  [the decision for those tables](decisions/2026-12-01-no-schema-version.md).
+
+Extend `Groups\UserGroup` for product relationships and register a subclass
+of `Groups\UserGroupPolicy` for the product model. See the
+[shared group and principal contract](resource-grants.md#shared-group-and-principal-contract)
+for policy mapping, the organisation scope, and name validation.
+When resource grants are enabled, write group lifecycle, memberships and
+role assignments through `Groups\WriteResourceGroupAction`. The group
+builder guards lifecycle and boundary columns in updates, upserts and
+counter operations. Membership and role relationships
+guard their pivot mutators and direct pivot model saves and deletes.
+In the user model's `groups()` method return `UserGroup::groupsFor($this)`
+or call `groupsFor()` on the product's group subclass. Pass each actual reverse
+relation to `PerimeterConformanceService::assertGuardedUserGroupRelation()`
+in its conformance suite. The user-side relation supports reads and directs
+assignment writes to the group action.
+
+### Unsupported write paths
+
+Raw SQL and query-builder writes such as `DB::table()`, `toBase()` and
+`newPivotQuery()` run outside the Eloquent group guard. Use
+`WriteResourceGroupAction` for lifecycle and assignment changes. Include
+`user_groups`, `user_group_user` and `user_group_role` in the protected-table
+list passed to `ResourcePerimeterScanner` in product CI. The scanner flags
+table literals, raw query escapes and dynamic table calls for review.
 
 ## Error codes
 
 The package defines no HTTP error codes: denials go through the product's
-`AuthorizationResponder` and `TwoFactorResponder`.
+`AuthorizationResponderContract` and `TwoFactorResponderContract`.
 
 ## Deprecation policy
 
-From `1.0.0` the public API is everything this page lists. Code tagged
+From `1.0.0-rc.1` the public API is everything this page lists. Code tagged
 `@internal` carries no promise.
 
 - A public name or behaviour is removed only in a major release.
@@ -276,7 +706,15 @@ From `1.0.0` the public API is everything this page lists. Code tagged
 - A security fix may tighten behaviour in a patch or minor (a boot check
   that now fails, a check that now denies). It is listed under `Security` in
   the CHANGELOG with the steps to adopt it in `UPGRADING.md`.
-- Migrations are forward-only after `1.0.0`: a schema change is a new
-  migration, never an edit.
+- **Interfaces evolve by addition only.** Every interface in
+  `Qiick\Access\Contracts` is *implemented by the app* (bound in the
+  product's container, some with a package default it may replace): adding
+  a method to one breaks every implementation, so it is a major change. A new
+  capability comes as a new optional interface the implementation may also
+  implement, as `ListsAllGroupRolesContract` does for
+  `GroupRoleSourceContract`. The package supplies the default implementation of
+  `PrincipalDirectoryContract`, which products can replace.
+- The RC freezes published migrations. Later schema changes require a new
+  additive migration and a tested, lossless upgrade path.
 - Before `1.0.0` (`0.x`), a minor may break; each break is recorded in
   `UPGRADING.md`.

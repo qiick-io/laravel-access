@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Schema;
 // Every case runs on PostgreSQL, MySQL and MariaDB in CI.
 pest()->group('engines');
 
-const PACKAGE_TABLES = ['user_groups', 'user_group_user', 'user_group_role', 'principals'];
+const PACKAGE_TABLES = ['user_groups', 'user_group_user', 'user_group_role', 'principals',
+    'resource_grants', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_registry', 'resource_grant_epochs'];
 
 beforeEach(function (): void {
     foreach ([...array_reverse(PACKAGE_TABLES), 'roles', 'users'] as $table) {
@@ -33,6 +34,7 @@ beforeEach(function (): void {
     $migrations = dirname(__DIR__, 2).'/database/migrations';
     (require "{$migrations}/groups/2026_11_22_120000_create_user_groups_tables.php")->up();
     (require "{$migrations}/principals/2026_11_24_100000_create_principals_table.php")->up();
+    (require "{$migrations}/resources/2026_12_02_000000_create_resource_grants_tables.php")->up();
 });
 
 afterEach(function (): void {

@@ -43,27 +43,45 @@ case "${MUTATE_SCOPE:-all}" in
 esac
 
 DECLARATION_ONLY_FILES=(
-  src/Contracts/ActiveUsers.php
-  src/Contracts/ActorKind.php
-  src/Contracts/ActorResolver.php
-  src/Contracts/ApiActorScopeCheck.php
-  src/Contracts/AuthorizationResponder.php
-  src/Contracts/GroupRoleSource.php
-  src/Contracts/LegacyGateBefore.php
-  src/Contracts/ListsAllGroupRoles.php
-  src/Contracts/PermissionVocabulary.php
-  src/Contracts/RoleCatalog.php
-  src/Contracts/TeamContext.php
-  src/Contracts/TwoFactorPolicy.php
-  src/Contracts/TwoFactorResponder.php
+  src/Contracts/ActiveUsersContract.php
+  src/Enums/ActorKindEnum.php
+  src/Contracts/ActorResolverContract.php
+  src/Contracts/ApiActorScopeCheckContract.php
+  src/Contracts/AuthorizationResponderContract.php
+  src/Contracts/GroupRoleSourceContract.php
+  src/Contracts/GroupRoleWriteSourceContract.php
+  src/Contracts/LegacyGateBeforeContract.php
+  src/Contracts/ListsAllGroupRolesContract.php
+  src/Contracts/PermissionVocabularyContract.php
+  src/Contracts/PerimeterActorResolverContract.php
+  src/Contracts/PrincipalNarrowingContract.php
+  src/Contracts/ResourceConstraintCompilerContract.php
+  src/Contracts/ResourceGrantGovernanceContract.php
+  src/Contracts/ResourceRoleDelegationContract.php
+  src/Contracts/RoleCatalogContract.php
+  src/Contracts/TeamContextContract.php
+  src/Contracts/TwoFactorPolicyContract.php
+  src/Contracts/TwoFactorResponderContract.php
   src/Events/PrincipalCreatedEvent.php
   src/Events/PrincipalDeactivatedEvent.php
+  src/Events/ResourceGrantCreatedEvent.php
+  src/Events/ResourceGrantRevokedEvent.php
   src/Events/SubjectErasedEvent.php
   src/Events/SuperAdminBypassWithheldEvent.php
   src/Laravel/NoTeamContext.php
-  src/Principals/DeactivationReason.php
-  src/Principals/PrincipalDirectory.php
+  src/Principals/NoPrincipalNarrowingService.php
+  src/Enums/DeactivationReasonEnum.php
+  src/Enums/BypassReasonEnum.php
+  src/Enums/GrantEffectEnum.php
+  src/Data/PerimeterActorData.php
+  src/Data/ResourceAttributeData.php
+  src/Data/ResourceGrantInventoryData.php
+  src/Data/ResourceRelationData.php
+  src/Data/ResourceSourceData.php
+  src/Data/ResourceTypeData.php
+  src/Contracts/PrincipalDirectoryContract.php
   src/Principals/UserHasPrincipalsException.php
+  src/Resources/PerimeterMissingException.php
 )
 
 minimum="${MUTATE_MIN:-95}"
@@ -74,6 +92,23 @@ if ! [[ "${shard}" =~ ^[0-9]+$ && "${shards}" =~ ^[0-9]+$ ]] || (( shards < 1 ||
   echo "::error::MUTATE_SHARD must be between 1 and MUTATE_SHARDS."
   exit 1
 fi
+# Every test boots these files, so each one alone takes 7 to 13 minutes on CI.
+# Listing them first gives each its own shard: in plain sorted order two of
+# them shared shard 4, which ran 48 minutes against 22 to 29 for the others.
+HEAVY_FILES=(
+  src/Laravel/AccessBootChecks.php
+  src/Laravel/AccessServiceProvider.php
+  src/Resources/ResourceRegistryService.php
+  src/Resources/ResourceGrantTermsService.php
+)
+heavy_first=""
+for heavy_file in "${HEAVY_FILES[@]}"; do
+  if grep -qxF "${heavy_file}" <<< "${files}"; then
+    heavy_first+="${heavy_file}"$'\n'
+  fi
+done
+files="${heavy_first}$(grep -vxF -f <(printf '%s\n' "${HEAVY_FILES[@]}") <<< "${files}" || true)"
+
 position=0
 failed=0
 summary_rows=()
@@ -99,7 +134,8 @@ while IFS= read -r file; do
     fi
   done
 
-  vendor/bin/pest --mutate --min="${minimum}" --path="${file}" "${zero_mutations_flag[@]+"${zero_mutations_flag[@]}"}" --parallel | tee "${output}"
+  # The million-row benchmark runs on each engine, independent of mutation.
+  vendor/bin/pest --mutate --min="${minimum}" --path="${file}" "${zero_mutations_flag[@]+"${zero_mutations_flag[@]}"}" --exclude-group=resource-scale --parallel | tee "${output}"
   status=${PIPESTATUS[0]}
   set -e
   echo "::endgroup::"

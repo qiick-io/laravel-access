@@ -3,11 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\ListsAllGroupRoles;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
@@ -48,22 +48,22 @@ final class TeamFilteredSuperAdminUser extends FakeAuthenticatable
 }
 
 /**
- * B2: with Spatie teams on, instance super-admin must get vocabulary permissions
+ * With Spatie teams on, instance super-admin must get vocabulary permissions
  * from permissionsFor the same way isSuperAdmin / hasPermission grant them.
  */
 it('agrees permissionsFor with isSuperAdmin for an instance super-admin under teams', function (): void {
     $admin = new TeamFilteredSuperAdminUser(1);
 
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class, ListsAllGroupRoles::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     // Every group of the user: here the current-team and instance ones.
     $groupRoles->shouldReceive('allRoleIdsFor')->andReturnUsing(fn (Authenticatable $user): array => [...$groupRoles->roleIdsFor($user), ...$groupRoles->instanceRoleIdsFor($user)]);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->with(Mockery::type(Authenticatable::class))->andReturn([]);
 
-    $vocabulary = Mockery::mock(PermissionVocabulary::class);
+    $vocabulary = Mockery::mock(PermissionVocabularyContract::class);
     $vocabulary->shouldReceive('all')->andReturn([
         FakePermissionEnum::CanShowUsers->value,
         FakePermissionEnum::CanEditUsers->value,
@@ -72,7 +72,7 @@ it('agrees permissionsFor with isSuperAdmin for an instance super-admin under te
         ->with(FakePermissionEnum::CanShowUsers->value)
         ->andReturn(true);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn('org-A');
 
     $registrar = Mockery::mock(PermissionRegistrar::class);

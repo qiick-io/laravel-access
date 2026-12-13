@@ -8,7 +8,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Bootstrap\HandleExceptions;
 use LogicException;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Tests\Support\ArchiveConnectionUser;
 use Qiick\Access\Tests\Support\OtherTableUser;
 use Qiick\Access\Tests\Support\PackageTestCase;
@@ -17,7 +17,7 @@ use RuntimeException;
 /**
  * The real bootstrap refuses a group member model on another connection than
  * the group tables (issue #27), after every provider has booted, and leaves a
- * product with its own GroupRoleSource alone.
+ * product with its own GroupRoleSourceContract alone.
  */
 final class GroupMemberConnectionBootPhpUnitTest extends PackageTestCase
 {
@@ -48,11 +48,11 @@ final class GroupMemberConnectionBootPhpUnitTest extends PackageTestCase
 
         if ($this->isLazyGroupRoleSourceBound) {
             // A product factory that needs a request or tenant context.
-            $app->bind(GroupRoleSource::class, static fn (): never => throw new LogicException('Resolved at boot.'));
+            $app->bind(GroupRoleSourceContract::class, static fn (): never => throw new LogicException('Resolved at boot.'));
         }
 
         if ($this->isOwnGroupRoleSourceBound) {
-            $app->instance(GroupRoleSource::class, new class implements GroupRoleSource
+            $app->instance(GroupRoleSourceContract::class, new class implements GroupRoleSourceContract
             {
                 public function roleIdsFor(Authenticatable $user): array
                 {

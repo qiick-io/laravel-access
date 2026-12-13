@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Illuminate\Database\Eloquent\Model;
 
 /*
  * Checklist item 14 and F12: the public API is frozen at 1.0, so every class,
@@ -73,4 +74,14 @@ it('lists every @api unit in docs/public-api.md under its namespace and kind, an
     sort($public);
 
     expect($listed)->toBe($public);
+});
+
+it('keeps unsuffixed public class names limited to established integrations', function (): void {
+    $naming = require __DIR__.'/naming-architecture.php';
+    $classes = array_column(array_filter(sourceDeclarations(), static fn (array $declaration): bool => $declaration['tag'] === 'api'
+        && $declaration['kind'] === 'class'
+        && ! is_subclass_of($declaration['name'], Model::class)
+        && preg_match('/(?:Action|Builder|Data|Command|Event|Exception|Middleware|Policy|Rule|Service|ServiceProvider)$/', $declaration['name']) !== 1), 'name');
+
+    expect($classes)->toEqualCanonicalizing($naming['legacyPublicClassNames']);
 });

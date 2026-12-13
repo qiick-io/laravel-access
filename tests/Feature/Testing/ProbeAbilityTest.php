@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Foundation\Application;
-use Qiick\Access\Contracts\ActorContext;
-use Qiick\Access\Contracts\ActorKind;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Data\ActorContextData;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Testing\ProbeAbility;
 use Qiick\Access\Tests\Support\PermissionedFakeUser;
 
 /*
- * AC2 probe: an ability defined as false. Only GateBefore's super-admin grant
+ * probe: an ability defined as false. Only GateBefore's super-admin grant
  * can make it pass, so it shows whether an actor got that grant.
  */
 
 beforeEach(function (): void {
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetScopedInstances();
 });
 
@@ -39,11 +39,11 @@ it('passes for a super-admin web session and fails behind every API actor kind (
         ->and($gate->forUser($superAdmin)->inspect($ability)->allowed())->toBeTrue()
         ->and($gate->forUser(new PermissionedFakeUser(2, ['member']))->allows($ability))->toBeFalse();
 
-    AccessContext::enter(new ActorContext(ActorKind::WebSession, $superAdmin));
+    AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $superAdmin));
     expect($gate->forUser($superAdmin)->allows($ability))->toBeTrue();
 
-    foreach ([ActorKind::ApiKey, ActorKind::OAuthGrant, ActorKind::PublicApi] as $apiKind) {
-        AccessContext::enter(new ActorContext($apiKind, $superAdmin, 'credential-uuid'));
+    foreach ([ActorKindEnum::ApiKey, ActorKindEnum::OAuthGrant, ActorKindEnum::PublicApi] as $apiKind) {
+        AccessContext::enter(new ActorContextData($apiKind, $superAdmin, 'credential-uuid'));
 
         expect($gate->forUser($superAdmin)->allows($ability))->toBeFalse();
     }

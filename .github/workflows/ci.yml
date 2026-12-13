@@ -26,14 +26,14 @@ jobs:
   # what the change can break; push, nightly and manual runs get everything.
   # Every job keeps its name and reports: steps skip, jobs never do.
   package-matrix:
-    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
+    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@2fa4ea698619ca1e51eb45a616e252af53d3dc45 # develop after #339
     with:
-      app-ui-ref: 0d97ae1429a856411c76e6de1ec258cae0eabab6
+      app-ui-ref: 2fa4ea698619ca1e51eb45a616e252af53d3dc45
       # A release PR into main runs the full matrix and the mutation sweep on
       # every class before the merge and the tag, not only after them.
       variant: ${{ github.base_ref == 'main' && 'full' || 'auto' }}
 
-  # F21: migrations freeze at the first stable tag (passes until then).
+  # F21: package migrations freeze at the first RC or stable tag.
   migrations-frozen:
     uses: qiick-io/app-ui/.github/workflows/migrations-frozen.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
 
@@ -191,6 +191,114 @@ jobs:
       - run: node tests/Erasure/run.mjs
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
 
+  # The MariaDB floor: 10.11 is an LTS until 2028 and names the isolation
+  # variable tx_isolation (transaction_isolation arrives in 11.1), so the
+  # engine group runs on it too. MariaDB 11.4 in the shared list stays the
+  # main target.
+  mariadb-floor:
+    name: Databases (MariaDB 10.11)
+    needs: package-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DB_CONNECTION: mariadb
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: qiick_package
+      DB_USERNAME: root
+      DB_PASSWORD: ''
+    services:
+      database:
+        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && 'mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7' || '' }}
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_DATABASE: qiick_package
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - name: Checkout
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+          extensions: pdo_sqlite, pdo_mysql, pcntl
+
+      - name: Install dependencies
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        run: composer update --no-interaction --prefer-dist --with-all-dependencies
+
+      - name: Pest (publish migrations with the mysql driver)
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        env:
+          DB_CONNECTION: mysql
+        run: vendor/bin/pest tests/Feature/MigrationPublishingTest.php
+
+      - name: Pest (engine group)
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+        run: vendor/bin/pest --group=engines
+
+      - run: node tests/Erasure/run.mjs
+        if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
+
+  # SQLite before 3.46 has a fixed parser stack (about 100 entries), and
+  # Debian bookworm, a common Docker base, ships 3.40. The resource perimeter
+  # tests run on it so deeper generated SQL cannot come back. The PHP image
+  # links the distribution's libsqlite3.
+  sqlite-legacy:
+    name: SQLite 3.40 (Debian bookworm)
+    needs: package-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: php:8.4-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
+    steps:
+      # Git first: without it, checkout falls back to an archive that
+      # leaves out the export-ignored tests.
+      - name: Install Git and Composer
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        env:
+          COMPOSER_VERSION: 2.11.3
+          COMPOSER_SHA256: 04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git unzip
+          curl -fsSL -o /usr/local/bin/composer "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"
+          echo "${COMPOSER_SHA256}  /usr/local/bin/composer" | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+
+      - name: Checkout
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require SQLite before 3.46
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        run: |
+          php <<'PHP'
+          <?php
+          $version = (new PDO('sqlite::memory:'))->query('select sqlite_version()')->fetchColumn();
+          echo "SQLite {$version}", PHP_EOL;
+          exit(version_compare($version, '3.46.0', '<') ? 0 : 1);
+          PHP
+
+      - name: Install dependencies
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        run: composer update --no-interaction --prefer-dist --with-all-dependencies
+
+      - name: Pest (resource perimeter)
+        if: needs.package-matrix.outputs.docs-only != 'true'
+        run: vendor/bin/pest tests/Feature/Resources tests/Unit/Resources
+
   # The fleet erasure suite once on every run, unconditionally (the drift
   # check requires one run.mjs step that nothing can skip); the matrix cells
   # and the server databases run it again where they run.
@@ -281,10 +389,13 @@ jobs:
         run: test "${SHARDS_RESULT}" = success
 
   standards:
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui develop after #360
     with:
       standards: true
       registry: false
+
+  reuse:
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui develop after #360
 
   pr-title:
     if: github.event_name == 'pull_request'

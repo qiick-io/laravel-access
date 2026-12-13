@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\GroupRoleSource;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\KeyedRole;
@@ -76,10 +76,10 @@ it('resolves direct and group roles through a role model whose key is not id', f
     $user = SpatieUser::query()->create(['email' => 'keyed@example.com']);
     DB::table('model_has_roles')->insert(['role_key' => $directRoleKey, 'model_type' => SpatieUser::class, 'model_id' => $user->id]);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([$groupRoleKey]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     $resolver = app(EffectivePermissionResolver::class);

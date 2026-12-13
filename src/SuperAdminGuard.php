@@ -5,24 +5,31 @@ declare(strict_types=1);
 namespace Qiick\Access;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Collection;
-use Qiick\Access\Contracts\ActiveUsers;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Throwable;
+use LogicException;
+use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use RuntimeException;
 
 /**
  * Who may manage super-admins, which targets are protected, and whether a change
- * would leave zero active super-admins (completeness review §3.5 / A7).
+ * would leave zero active super-admins.
  *
  * Counts through {@see EffectivePermissionResolver::isSuperAdmin()} (direct and
- * group), scoped to {@see ActiveUsers}. Break-glass local sign-in stays in
- * products / laravel-oidc (R7); they combine {@see EffectivePermissionResolver::isDirectSuperAdmin()}
- * with {@see TwoFactorPolicy::hasUsableFactor()}.
+ * group), scoped to {@see ActiveUsersContract}. Break-glass local sign-in stays in
+ * products / laravel-oidc; they combine {@see EffectivePermissionResolver::isDirectSuperAdmin()}
+ * with {@see TwoFactorPolicyContract::hasUsableFactor()}.
  *
- * `wouldLeaveNoActiveSuperAdmin` takes `SELECT … FOR UPDATE` locks on the
- * active-user set so concurrent demotions cannot both commit to zero (B1), and
- * recounts from the database with resolver/relation caches cleared (B2).
+ * `wouldLeaveNoActiveSuperAdmin` first takes {@see SuperAdminMutex} (the one
+ * mutex of every super-admin write, which also fails a stale snapshot as a
+ * serialization failure), then `SELECT … FOR UPDATE` locks on the candidate active-user
+ * set and their role assignments, in a transaction on that set's
+ * connection, so concurrent demotions cannot both commit to zero. The
+ * recount uses locking (current) reads with resolver/relation caches
+ * cleared. Every super-admin change goes through this guard or
+ * ExclusiveSuperAdmin::write() on the active users' connection; a write
+ * elsewhere takes no mutex and is not serialised.
  *
  * @api
  */
@@ -30,8 +37,7 @@ final class SuperAdminGuard
 {
     public function __construct(
         private readonly EffectivePermissionResolver $resolver,
-        private readonly ActiveUsers $activeUsers,
-        private readonly DatabaseManager $database,
+        private readonly ActiveUsersContract $activeUsers,
     ) {}
 
     public function canManageSuperAdmins(?Authenticatable $actor): bool
@@ -41,67 +47,132 @@ final class SuperAdminGuard
 
     public function isProtectedFrom(?Authenticatable $actor, Authenticatable $target): bool
     {
-        // The assignment, not the bypass: a mixed holder whose bypass is
-        // withheld stays out of an ordinary admin's reach.
-        return ! $this->canManageSuperAdmins($actor) && $this->resolver->holdsSuperAdminRole($target);
+        // Protect the assignment as soon as it is scheduled, including when
+        // an effective holder's bypass is withheld because of another role.
+        return ! $this->canManageSuperAdmins($actor)
+            && ($this->resolver->hasScheduledSuperAdminRole($target) || $this->resolver->holdsSuperAdminRole($target));
     }
 
     /**
-     * Runs `$change` in a transaction. When the instance already had an active
-     * super-admin and would have none afterwards, rolls back and returns true.
-     * Otherwise commits and returns false. Re-throws other failures after rollback.
+     * Runs `$change` in one transaction the guard opens on the active users'
+     * connection. When the instance had an active super-admin and would have
+     * none afterwards, rolls back and returns true; otherwise commits and
+     * returns false. Other failures roll back and are re-thrown; a deadlock
+     * or serialization failure retries the whole transaction up to
+     * `$attempts` times, so no callback may keep state across attempts.
+     *
+     * This is the one supported pattern for a guarded write, in this order:
+     *
+     * 1. the guard takes SuperAdminMutex;
+     * 2. `$lock` takes the caller's own locks (the rows the write hangs on,
+     *    the users it touches) with locking reads;
+     * 3. the guard locks candidate active users and their role assignments;
+     * 4. `$authorize` re-checks the actor against the locked state; throwing
+     *    refuses the write;
+     * 5. the guard counts with locking reads, runs `$change`, counts again.
+     *
+     * Inside another transaction on that connection it runs in a savepoint,
+     * which it rolls back alone when the change would leave no super-admin,
+     * at READ COMMITTED, REPEATABLE READ or SERIALIZABLE. When the outer
+     * snapshot predates another super-admin write, the mutex throws a
+     * serialization failure (SQLSTATE 40001) before any callback runs. Nested,
+     * `$attempts` does not retry: the outer transaction's owner retries it.
+     * The resolver's cache is flushed afterwards, so no verdict read inside a
+     * rolled-back transaction survives.
      *
      * @param  callable(): mixed  $change
+     * @param  (callable(): mixed)|null  $lock  the caller's locks, locking reads only
+     * @param  (callable(): mixed)|null  $authorize  re-authorisation against the locked state
+     * @param  positive-int  $attempts
+     *
+     * @throws LogicException before any callback runs, at READ UNCOMMITTED or on an unknown driver
+     * @throws \PDOException SQLSTATE 40001 when the transaction's snapshot predates another super-admin write
      */
-    public function wouldLeaveNoActiveSuperAdmin(callable $change): bool
+    public function wouldLeaveNoActiveSuperAdmin(callable $change, ?callable $lock = null, ?callable $authorize = null, int $attempts = 1): bool
     {
-        $connection = $this->database->connection();
-        $connection->beginTransaction();
+        // The connection the active users are locked and recounted on, so the
+        // rollback undoes the change where those rows live.
+        $connection = $this->activeUsers->query()->getConnection();
+        SuperAdminMutex::assertCommittedIsolation($connection);
+        // Thrown inside the transaction to roll it back, caught below: not a concurrency error, so never retried.
+        $wouldLeaveNoSuperAdmin = new RuntimeException('The change would leave no active super-admin.');
 
         try {
-            $hadActiveSuperAdmin = $this->hasActiveSuperAdminUnderLock();
-            $change();
-            $wouldLeave = $hadActiveSuperAdmin && ! $this->hasActiveSuperAdminUnderLock();
+            $connection->transaction(function () use ($connection, $change, $lock, $authorize, $wouldLeaveNoSuperAdmin): void {
+                SuperAdminMutex::acquire($connection);
 
-            if ($wouldLeave) {
-                $connection->rollBack();
+                if ($lock !== null) {
+                    $lock();
+                }
 
-                return true;
+                $activeUsers = $this->lockActiveUsersAndRoles();
+
+                if ($authorize !== null) {
+                    $authorize();
+                }
+
+                $hadActiveSuperAdmin = $this->hasActiveSuperAdmin($activeUsers);
+                $change();
+
+                if ($hadActiveSuperAdmin && ! $this->hasActiveSuperAdmin($this->lockActiveUsersAndRoles())) {
+                    throw $wouldLeaveNoSuperAdmin;
+                }
+            }, $attempts);
+        } catch (RuntimeException $exception) {
+            if ($exception !== $wouldLeaveNoSuperAdmin) {
+                throw $exception;
             }
 
-            $connection->commit();
-
-            return false;
-        } catch (Throwable $throwable) {
-            $connection->rollBack();
-
-            throw $throwable;
-        }
-    }
-
-    /**
-     * Lock active users, then decide super-admin from a fresh DB read (no warm
-     * resolver cache, no stale Eloquent role relations).
-     */
-    private function hasActiveSuperAdminUnderLock(): bool
-    {
-        /** @var Collection<int, mixed> $activeUsers */
-        $activeUsers = $this->activeUsers->query()->lockForUpdate()->get();
-
-        foreach ($activeUsers as $user) {
-            if (! $user instanceof Authenticatable) {
-                continue;
-            }
-
-            // Drop process-local cache and loaded roles/permissions so the next
-            // isSuperAdmin() hits the database as it stands in this transaction.
-            $this->resolver->forget($user);
-
-            if ($this->resolver->isSuperAdmin($user)) {
-                return true;
-            }
+            return true;
+        } finally {
+            // Verdicts read inside a rolled-back transaction (or savepoint) are void.
+            $this->resolver->flush();
         }
 
         return false;
+    }
+
+    /**
+     * Locks candidate active users, then their role assignments, with locking reads
+     * only, so the first plain read (and the InnoDB snapshot) comes after.
+     *
+     * @return Collection<int, Authenticatable>
+     */
+    private function lockActiveUsersAndRoles(): Collection
+    {
+        /** @var Collection<int, mixed> $activeUsers */
+        $activeUsers = $this->resolver->superAdminCandidates($this->activeUsers->query())->lockForUpdate()->get();
+        $activeUsers = $activeUsers->filter(static fn (mixed $user): bool => $user instanceof Authenticatable);
+
+        foreach ($activeUsers as $user) {
+            $this->resolver->lockRoleAssignments($user);
+        }
+
+        return $activeUsers;
+    }
+
+    /**
+     * Decides super-admin from a fresh DB read: no warm resolver cache, no
+     * stale Eloquent role relations.
+     *
+     * @param  Collection<int, Authenticatable>  $activeUsers
+     */
+    private function hasActiveSuperAdmin(Collection $activeUsers): bool
+    {
+        // Locking reads return the latest committed rows even where the
+        // transaction's snapshot is older (InnoDB REPEATABLE READ).
+        return $this->resolver->withLockingReads(function () use ($activeUsers): bool {
+            foreach ($activeUsers as $user) {
+                // Drop process-local cache and loaded roles/permissions so the next
+                // isSuperAdmin() hits the database as it stands in this transaction.
+                $this->resolver->forget($user);
+
+                if ($this->resolver->isSuperAdmin($user)) {
+                    return true;
+                }
+            }
+
+            return false;
+        });
     }
 }

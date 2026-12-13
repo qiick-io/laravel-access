@@ -11,12 +11,11 @@ use Illuminate\Support\Str;
 use Qiick\Access\Laravel\AccessSchema;
 
 /*
- * The package create_principals_table migration (design §15.2 / §15.3) on the
+ * The package create_principals_table migration on the
  * configured engine; CI runs the `engines` group on PostgreSQL, MySQL and
  * MariaDB too. The generated organisation_key column closes the NULL hole in
- * the membership unique index on every engine (P1); the organisation CHECK and
- * the instance singleton apply only when the product requires organisations (P2,
- * P3), and the config is read when the migration runs (P9).
+ * the membership unique index on every engine; the organisation CHECK and
+ * the instance singleton apply only when the product requires organisations, and the config is read when the migration runs.
  */
 
 beforeEach(function (): void {
@@ -32,7 +31,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    Schema::dropIfExists('principals');
+    Schema::withoutForeignKeyConstraints(static fn () => Schema::dropIfExists('principals'));
     Schema::dropIfExists('users');
     config()->set('access.principals.organisation_required', false);
     config()->set('access.principals.instance_types', []);
@@ -69,14 +68,51 @@ it('creates the principals table with the design columns', function (): void {
 
     expect(Schema::hasColumns('principals', [
         'id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'name', 'created_by',
-        'expires_at', 'deactivated_at', 'deactivation_reason', 'metadata', 'created_at', 'updated_at',
-        'organisation_key', 'instance_type',
+        'expires_at', 'deactivated_at', 'deactivation_reason', 'source', 'source_connection_public_id', 'external_id',
+        'metadata', 'created_at', 'updated_at', 'organisation_key', 'source_connection_key', 'instance_type',
     ]))->toBeTrue()
         ->and(collect(Schema::getIndexes('principals'))->pluck('name'))->toContain('principals_membership_unique');
 
     principalsMigration()->down();
 
     expect(Schema::hasTable('principals'))->toBeFalse();
+})->group('engines');
+
+it('allows two identity-provider connections in one organisation to reuse an external ID', function (): void {
+    principalsMigration()->up();
+    $provenance = ['organisation_id' => (string) Str::uuid(), 'source' => 'scim', 'external_id' => 'fixture-subject'];
+    $firstConnection = (string) Str::uuid();
+    $secondConnection = (string) Str::uuid();
+    $firstPrincipal = insertPrincipal([...$provenance, 'user_id' => 1, 'source_connection_public_id' => $firstConnection]);
+    $secondPrincipal = insertPrincipal([...$provenance, 'user_id' => 2, 'source_connection_public_id' => $secondConnection]);
+    $defaultPrincipal = insertPrincipal($provenance);
+
+    expect(DB::table('principals')->where('id', $firstPrincipal)->value('source_connection_key'))->toBe($firstConnection)
+        ->and(DB::table('principals')->where('id', $secondPrincipal)->value('source_connection_key'))->toBe($secondConnection)
+        ->and(DB::table('principals')->where('id', $defaultPrincipal)->value('source_connection_key'))->toBe('')
+        ->and(fn () => insertPrincipal([...$provenance, 'source_connection_public_id' => $firstConnection]))->toThrow(QueryException::class)
+        ->and(fn () => insertPrincipal($provenance))->toThrow(QueryException::class);
+})->group('engines');
+
+it('keys provisioned principals by source and case-exact external id in each boundary', function (): void {
+    principalsMigration()->up();
+    $organisationId = (string) Str::uuid();
+    $provenance = ['type' => 'agent', 'source' => 'scim', 'external_id' => 'engineer'];
+    $organisationPrincipal = [...$provenance, 'organisation_id' => $organisationId];
+
+    insertPrincipal($provenance);
+    insertPrincipal($organisationPrincipal);
+    insertPrincipal([...$organisationPrincipal, 'organisation_id' => (string) Str::uuid()]);
+    insertPrincipal([...$organisationPrincipal, 'source' => 'oidc']);
+    insertPrincipal([...$organisationPrincipal, 'external_id' => 'Engineer']);
+    insertPrincipal([...$organisationPrincipal, 'external_id' => 'engineer ']);
+    insertPrincipal(['type' => 'agent', 'organisation_id' => $organisationId]);
+    insertPrincipal(['type' => 'agent', 'organisation_id' => $organisationId]);
+
+    expect(fn () => insertPrincipal($provenance))->toThrow(QueryException::class)
+        ->and(fn () => insertPrincipal($organisationPrincipal))->toThrow(QueryException::class)
+        ->and(DB::table('principals')->where('external_id', 'engineer ')->count())->toBe(1)
+        ->and(DB::table('principals')->count())->toBe(8);
 })->group('engines');
 
 it('stores the generated organisation and instance keys', function (): void {
@@ -153,7 +189,7 @@ it('enforces the organisation rule and the instance singleton when organisations
         ->and(DB::table('principals')->count())->toBe(3);
 })->group('engines');
 
-it('refuses an instance principal with a user on every engine (review B1)', function (): void {
+it('refuses an instance principal with a user on every engine', function (): void {
     config()->set('access.principals.organisation_required', true);
     config()->set('access.principals.instance_types', ['instance_service']);
     principalsMigration()->up();
@@ -174,7 +210,7 @@ it('requires an organisation for every type when no instance type is declared', 
         ->and(fn () => insertPrincipal(['type' => 'instance_service']))->toThrow(QueryException::class);
 })->group('engines');
 
-it('refuses instance types without required organisations (review N4)', function (): void {
+it('refuses instance types without required organisations', function (): void {
     config()->set('access.principals.instance_types', ['instance_service']);
 
     expect(fn () => principalsMigration()->up())->toThrow(InvalidArgumentException::class, 'organisation_required')
@@ -196,7 +232,7 @@ it('refuses instance types that are not plain type names', function (mixed $inst
     'not a list' => ['instance_service'],
 ]);
 
-it('refuses to delete a user who still has a principal, and keeps principals when their owner or creator goes', function (): void {
+it('restricts user and owner deletion while preserving a principal whose creator is deleted', function (): void {
     principalsMigration()->up();
 
     $ownerId = insertPrincipal(['user_id' => 1, 'created_by' => 2]);
@@ -206,18 +242,18 @@ it('refuses to delete a user who still has a principal, and keeps principals whe
     expect(fn () => DB::table('users')->where('id', 1)->delete())->toThrow(QueryException::class);
 
     DB::table('users')->where('id', 2)->delete();
-    DB::table('principals')->where('id', $ownerId)->delete();
+    expect(fn () => DB::table('principals')->where('id', $ownerId)->delete())->toThrow(QueryException::class);
 
     $agent = DB::table('principals')->where('id', $agentId)->first();
 
     expect($agent)->not->toBeNull()
-        ->and($agent->owner_principal_id)->toBeNull()
+        ->and($agent->owner_principal_id)->toBe($ownerId)
         ->and($agent->created_by)->toBeNull()
         ->and(DB::table('users')->where('id', 1)->exists())->toBeTrue()
         ->and(fn () => insertPrincipal(['user_id' => 99]))->toThrow(QueryException::class);
 })->group('engines');
 
-it('restores the organisation rule after a product rebuilds the table to add its organisation foreign key (review B2)', function (): void {
+it('restores the organisation rule after a product rebuilds the table to add its organisation foreign key', function (): void {
     config()->set('access.principals.organisation_required', true);
     config()->set('access.principals.instance_types', ['instance_service']);
     principalsMigration()->up();
@@ -225,7 +261,7 @@ it('restores the organisation rule after a product rebuilds the table to add its
         $table->uuid('id')->primary();
     });
 
-    // The product migration of design §15.5; SQLite rebuilds the table for it.
+    // A product migration that alters principals; SQLite rebuilds the table for it.
     Schema::table('principals', function (Blueprint $table): void {
         $table->foreign('organisation_id')->references('id')->on('organisations')->restrictOnDelete();
     });
@@ -237,4 +273,22 @@ it('restores the organisation rule after a product rebuilds the table to add its
 
     Schema::dropIfExists('principals');
     Schema::dropIfExists('organisations');
+})->group('engines');
+
+it('stores every principal date as DATETIME, never the 2038-bound TIMESTAMP', function (): void {
+    if (DB::connection()->getDriverName() === 'pgsql') {
+        $this->markTestSkipped('PostgreSQL maps dateTime() and timestamp() to the same type.');
+    }
+
+    principalsMigration()->up();
+    $dateColumnTypes = [];
+
+    foreach (Schema::getColumns('principals') as $column) {
+        if (str_ends_with($column['name'], '_at')) {
+            $dateColumnTypes[$column['name']] = $column['type_name'];
+        }
+    }
+
+    expect($dateColumnTypes)->toHaveCount(4)
+        ->and(array_unique(array_values($dateColumnTypes)))->toBe(['datetime']);
 })->group('engines');

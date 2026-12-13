@@ -24,12 +24,14 @@
         "source": "https://github.com/qiick-io/laravel-access"
     },
     "require": {
-        "php": "^8.3",
+        "php": "^8.4",
         "illuminate/auth": "^12.0 || ^13.0",
         "illuminate/contracts": "^12.0 || ^13.0",
         "illuminate/database": "^12.0 || ^13.0",
+        "illuminate/hashing": "^12.0 || ^13.0",
         "illuminate/http": "^12.0 || ^13.0",
         "illuminate/support": "^12.0 || ^13.0",
+        "illuminate/validation": "^12.6 || ^13.0",
         "spatie/laravel-permission": "^8.0"
     },
     "require-dev": {

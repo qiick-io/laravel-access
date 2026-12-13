@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -41,7 +42,7 @@ afterEach(function (): void {
     Schema::dropIfExists('users');
 });
 
-it('creates the package group tables with expires_at public_id and metadata, leaving Spatie tables alone (AC17)', function (): void {
+it('creates the package group tables with membership windows, leaving Spatie tables alone (AC17)', function (): void {
     $rolesColumnsBefore = collect(app('db')->connection()->getSchemaBuilder()->getColumns('roles'))
         ->pluck('name')
         ->sort()
@@ -61,7 +62,7 @@ it('creates the package group tables with expires_at public_id and metadata, lea
             'is_instance',
             'deleted_at',
         ]))->toBeTrue()
-        ->and(Schema::hasColumns('user_group_user', ['user_id', 'user_group_id', 'expires_at']))->toBeTrue()
+        ->and(Schema::hasColumns('user_group_user', ['user_id', 'user_group_id', 'starts_at', 'expires_at', 'source', 'granted_by']))->toBeTrue()
         ->and(Schema::hasColumns('user_group_role', ['user_group_id', 'role_id']))->toBeTrue();
 
     $rolesColumnsAfter = collect(app('db')->connection()->getSchemaBuilder()->getColumns('roles'))
@@ -90,6 +91,7 @@ it('creates the package group tables with expires_at public_id and metadata, lea
     $connection->table('user_group_user')->insert([
         'user_group_id' => $groupId,
         'user_id' => 1,
+        'starts_at' => null,
         'expires_at' => null,
         'created_at' => now(),
         'updated_at' => now(),
@@ -103,7 +105,7 @@ it('creates the package group tables with expires_at public_id and metadata, lea
 
     expect($connection->table('user_group_role')->count())->toBe(1);
 
-    // Instance group with organisation_id set must violate the XOR CHECK (AC17/C75).
+    // Instance group with organisation_id set must violate the XOR CHECK (C75).
     expect(fn () => $connection->table('user_groups')->insert([
         'public_id' => (string) Str::uuid(),
         'name' => 'bad-instance',
@@ -169,7 +171,7 @@ it('points the membership user_id foreign key at access.users_table when set', f
     config()->set('access.users_table', null);
 })->group('engines');
 
-it('restores the instance-group rule after a product rebuilds the table (review B2)', function (): void {
+it('restores the instance-group rule after a product rebuilds the table', function (): void {
     /** @var Migration $migration */
     $migration = require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php';
     $migration->up();
@@ -218,4 +220,112 @@ it('scopes group names to their organisation, one name per instance level (AC-a)
     expect(fn () => $insertGroup('Editors', $organisationA))->toThrow(QueryException::class)
         ->and(fn () => $insertGroup('Editors', null))->toThrow(QueryException::class)
         ->and($connection->table('user_groups')->where('name', 'Editors')->count())->toBe(3);
+})->group('engines');
+
+it('keys identity-provider groups by organisation, source connection and case-exact external id', function (): void {
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $connection = app('db')->connection();
+    $insertGroup = static fn (?string $source, ?string $externalId, ?string $organisationId, ?string $sourceConnection = null): bool => $connection->table('user_groups')->insert([
+        'public_id' => (string) Str::uuid7(), 'name' => (string) Str::uuid(), 'organisation_id' => $organisationId,
+        'is_instance' => false, 'source' => $source, 'source_connection_public_id' => $sourceConnection,
+        'external_id' => $externalId, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $organisationA = (string) Str::uuid();
+    $sourceConnectionA = (string) Str::uuid();
+
+    // Local groups (source and external_id null) are today's groups: any number of them.
+    $insertGroup(null, null, $organisationA);
+    $insertGroup(null, null, $organisationA);
+    $insertGroup('scim', 'engineering', $organisationA);
+    $insertGroup('scim', 'engineering', $organisationA, $sourceConnectionA);
+    $insertGroup('scim', 'engineering', $organisationA, (string) Str::uuid());
+    $insertGroup('oidc', 'engineering', $organisationA);
+    $insertGroup('scim', 'engineering', (string) Str::uuid());
+    $insertGroup('scim', 'engineering', null);
+    // RFC 7643 externalId is case-exact.
+    $insertGroup('scim', 'Engineering', $organisationA);
+    // Trailing spaces count on every engine: MySQL's utf8mb4_bin would pad them away.
+    $insertGroup('scim', 'engineering ', $organisationA);
+
+    expect(fn () => $insertGroup('scim', 'engineering', $organisationA))->toThrow(QueryException::class)
+        ->and(fn () => $insertGroup('scim', 'engineering', $organisationA, $sourceConnectionA))->toThrow(QueryException::class)
+        ->and(fn () => $insertGroup('scim', 'engineering', null))->toThrow(QueryException::class)
+        ->and($connection->table('user_groups')->count())->toBe(10)
+        ->and($connection->table('user_groups')->where('external_id', 'engineering ')->count())->toBe(1);
+})->group('engines');
+
+it('frees the name and external id of a soft-deleted group', function (): void {
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $connection = app('db')->connection();
+    $organisationId = (string) Str::uuid();
+    $insertGroup = static function () use ($connection, $organisationId): string {
+        $publicId = (string) Str::uuid7();
+        $connection->table('user_groups')->insert([
+            'public_id' => $publicId, 'name' => 'Editors', 'organisation_id' => $organisationId, 'is_instance' => false,
+            'source' => 'scim', 'external_id' => 'editors', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $publicId;
+    };
+    $softDelete = static fn (string $publicId): int => $connection->table('user_groups')->where('public_id', $publicId)->update(['deleted_at' => now()]);
+
+    // Two deleted groups of one name coexist: each deletion_key is its own public_id.
+    $softDelete($insertGroup());
+    $softDelete($insertGroup());
+    $activePublicId = $insertGroup();
+
+    expect(fn () => $insertGroup())->toThrow(QueryException::class)
+        ->and($connection->table('user_groups')->where('name', 'Editors')->count())->toBe(3)
+        ->and($connection->table('user_groups')->where('public_id', $activePublicId)->value('deletion_key'))->toBe('');
+})->group('engines');
+
+it('stores every group date as DATETIME, never the 2038-bound TIMESTAMP', function (): void {
+    if (app('db')->connection()->getDriverName() === 'pgsql') {
+        $this->markTestSkipped('PostgreSQL maps dateTime() and timestamp() to the same type.');
+    }
+
+    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $dateColumnTypes = [];
+
+    foreach (['user_groups', 'user_group_user', 'user_group_role'] as $table) {
+        foreach (Schema::getColumns($table) as $column) {
+            if (str_ends_with($column['name'], '_at')) {
+                $dateColumnTypes["{$table}.{$column['name']}"] = $column['type_name'];
+            }
+        }
+    }
+
+    expect($dateColumnTypes)->toHaveCount(9)
+        ->and(array_unique(array_values($dateColumnTypes)))->toBe(['datetime']);
+})->group('engines');
+
+it('keys every group table with a primary key, as managed MySQL requires', function (): void {
+    // Laravel Cloud's MySQL sets sql_require_primary_key: a keyless pivot stops the first deploy.
+    $connection = app('db')->connection();
+    $isMysql = $connection instanceof MySqlConnection && ! $connection->isMaria();
+
+    if ($isMysql) {
+        $connection->statement('SET SESSION sql_require_primary_key = ON');
+    }
+
+    try {
+        (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    } finally {
+        // The connection outlives this test, and other fixtures create keyless tables.
+        if ($isMysql) {
+            $connection->statement('SET SESSION sql_require_primary_key = OFF');
+        }
+    }
+
+    $primaryKeys = [];
+
+    foreach (['user_groups', 'user_group_user', 'user_group_role'] as $table) {
+        $primaryKeys[$table] = collect(Schema::getIndexes($table))->firstWhere('primary', true)['columns'] ?? null;
+    }
+
+    expect($primaryKeys)->toBe([
+        'user_groups' => ['id'],
+        'user_group_user' => ['user_group_id', 'user_id'],
+        'user_group_role' => ['user_group_id', 'role_id'],
+    ]);
 })->group('engines');

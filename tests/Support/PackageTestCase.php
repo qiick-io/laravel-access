@@ -5,12 +5,19 @@ declare(strict_types=1);
 namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase;
-use Qiick\Access\Contracts\AuthorizationResponder;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TwoFactorPolicy;
-use Qiick\Access\Contracts\TwoFactorResponder;
+use Qiick\Access\Contracts\AuthorizationResponderContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TwoFactorPolicyContract;
+use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Laravel\AccessServiceProvider;
+use Qiick\Access\Testing\FakeAuthorizationResponderService;
+use Qiick\Access\Testing\FakeRoleCatalogService;
+use Qiick\Access\Testing\FakeTwoFactorPolicy;
+use Qiick\Access\Testing\FakeTwoFactorResponderService;
 use Spatie\Permission\PermissionServiceProvider;
 
 /**
@@ -19,6 +26,23 @@ use Spatie\Permission\PermissionServiceProvider;
  */
 abstract class PackageTestCase extends TestCase
 {
+    /**
+     * Every super-admin write takes the access_locks mutex, so each test
+     * database has the table, as an app that runs the package migrations does.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        // Laravel only refuses an unmatched process while recording fakes.
+        Process::fake([]);
+        Process::preventStrayProcesses();
+
+        if (! Schema::hasTable('access_locks')) {
+            (require dirname(__DIR__, 2).'/database/migrations/locks/2026_12_01_000000_create_access_locks_table.php')->up();
+        }
+    }
+
     /**
      * @param  Application  $app
      * @return list<class-string>
@@ -41,10 +65,10 @@ abstract class PackageTestCase extends TestCase
         $app['config']->set('permission.register_permission_check_method', false);
         $app['config']->set('permission.events_enabled', true);
 
-        $app->instance(RoleCatalog::class, new FakeRoleCatalog);
-        $app->instance(TwoFactorPolicy::class, new FakeTwoFactorPolicy);
-        $app->instance(TwoFactorResponder::class, new FakeTwoFactorResponder);
-        $app->instance(AuthorizationResponder::class, new FakeAuthorizationResponder);
+        $app->instance(RoleCatalogContract::class, new FakeRoleCatalogService);
+        $app->instance(TwoFactorPolicyContract::class, new FakeTwoFactorPolicy);
+        $app->instance(TwoFactorResponderContract::class, new FakeTwoFactorResponderService);
+        $app->instance(AuthorizationResponderContract::class, new FakeAuthorizationResponderService);
 
         $connection = getenv('DB_CONNECTION') ?: 'testing';
         $app['config']->set('database.default', $connection);

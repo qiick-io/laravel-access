@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Laravel\SpatieTeamContext;
+use Qiick\Access\Laravel\SpatieTeamQueueBoundary;
 use Qiick\Access\Tests\Support\Jobs\CaptureTeamIdJob;
 use Qiick\Access\Tests\Support\Jobs\SwitchTeamJob;
 use Spatie\Permission\PermissionRegistrar;
@@ -40,12 +42,30 @@ beforeEach(function (): void {
     });
 
     $this->app->register(PermissionServiceProvider::class);
-    $this->app->singleton(TeamContext::class, SpatieTeamContext::class);
+    $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
 });
 
 afterEach(function (): void {
     CaptureTeamIdJob::reset();
     Schema::dropIfExists('jobs');
+});
+
+it('preserves the shared permission cache across async job boundaries and team switches', function (): void {
+    $registrar = app(PermissionRegistrar::class);
+    $cache = $registrar->getCacheRepository();
+    $cache->put($registrar->cacheKey, ['warm'], 3600);
+    $boundary = app(SpatieTeamQueueBoundary::class);
+
+    $boundary->begin('database');
+    expect($cache->get($registrar->cacheKey))->toBe(['warm']);
+
+    app(TeamContextContract::class)->switchTo('org-A');
+    expect($cache->get($registrar->cacheKey))->toBe(['warm'])
+        ->and($registrar->getPermissionsTeamId())->toBe('org-A');
+
+    $boundary->end('database');
+    expect($cache->get($registrar->cacheKey))->toBe(['warm'])
+        ->and($registrar->getPermissionsTeamId())->toBeNull();
 });
 
 it('resets the Spatie team id between database queue workers so job 2 does not inherit job 1', function (): void {
@@ -76,11 +96,24 @@ it('restores the request Spatie team after a sync-connection nested job', functi
     config()->set('queue.default', 'sync');
     config()->set('queue.connections.sync', ['driver' => 'sync']);
 
-    app(TeamContext::class)->switchTo('org-A');
-    expect(app(TeamContext::class)->currentId())->toBe('org-A');
+    app(TeamContextContract::class)->switchTo('org-A');
+    expect(app(TeamContextContract::class)->currentId())->toBe('org-A');
 
     SwitchTeamJob::dispatch('org-B');
 
-    expect(app(TeamContext::class)->currentId())->toBe('org-A')
+    expect(app(TeamContextContract::class)->currentId())->toBe('org-A')
+        ->and(app(PermissionRegistrar::class)->getPermissionsTeamId())->toBe('org-A');
+});
+
+it('restores the request Spatie team after a job on the deferred connection runs', function (): void {
+    config()->set('queue.connections.deferred', ['driver' => 'deferred']);
+    config()->set('queue.default', 'deferred');
+    app(TeamContextContract::class)->switchTo('org-A');
+
+    SwitchTeamJob::dispatch('org-B');
+    // What Laravel runs after the response is sent, in the same process.
+    app(DeferredCallbackCollection::class)->invoke();
+
+    expect(app(TeamContextContract::class)->currentId())->toBe('org-A')
         ->and(app(PermissionRegistrar::class)->getPermissionsTeamId())->toBe('org-A');
 });

@@ -8,10 +8,10 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Qiick\Access\Contracts\GroupRoleSource;
-use Qiick\Access\Contracts\PermissionVocabulary;
-use Qiick\Access\Contracts\RoleCatalog;
-use Qiick\Access\Contracts\TeamContext;
+use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\PermissionVocabularyContract;
+use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
@@ -50,9 +50,9 @@ beforeEach(function (): void {
 
     // No group tables here: role writes run the exclusive super-admin check,
     // which reads groups. Tests that need groups bind their own source.
-    $noGroups = Mockery::mock(GroupRoleSource::class);
+    $noGroups = Mockery::mock(GroupRoleSourceContract::class);
     $noGroups->shouldReceive('roleIdsFor', 'instanceRoleIdsFor')->andReturn([]);
-    app()->instance(GroupRoleSource::class, $noGroups);
+    app()->instance(GroupRoleSourceContract::class, $noGroups);
     app()->forgetInstance(EffectivePermissionResolver::class);
 });
 
@@ -82,17 +82,17 @@ it('merges direct and group role permissions for a Spatie user', function (): vo
     $user = SpatieUser::query()->create(['email' => 'member@example.com']);
     $user->assignRole($member);
 
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->with(Mockery::type(SpatieUser::class))->andReturn([$groupRole->id]);
 
     // Scoped resolver is already built at boot with EloquentGroupRoleSource.
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $this->app->instance(RoleCatalog::class, $roleCatalog);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(RoleCatalogContract::class, $roleCatalog);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
 
     $resolver = app(EffectivePermissionResolver::class);
 
@@ -111,16 +111,16 @@ it('treats a direct super-admin role as holding every vocabulary permission', fu
     $user = SpatieUser::query()->create(['email' => 'admin@example.com']);
     $user->assignRole('super-admin');
 
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
 
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $this->app->instance(RoleCatalog::class, $roleCatalog);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(RoleCatalogContract::class, $roleCatalog);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
 
     $resolver = app(EffectivePermissionResolver::class);
 
@@ -145,16 +145,16 @@ it('loads only permissions attached to the given group role ids', function (): v
 
     $user = SpatieUser::query()->create(['email' => 'viewer@example.com']);
 
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([$groupRole->id]);
 
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $this->app->instance(RoleCatalog::class, $roleCatalog);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(RoleCatalogContract::class, $roleCatalog);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
 
     $resolver = app(EffectivePermissionResolver::class);
 
@@ -183,10 +183,10 @@ it('treats models sharing a morph class as one principal for cache clears and id
     $user = SpatieUser::query()->create(['email' => 'sibling@example.com']);
     $user->assignRole($editor);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     $resolver = app(EffectivePermissionResolver::class);
@@ -207,10 +207,10 @@ it('detects super-admin through an instance group without teams', function (): v
     $superAdminRole = Role::create(['name' => 'super-admin', 'guard_name' => 'web']);
     $user = SpatieUser::query()->create(['email' => 'group-admin@example.com']);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([$superAdminRole->id]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([$superAdminRole->id]);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     expect(app(EffectivePermissionResolver::class)->isSuperAdmin($user))->toBeTrue();
@@ -226,14 +226,14 @@ it('leaves the super-admin role\'s own permissions out of the assigned ceiling, 
     $directAdmin->assignRole($superAdminRole);
     $groupAdmin = SpatieUser::query()->create(['email' => 'group-admin@example.com']);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturnUsing(
         static fn (SpatieUser $user): array => $user->is($groupAdmin) ? [$superAdminRole->id] : [],
     );
     $groupRoles->shouldReceive('roleIdsFor')->andReturnUsing(
         static fn (SpatieUser $user): array => $user->is($groupAdmin) ? [$superAdminRole->id, $viewerRole->id] : [],
     );
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     $resolver = app(EffectivePermissionResolver::class);
@@ -256,12 +256,12 @@ it('compares the super-admin role name exactly, the same way for direct and grou
     $directHolder->assignRole($lookAlikeRole);
     $groupHolder = SpatieUser::query()->create(['email' => 'group-look-alike@example.com']);
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturnUsing(
         static fn (SpatieUser $user): array => $user->is($groupHolder) ? [$lookAlikeRole->id] : [],
     );
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
 
     $resolver = app(EffectivePermissionResolver::class);
@@ -275,14 +275,14 @@ it('compares the super-admin role name exactly, the same way for direct and grou
 it('grants no group permissions when the Spatie permission or role class is not a model', function (string $permissionClass, string $roleClass): void {
     $user = new PermissionedFakeUser(16, [], ['can-show-users']);
 
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
 
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([Role::create(['name' => 'group-viewer', 'guard_name' => 'web'])->id]);
 
-    $teamContext = Mockery::mock(TeamContext::class);
+    $teamContext = Mockery::mock(TeamContextContract::class);
     $teamContext->shouldReceive('currentId')->andReturn(null);
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
@@ -293,7 +293,7 @@ it('grants no group permissions when the Spatie permission or role class is not 
     $resolver = new EffectivePermissionResolver(
         $roleCatalog,
         $groupRoles,
-        Mockery::mock(PermissionVocabulary::class),
+        Mockery::mock(PermissionVocabularyContract::class),
         $teamContext,
         $registrar,
     );
@@ -327,14 +327,14 @@ it('keeps principals of two databases apart, in identity and in the cache', func
         config()->set('database.default', $defaultConnection);
     }
 
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturn([]);
     $groupRoles->shouldReceive('roleIdsFor')->andReturn([]);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
-    $this->app->instance(RoleCatalog::class, $roleCatalog);
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
+    $this->app->instance(RoleCatalogContract::class, $roleCatalog);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
     $resolver = app(EffectivePermissionResolver::class);
 
     $tenantUser = SpatieUser::on('tenant')->findOrFail($admin->id);
@@ -388,13 +388,13 @@ it('never lets a morph sibling class reuse the cached group grants of another cl
     $sibling = MorphSiblingUser::query()->findOrFail($user->id);
 
     // EloquentGroupRoleSource admits exactly one class: only SpatieUser has groups.
-    $groupRoles = Mockery::mock(GroupRoleSource::class);
+    $groupRoles = Mockery::mock(GroupRoleSourceContract::class);
     $groupRoles->shouldReceive('instanceRoleIdsFor')->andReturnUsing(fn ($member): array => $member::class === SpatieUser::class ? [$superAdmin->id] : []);
     $groupRoles->shouldReceive('roleIdsFor')->andReturnUsing(fn ($member): array => $member::class === SpatieUser::class ? [$viewer->id] : []);
-    $roleCatalog = Mockery::mock(RoleCatalog::class);
+    $roleCatalog = Mockery::mock(RoleCatalogContract::class);
     $roleCatalog->shouldReceive('superAdminRoleName')->andReturn('super-admin');
-    $this->app->instance(GroupRoleSource::class, $groupRoles);
-    $this->app->instance(RoleCatalog::class, $roleCatalog);
+    $this->app->instance(GroupRoleSourceContract::class, $groupRoles);
+    $this->app->instance(RoleCatalogContract::class, $roleCatalog);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
     $resolver = app(EffectivePermissionResolver::class);
 

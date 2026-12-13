@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use Qiick\Access\Contracts\RoleCatalog;
+use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Testing\DirectPermissionCheckScanner;
 use Qiick\Access\Tests\Support\FakeIntPermissionEnum;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\FakeUnitPermissionEnum;
 
 /*
- * AC9 static scan: no `->can(<PermissionEnum>)` (or any Gate ability call with
+ * static scan: no `->can(<PermissionEnum>)` (or any Gate ability call with
  * a permission) inside Policies, and no direct `hasPermission()` outside
  * Policies unless qiick-standards.json lists the site in access.direct_checks.
  */
@@ -97,7 +97,7 @@ it('flags ->can() with the permission enum inside a Policy, however the enum is 
 })->with([
     'imported' => ['use Qiick\Access\Tests\Support\FakePermissionEnum;', 'FakePermissionEnum::CanShowUsers->value'],
     'aliased' => ['use Qiick\Access\Tests\Support\FakePermissionEnum as Perm;', 'Perm::CanShowUsers'],
-    'group import' => ['use Qiick\Access\Tests\Support\{FakeRoleCatalog, FakePermissionEnum as P};', 'P::CanShowUsers->value'],
+    'group import' => ['use Qiick\Access\Tests\Support\{FakeAuthenticatable, FakePermissionEnum as P};', 'P::CanShowUsers->value'],
     'namespace import' => ['use Qiick\Access\Tests\Support;', 'Support\FakePermissionEnum::CanShowUsers->value'],
     'fully qualified' => ['', '\Qiick\Access\Tests\Support\FakePermissionEnum::CanShowUsers->value'],
     'case-insensitive' => ['use Qiick\Access\Tests\Support\FAKEPERMISSIONENUM;', 'fakepermissionenum::CanShowUsers->value'],
@@ -540,7 +540,7 @@ it('allows actor-aware authority, protected targets and ordinary roles in Polici
 });
 
 it('reads the configured super-admin role name from the product catalog', function (): void {
-    app()->instance(RoleCatalog::class, new class implements RoleCatalog
+    app()->instance(RoleCatalogContract::class, new class implements RoleCatalogContract
     {
         public function superAdminRoleName(): string
         {
