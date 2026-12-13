@@ -108,25 +108,25 @@ final class StepUpService
         $session = $this->sessions->resolve($request);
 
         if ($session === null) {
-            return $this->reject($request, 'verify.caller_denied', 403);
+            return $this->rejectUnboundVerification($request, $isCallback, null, isCallerDenied: true);
         }
 
         $token = $isCallback ? $request->query('state') : $this->input($request, 'attempt');
 
         if (! is_string($token) || preg_match('/\A[0-9a-f]{64}\z/D', $token) !== 1) {
-            return $this->unboundAttempt($request);
+            return $this->rejectUnboundVerification($request, $isCallback, $session->userId);
         }
 
         $key = $session->prefix.'attempt:'.hash('sha256', $token);
         $attempt = $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $key, $isCallback): StepUpAttemptData|StepUpResponseData {
             if ($state->get($session->prefix.'terminated') === true) {
-                return $this->reject($request, 'verify.caller_denied', 403);
+                return $this->rejectUnboundVerification($request, $isCallback, $session->userId, isCallerDenied: true);
             }
             $candidate = $state->get($key);
 
             // Only the owning browser and the expected verification channel may claim state.
             if (! $candidate instanceof StepUpAttemptData || $isCallback !== ($candidate->method === Method::IdentityProvider)) {
-                return $this->unboundAttempt($request);
+                return $this->rejectUnboundVerification($request, $isCallback, $session->userId);
             }
 
             if (! $this->rateLimit->allows($request, $session->userId, true)) {
@@ -295,7 +295,7 @@ final class StepUpService
             Method::Password => $hasVerifiedPassword,
             Method::Totp, Method::PasswordAndTotp => $totp === true,
             Method::RecoveryCode => $code !== null && $this->product->consumeRecoveryCode($session->user, $code),
-            Method::IdentityProvider => $identity !== null && $identity->issuer === $factors->issuer && $identity->subject === $factors->subject,
+            Method::IdentityProvider => $identity !== null && $this->policy->allowsIdentity($action->requirement, $factors, $identity),
         };
 
         if (! $verified) {
@@ -382,11 +382,15 @@ final class StepUpService
         return $method === Method::Passkey && $credentialId !== null ? $key.':'.hash('sha256', $credentialId) : $key;
     }
 
-    private function unboundAttempt(Request $request): StepUpResponseData
+    private function rejectUnboundVerification(Request $request, bool $isCallback, ?string $userId, bool $isCallerDenied = false): StepUpResponseData
     {
-        $this->product->audit($request, 'verify.replay_or_expiry', null);
+        if (! $isCallback || $this->rateLimit->allowsUnboundCallbackAudit($request, $userId)) {
+            $this->product->audit($request, $isCallerDenied ? 'verify.caller_denied' : 'verify.replay_or_expiry', null);
+        }
 
-        return new StepUpResponseData(422, ['code' => 'step_up_verification_failed']);
+        return $isCallerDenied
+            ? new StepUpResponseData(403, ['code' => 'step_up_verify_caller_denied'])
+            : new StepUpResponseData(422, ['code' => 'step_up_verification_failed']);
     }
 
     private function reject(Request $request, string $event, int $status, ?Method $method = null): StepUpResponseData

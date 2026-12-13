@@ -111,6 +111,7 @@ return [
         'enabled' => false,
         'guard' => 'web',
         'oidc_clock_skew' => 30,
+        'oidc_mfa_acr' => [],
     ],
 
     /*
