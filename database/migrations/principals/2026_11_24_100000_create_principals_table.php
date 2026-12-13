@@ -53,17 +53,20 @@ return new class extends Migration
         // Validates the instance types before anything is created.
         MigrationSettings::instanceTypes();
         $connection = Schema::getConnection();
-        // The key is text on every engine: MariaDB's native uuid type refuses ''.
-        $uuidAsText = static fn (string $column): string => match ($connection->getDriverName()) {
-            'pgsql' => "{$column}::text",
-            'mysql', 'mariadb' => "CAST({$column} AS CHAR(36))",
+        $driver = $connection->getDriverName();
+        $isMaria = $connection instanceof MySqlConnection && $connection->isMaria();
+        // MariaDB's native uuid refuses '', and its CHAR columns can be padded under the mysql driver.
+        $uuidAsText = static fn (string $column): string => match (true) {
+            $isMaria => "RTRIM({$column})",
+            $driver === 'pgsql' => "{$column}::text",
+            $driver === 'mysql' => "CAST({$column} AS CHAR(36))",
             default => $column,
         };
         // NO PAD keeps both letter case and trailing spaces significant.
         $caseExactCollation = match (true) {
-            $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
-            $connection->getDriverName() === 'pgsql' => 'C',
-            $connection->getDriverName() === 'sqlite' => 'BINARY',
+            $connection instanceof MySqlConnection => $isMaria ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
+            $driver === 'pgsql' => 'C',
+            $driver === 'sqlite' => 'BINARY',
             default => null,
         };
 

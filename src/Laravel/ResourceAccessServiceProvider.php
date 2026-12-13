@@ -91,7 +91,7 @@ final class ResourceAccessServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
-            $this->publishesMigrations([$migrations => database_path('migrations')], 'access-resource-migrations');
+            $this->publishes([$migrations => database_path('migrations')], 'access-resource-migrations');
             $this->commands([PruneResourceGrantsCommand::class]);
 
             if (config('access.resource_grants.schedule') === true) {

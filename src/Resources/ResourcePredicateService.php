@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Qiick\Access\Resources;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression;
 use Qiick\Access\Data\ResourceAttributeData;
@@ -183,8 +185,7 @@ final class ResourcePredicateService
         $grammar = $query->getGrammar();
         $value = $grammar->wrap("access_term.value_{$attribute->operandType}");
         $actual = $grammar->wrap($column);
-        $connection = $query->getConnection();
-        $driver = $connection instanceof Connection ? $connection->getDriverName() : '';
+        $driver = self::databaseEngine($query->getConnection());
         $collation = self::exactCollation($driver);
         $actualExact = $attribute->operandType === 'text' ? "{$actual} COLLATE {$collation}" : $actual;
         $length = $driver === 'sqlite' ? 'length' : 'char_length';
@@ -232,6 +233,16 @@ final class ResourcePredicateService
             'pgsql' => '"C"',
             default => 'BINARY',
         };
+    }
+
+    /** MariaDB and MySQL need different collations even behind the same driver. */
+    public static function databaseEngine(ConnectionInterface $connection): string
+    {
+        if ($connection instanceof MySqlConnection) {
+            return $connection->isMaria() ? 'mariadb' : 'mysql';
+        }
+
+        return $connection instanceof Connection ? $connection->getDriverName() : '';
     }
 
     private function ordinal(Builder $query, ResourceAttributeData $attribute, string $operator, string $column): void

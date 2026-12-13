@@ -429,16 +429,14 @@ super-admin role row. The
 scope half is the product's (or `qiick/laravel-api-keys`'s)
 `ApiActorScopeCheckContract` binding; with none bound, every API actor is denied.
 
-**Classify every guard.** Boot fails unless each guard in `auth.guards` is in
-`access.web_guards` or `access.api_guards` (`ACCESS_API_GUARDS`, Sanctum's
-`sanctum` guard included). A token guard in neither would make its users look
-like web sessions. Two consequences:
+**Classify every guard.** In `config/access.php`, put every guard in
+`auth.guards` into the `web_guards` or `api_guards` array. The package checks
+the classification at boot.
 
-- With `ACCESS_API_GUARDS=sanctum`, every request through `auth:sanctum` is an
+- With `'sanctum'` in `api_guards`, every request through `auth:sanctum` is an
   API actor, including a first-party SPA's cookie-authenticated requests.
   Put first-party SPA routes behind `auth:web` so they stay web sessions.
-- A product's own session guard (a Filament panel guard, for example) goes in
-  `ACCESS_WEB_GUARDS` (comma-separated; default `web`).
+- Add a product's own session guards to `web_guards`, which defaults to `['web']`.
 
 At runtime the rule holds for guards added after boot too:
 on HTTP, any default guard outside `access.web_guards` resolves as an API

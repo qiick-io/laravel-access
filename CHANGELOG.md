@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve the basenames of published package migrations so Laravel applies
+  their dependencies in order and uses the same history for loaded copies.
+- Use the MariaDB server's case-exact collation for resource grants and keep
+  the group and principal generated keys consistent under the `mysql` driver.
 - Key `user_group_user` and `user_group_role` on their pair with a primary key
   instead of a unique index, so the migrations run on MySQL with
   `sql_require_primary_key` (Laravel Cloud, DigitalOcean); `access:check`
@@ -87,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Apply NFKC to passwords before validation and Argon2id hashing. Successful
+  sign-in upgrades Argon2id hashes that still verify against the original
+  beta password bytes.
 - **Breaking:** Resolve `Qiick\Access\Contracts\PrincipalDirectoryContract`
   in place of `Qiick\Access\Principals\PrincipalDirectory`. Grant DTOs and
   governance snapshots expose public IDs for group and role subjects.
@@ -132,6 +139,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Breaking:** Set guard arrays and the permission enum in `config/access.php`
+  in place of `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` and
+  `ACCESS_PERMISSION_ENUM`. See [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta).
 - **Breaking:** nothing deprecated ships in 1.0. `PrincipalDirectoryContract::eraseUser()`
   is removed (users are deleted through the product's erasure orchestrator,
   which runs `AccessEraser`), and so is the externa compatibility gate:

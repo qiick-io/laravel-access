@@ -73,6 +73,14 @@ it('counts the minimum in characters, not bytes', function (): void {
         ->and(passesPasswordRule(str_repeat('é', 15)))->toBeTrue();
 });
 
+it('checks the normalised length and blocklist and rejects malformed Unicode', function (): void {
+    expect(passesPasswordRule(str_repeat("e\u{0301}", 14)))->toBeFalse()
+        ->and(passesPasswordRule(str_repeat("e\u{0301}", 15)))->toBeTrue()
+        ->and(passwordRuleErrors('ｐasswordpassword'))->toContain(__('access::passwords.common'))
+        ->and(passesPasswordRule("lantern-meadows-\xFF"))->toBeFalse()
+        ->and(validator(['password' => 123456789012345], ['password' => Password::defaults()])->passes())->toBeFalse();
+});
+
 it('accepts 64 and more multibyte characters, since Argon2id has no 72-byte limit', function (): void {
     expect(passesPasswordRule(str_repeat('é', 64)))->toBeTrue()
         ->and(passesPasswordRule(str_repeat('🔑', 128)))->toBeTrue()
@@ -159,8 +167,8 @@ it('lets a product replace the default with its own call', function (): void {
 });
 
 it('checks Have I Been Pwned with a padded range request only when turned on', function (): void {
-    $password = 'lantern-meadows-river';
-    $hash = strtoupper(sha1($password));
+    $password = 'ｌantern-meadows-river';
+    $hash = strtoupper(sha1('lantern-meadows-river'));
     Http::fake([PwnedPasswordVerifierService::RANGE_URL.'*' => Http::response(substr($hash, 5).":42\r\n0000000000000000000000000000000000A:0")]);
 
     expect(passesPasswordRule($password))->toBeTrue();

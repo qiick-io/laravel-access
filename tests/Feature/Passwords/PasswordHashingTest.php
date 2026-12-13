@@ -54,6 +54,77 @@ it('hashes and verifies more than 72 bytes in full', function (): void {
         ->and(Hash::check(str_repeat('é', 63).'e', $hash))->toBeFalse();
 });
 
+it('uses NFKC bytes for new Argon2id hashes and accepts equivalent Unicode spellings', function (): void {
+    $normalized = 'Café-lantern-meadows';
+    $submitted = "Ｃafe\u{0301}-lantern-meadows";
+    $hash = app(PasswordPolicyService::class)->validatedHash($submitted);
+
+    expect(password_verify($normalized, $hash))->toBeTrue()
+        ->and(password_verify($submitted, $hash))->toBeFalse()
+        ->and(Hash::check($submitted, $hash))->toBeTrue()
+        ->and(Hash::check('Ｃafe-lantern-meadows', $hash))->toBeFalse()
+        ->and(Hash::needsRehash($hash))->toBeFalse();
+});
+
+it('signs into mixed bcrypt and Argon2id accounts and upgrades raw beta passwords once', function (): void {
+    $raw = 'ｌantern-meadows-river';
+    $normalized = 'lantern-meadows-river';
+    $current = Hash::make($normalized);
+    $legacy = [
+        'bcrypt@example.test' => password_hash($raw, PASSWORD_BCRYPT),
+        'beta@example.test' => password_hash($raw, PASSWORD_ARGON2ID, Hash::info($current)['options']),
+    ];
+    $storedHash = static fn (string $email): string => (string) DB::table('users')->where('email', $email)->value('password');
+    DB::table('users')->insert(['email' => 'current@example.test', 'password' => $current]);
+
+    foreach ($legacy as $email => $hash) {
+        DB::table('users')->insert(['email' => $email, 'password' => $hash]);
+    }
+
+    expect(Auth::attempt(['email' => 'current@example.test', 'password' => $raw]))->toBeTrue()
+        ->and($storedHash('current@example.test'))->toBe($current);
+    Auth::logout();
+
+    foreach ($legacy as $email => $hash) {
+        expect(Auth::attempt(['email' => $email, 'password' => $normalized.'-typo']))->toBeFalse()
+            ->and(Auth::attempt(['email' => $email, 'password' => $normalized]))->toBeFalse()
+            ->and($storedHash($email))->toBe($hash)
+            ->and(Auth::attempt(['email' => $email, 'password' => $raw]))->toBeTrue();
+
+        $rehash = $storedHash($email);
+        expect($rehash)->not->toBe($hash)
+            ->and(Hash::info($rehash)['algoName'])->toBe('argon2id')
+            ->and(password_verify($normalized, $rehash))->toBeTrue()
+            ->and(Hash::needsRehash($rehash))->toBeFalse();
+        Auth::logout();
+        expect(Auth::attempt(['email' => $email, 'password' => $normalized]))->toBeTrue()
+            ->and($storedHash($email))->toBe($rehash);
+        Auth::logout();
+    }
+})->group('engines');
+
+it('keeps legacy rehash evidence within the current application scope', function (): void {
+    $raw = 'ｌantern-meadows-river';
+    $hash = password_hash($raw, PASSWORD_ARGON2ID, Hash::info(Hash::make('lantern-meadows-river'))['options']);
+
+    expect(Hash::needsRehash($hash))->toBeFalse()
+        ->and(Hash::check($raw, $hash))->toBeTrue()
+        ->and(Hash::needsRehash($hash))->toBeTrue();
+
+    app()->forgetScopedInstances();
+
+    expect(Hash::needsRehash($hash))->toBeFalse();
+});
+
+it('preserves legacy password bytes when there is no Unicode representation', function (): void {
+    $raw = "lantern-meadows-\xFF";
+    $hash = Hash::make($raw);
+
+    expect(password_verify($raw, $hash))->toBeTrue()
+        ->and(Hash::check($raw, $hash))->toBeTrue()
+        ->and(Hash::needsRehash($hash))->toBeFalse();
+});
+
 it('verifies a legacy bcrypt hash even with hashing.argon.verify on, and marks it for rehash', function (): void {
     config()->set('hashing.argon.verify', true);
     app()->forgetInstance('hash');

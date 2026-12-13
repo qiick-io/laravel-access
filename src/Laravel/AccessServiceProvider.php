@@ -37,6 +37,7 @@ use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
 use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 use Qiick\Access\Passwords\Argon2IdHasher;
+use Qiick\Access\Passwords\LegacyPasswordRehashService;
 use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
@@ -228,6 +229,7 @@ final class AccessServiceProvider extends ServiceProvider
      */
     private function registerPasswords(): void
     {
+        $this->app->scoped(LegacyPasswordRehashService::class);
         $config = $this->app->make(ConfigRepository::class);
         $config->set('hashing.driver', 'argon2id');
         // A partly published hashing.argon would fall back to ArgonHasher's bare
@@ -278,8 +280,8 @@ final class AccessServiceProvider extends ServiceProvider
                 __DIR__.'/../../config/access.php' => config_path('access.php'),
             ], 'access-config');
 
-            // An app that publishes a set turns its switch off, so it does not run twice.
-            $this->publishesMigrations([
+            // Migration basenames identify applied migrations and order their dependencies.
+            $this->publishes([
                 __DIR__.'/../../database/migrations/groups' => database_path('migrations'),
                 __DIR__.'/../../database/migrations/principals' => database_path('migrations'),
                 __DIR__.'/../../database/migrations/locks' => database_path('migrations'),

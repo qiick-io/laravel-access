@@ -1,9 +1,6 @@
 # Public API
 
-This page describes `develop` once the 1.0 pull requests #59, #60, #62 and
-#67 have merged; each statement that depends on one names it.
-
-Everything listed here is the public API frozen at `1.0.0`: it changes only as
+Everything listed here is the public API for `1.0.0`. After the freeze it changes only as
 the [deprecation policy](#deprecation-policy) allows. Everything else in `src/`
 is tagged `@internal` and may change in any release; products never call or
 extend it. `tests/Arch/PublicApiTest.php` fails when a class is neither `@api`
@@ -297,9 +294,10 @@ confirmation depends on under `withinTransaction()` before moving the key.
 operation names are `create`, `provision-create`, `revoke`, `activate-registry`,
 `bypass-migration`, `bypass-erasure`, `bypass-maintenance`, `role-sync`,
 `group-membership`, `group-member-removal`, `group-role-sync`, `group-restore`,
-`group-delete` and `group-force-delete`. The provisioning variants
-`provision-role-sync`, `provision-group-membership`, `provision-group-role-sync`
-and `provision-group-restore` identify explicit server-side provisioning.
+`group-delete`, `group-force-delete` and `principal-activation`. The provisioning variants
+`provision-role-sync`, `provision-group-membership`, `provision-group-role-sync`,
+`provision-group-restore` and `provision-principal-activation` identify
+explicit server-side provisioning.
 `assertDelegable()` runs for ordinary grant creation after the package
 containment check. Authorization may run even for a replay or no-op.
 
@@ -334,6 +332,11 @@ after writing. A role snapshot has `organisation_id`, `subject_public_id`,
 deletion has a null after snapshot. `activate-registry` records before and
 after `revision` values after switching. `bypass` records a null before and
 `organisation_id`, `resource_type` and `reason` after, before maintenance runs.
+`principal-activation` records after the member principal is created or reactivated
+and its epoch advances. The before snapshot is null on creation or contains
+`public_id`, `organisation_id` and the prior `deactivated_at` on reactivation.
+The after snapshot uses the same keys with `deactivated_at` null and adds
+`is_provisioning`. Provisioning uses the same record operation.
 
 #### Evaluation and storage
 
@@ -514,10 +517,10 @@ their meaning are public; renaming or removing one is a breaking change.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `access.api_guards` | `ACCESS_API_GUARDS`, empty | Guards whose users are API actors |
-| `access.web_guards` | `ACCESS_WEB_GUARDS`, `web` | Interactive session guards; every guard is in one of the two lists |
+| `access.api_guards` | `[]` | Guards whose users are API actors |
+| `access.web_guards` | `['web']` | Interactive session guards; every guard is in one of the two lists |
 | `access.trust_api_guard_in_console` | `false` | Tests only: honour the API-guard signal in console |
-| `access.permission_enum` | `ACCESS_PERMISSION_ENUM`, null | The product's PermissionEnum for `SpatiePermissionVocabulary` |
+| `access.permission_enum` | `null` | The product's PermissionEnum for `SpatiePermissionVocabulary` |
 | `access.migrations.groups` | `true` | Load the package group migration |
 | `access.migrations.principals` | `true` | Load the package principals migration |
 | `access.migrations.locks` | `true` | Load the `access_locks` migration (the super-admin mutex SuperAdminGuard and ExclusiveSuperAdmin need) |
@@ -537,8 +540,8 @@ their meaning are public; renaming or removing one is a breaking change.
 | `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be a disguised form of, next to `app.name` and the account's email local part, name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
 | `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
-Environment variables: `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` (both
-comma-separated) and `ACCESS_PERMISSION_ENUM`.
+Set guard classifications and the permission enum in the product's
+`config/access.php`.
 
 ## Commands
 
@@ -555,7 +558,8 @@ comma-separated) and `ACCESS_PERMISSION_ENUM`.
 | `qiick-standards.json` `access.direct_checks` | Listed direct `hasPermission()` sites for `Testing\DirectPermissionCheckScanner`: `site`, `reason`, `decision`, `review_by` |
 | Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for tests |
 | Translation keys `access::passwords.common`, `access::passwords.context_specific`, `access::passwords.hashed`, `access::passwords.guidance` | The blocklist and context-word messages and the length guidance (`:min`, `:max`), shipped in en, de and it |
-| `hashing.driver` = `argon2id` | Set by the provider; the package's `argon2id` driver also verifies legacy bcrypt hashes, which the next sign-in rehashes |
+| Translation keys `access::roles.names_required`, `access::roles.super_admin_exclusive` | Role-list validation messages in en, de and it |
+| `hashing.driver` = `argon2id` | The provider hashes NFKC-normalised passwords and verifies eligible legacy bcrypt and raw Argon2id hashes. A successful sign-in upgrades a legacy match when `hashing.rehash_on_login` is enabled. |
 
 ## Middleware and validation rules
 
@@ -606,19 +610,24 @@ real (not dry-run) erasure commits.
 | Groups | `database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php` | `access.migrations.groups` |
 | Principals | `database/migrations/principals/2026_11_24_100000_create_principals_table.php` | `access.migrations.principals` |
 | Locks | `database/migrations/locks/2026_12_01_000000_create_access_locks_table.php` | `access.migrations.locks` |
+| Resource grants | `database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php` | `access.resource_grants.migrations` |
 
-All freeze at `1.0.0` (forward-only afterwards).
+The migration files freeze at the first RC or stable tag, whichever comes first.
+`access-migrations` publishes groups, principals and locks.
+`access-resource-migrations` publishes the optional resource grant set.
+Both tags preserve migration basenames and timestamps. Apply the host's user
+and Spatie role schemas before the package migrations. Resource grants require
+the group and principal tables.
 
 The package owns `user_groups`, `user_group_user`, `user_group_role`,
 `principals` and `access_locks` (the super-admin mutex row); their names are
-fixed. Products own the published Spatie tables. The optional resource grant
-migration adds or backfills `roles.public_id`. `Testing\AssertsRolesSchema`
+fixed. The optional set owns `resource_grants`, `resource_grant_terms`,
+`resource_grant_source_slots`, `resource_grant_epochs` and
+`resource_grant_registry`. Products own the published Spatie tables. The
+resource grant migration adds or backfills `roles.public_id`. `Testing\AssertsRolesSchema`
 checks that public identifier and the product's role columns.
 
-- **Dates:** every date column of the four tables (`created_at`,
-  `updated_at`, `deleted_at`, `starts_at`, `expires_at`, `deactivated_at`)
-  is `dateTime`, never MySQL `TIMESTAMP`, which ends on 2038-01-19. Values
-  are UTC.
+- **Dates.** Every date column in the package tables uses `dateTime`. Values are UTC.
 - **Soft-deleted groups free their keys:** `user_groups.deletion_key` is a
   stored generated column, `''` while a group is active and its `public_id`
   once `deleted_at` is set. Both unique keys end with it
@@ -641,10 +650,11 @@ checks that public identifier and the product's role columns.
   collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`),
   so `'abc'` and `'abc '` differ on every engine, as on PostgreSQL and
   SQLite. Provisioning source names allow up to 96 characters.
-- **No `schema_version`:** no row stores a serialized payload or a
-  fingerprint, and `metadata` is product-owned JSON the package never reads,
-  so there is no row format to version (F8). See
-  [the decision](decisions/2026-12-01-no-schema-version.md).
+- **Row formats.** `resource_grants.schema_version` versions the grant
+  envelope, which includes canonical `constraints` and `predicate_digest`.
+  Groups, memberships, role links, principals and locks keep relational
+  fields and product-owned metadata. See
+  [the decision for those tables](decisions/2026-12-01-no-schema-version.md).
 
 Extend `Groups\UserGroup` for product relationships and register a subclass
 of `Groups\UserGroupPolicy` for the product model. See the

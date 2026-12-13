@@ -32,7 +32,7 @@ final class ExclusiveSuperAdminRoleRule implements ValidationRule
 
         if (array_filter($value, is_string(...)) !== $value) {
             // A role id could name the super-admin row without its name.
-            $fail('Roles must be given by name.')->translate();
+            $fail('access::roles.names_required')->translate();
 
             return;
         }
@@ -40,7 +40,7 @@ final class ExclusiveSuperAdminRoleRule implements ValidationRule
         // Case-folded: a case-insensitive role store resolves `Super-Admin`
         // to the super-admin row (review of PR #58).
         if (app(ExclusiveSuperAdmin::class)->breaks($value)) {
-            $fail('The super-admin role cannot be combined with other roles.')->translate();
+            $fail('access::roles.super_admin_exclusive')->translate();
         }
     }
 }
