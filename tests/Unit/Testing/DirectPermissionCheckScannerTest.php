@@ -97,7 +97,7 @@ it('flags ->can() with the permission enum inside a Policy, however the enum is 
 })->with([
     'imported' => ['use Qiick\Access\Tests\Support\FakePermissionEnum;', 'FakePermissionEnum::CanShowUsers->value'],
     'aliased' => ['use Qiick\Access\Tests\Support\FakePermissionEnum as Perm;', 'Perm::CanShowUsers'],
-    'group import' => ['use Qiick\Access\Tests\Support\{FakeRoleCatalog, FakePermissionEnum as P};', 'P::CanShowUsers->value'],
+    'group import' => ['use Qiick\Access\Tests\Support\{FakeAuthenticatable, FakePermissionEnum as P};', 'P::CanShowUsers->value'],
     'namespace import' => ['use Qiick\Access\Tests\Support;', 'Support\FakePermissionEnum::CanShowUsers->value'],
     'fully qualified' => ['', '\Qiick\Access\Tests\Support\FakePermissionEnum::CanShowUsers->value'],
     'case-insensitive' => ['use Qiick\Access\Tests\Support\FAKEPERMISSIONENUM;', 'fakepermissionenum::CanShowUsers->value'],

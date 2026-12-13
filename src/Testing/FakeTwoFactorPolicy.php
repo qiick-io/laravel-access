@@ -2,13 +2,15 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Access\Tests\Support;
+namespace Qiick\Access\Testing;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
 
 /**
- * TwoFactorPolicyContract stub so AccessServiceProvider boot checks pass in Testbench.
+ * Models optional, available two-factor authentication in tests unrelated to enrolment.
+ *
+ * @api
  */
 final class FakeTwoFactorPolicy implements TwoFactorPolicyContract
 {

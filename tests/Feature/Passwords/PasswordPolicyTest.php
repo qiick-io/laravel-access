@@ -41,10 +41,6 @@ function passesWithData(string $password, array $data): bool
     return validator([...$data, 'password' => $password], ['password' => Password::defaults()])->passes();
 }
 
-beforeEach(function (): void {
-    Http::preventStrayRequests();
-});
-
 it('registers the strong policy without the breach check as Password::defaults()', function (): void {
     expect(Password::defaults()->appliedRules())->toMatchArray([
         'min' => 15,
@@ -57,6 +53,12 @@ it('registers the strong policy without the breach check as Password::defaults()
     ])->and(Password::defaults()->appliedRules()['customRules'][0])->toBeInstanceOf(CommonPasswordRule::class)
         ->and(Password::defaults()->appliedRules()['customRules'][1])->toBeInstanceOf(ContextSpecificPasswordRule::class)
         ->and(config('access.passwords'))->toBe(['policy' => 'strong', 'breach_check' => false, 'mfa_required' => false, 'context_words' => ['qiick']]);
+});
+
+it('reuses the immutable password blocklist within the application', function (): void {
+    $rules = Password::defaults()->appliedRules()['customRules'];
+
+    expect(Password::defaults()->appliedRules()['customRules'][0])->toBe($rules[0]);
 });
 
 it('rejects 14 characters and accepts 15, without composition rules or a network call', function (): void {

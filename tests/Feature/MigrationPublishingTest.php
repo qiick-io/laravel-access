@@ -44,7 +44,15 @@ it('keeps published migration identities across a mixed install and subsequent p
     try {
         Schema::dropIfExists('access_locks');
         Schema::create('users', static fn (Blueprint $table) => $table->id());
-        Schema::create('roles', static fn (Blueprint $table) => $table->id());
+        Schema::create('roles', static function (Blueprint $table): void {
+            $table->id();
+            $table->uuid('public_id')->nullable()->unique();
+        });
+        $existingRolePublicId = (string) Str::uuid7();
+        DB::table('roles')->insert([
+            ['id' => 1, 'public_id' => $existingRolePublicId],
+            ['id' => 2, 'public_id' => null],
+        ]);
 
         $this->artisan('vendor:publish', ['--tag' => 'access-migrations'])->assertSuccessful();
         expect($publishedNames())->toBe($core);
@@ -54,11 +62,18 @@ it('keeps published migration identities across a mixed install and subsequent p
         $this->artisan('migrate')->assertSuccessful();
         expect($migrationNames())->toBe([...$core, $resources])
             ->and(Schema::hasTable('resource_grant_terms'))->toBeTrue();
+        $rolePublicIds = static fn (): array => DB::table('roles')->orderBy('id')->pluck('public_id')->all();
+        $migratedPublicIds = $rolePublicIds();
+        expect($migratedPublicIds)->toHaveCount(2)
+            ->and($migratedPublicIds[0])->toBe($existingRolePublicId)
+            ->and(Str::isUuid($migratedPublicIds[1]))->toBeTrue()
+            ->and($migratedPublicIds[1])->not->toBe($existingRolePublicId);
 
         $this->artisan('vendor:publish', ['--tag' => 'access-resource-migrations'])->assertSuccessful();
         expect($publishedNames())->toBe([...$core, $resources]);
         $this->artisan('migrate')->expectsOutputToContain('Nothing to migrate')->assertSuccessful();
-        expect($migrationNames())->toBe([...$core, $resources]);
+        expect($migrationNames())->toBe([...$core, $resources])
+            ->and($rolePublicIds())->toBe($migratedPublicIds);
     } finally {
         $this->app->useDatabasePath($previousDatabasePath);
         File::deleteDirectory($publishPath);

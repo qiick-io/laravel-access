@@ -38,6 +38,7 @@ final readonly class PasswordPolicyService
         private ValidationFactory $validation,
         private Hasher $hasher,
         private AuthFactory $auth,
+        private CommonPasswordRule $commonPasswordRule = new CommonPasswordRule,
     ) {}
 
     /**
@@ -62,7 +63,7 @@ final readonly class PasswordPolicyService
 
         $rule = NormalizedPasswordRule::min($policy->minLength())
             ->max($this->maxLength())
-            ->rules([new CommonPasswordRule, $this->contextSpecificRule($contextWords), $this->notAHash(...)]);
+            ->rules([$this->commonPasswordRule, $this->contextSpecificRule($contextWords), $this->notAHash(...)]);
 
         return ($isBreachCheckEnabled ?? $this->config->get('access.passwords.breach_check') === true)
             ? $rule->uncompromised()

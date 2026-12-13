@@ -43,6 +43,7 @@ use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\NoPrincipalNarrowingService;
 use Qiick\Access\Principals\UserDeletionGuard;
+use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use RuntimeException;
 use Spatie\Permission\Events\PermissionAttachedEvent;
@@ -230,6 +231,7 @@ final class AccessServiceProvider extends ServiceProvider
     private function registerPasswords(): void
     {
         $this->app->scoped(LegacyPasswordRehashService::class);
+        $this->app->singleton(CommonPasswordRule::class);
         $config = $this->app->make(ConfigRepository::class);
         $config->set('hashing.driver', 'argon2id');
         // A partly published hashing.argon would fall back to ArgonHasher's bare

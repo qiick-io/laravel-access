@@ -1,4 +1,4 @@
-# 2026-12-01 resource grants and one perimeter evaluator
+# 2026-12-01: Resource grants and one perimeter evaluator
 
 Proposed for design re-review before the Laravel Access release candidate.
 

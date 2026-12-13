@@ -1,14 +1,14 @@
 # Upgrading
 
-This package is **pre-release** (`0.x`). Breaking changes are allowed between
-minor versions while the major is `0`, and each break is recorded here before a
-tagged release.
+The first 1.0 release candidate freezes the public API and the published
+package migrations. The notes below record breaking changes and upgrade
+steps from the earlier betas.
 
 ## Deprecation policy
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Unreleased
+## 1.0.0-rc.1
 
 ### Shared password policy and Argon2id
 
@@ -126,9 +126,11 @@ The package now needs Laravel 12.6 or later on the 12 line
 
 Products with a perimeter view spanning several record types can register
 dedicated branch views in `ResourceTypeData::candidateTables` and pass the
-registered candidate name to `constraintFor()`. Run `access:check` after
-deploying those views. Existing resource registrations and stored grants
-continue to work. See the [candidate relation contract](docs/resource-grants.md#query-and-field-apis).
+registered candidate name as the second argument to `constraintFor()`.
+Run `php artisan access:check` after deploying those views to verify the
+projected columns on the writer. Existing resource registrations and
+stored grants continue to work with the same authorization rules (#141).
+See the [candidate relation contract](docs/resource-grants.md#query-and-field-apis).
 
 ### Event payloads and resource grants
 
@@ -187,8 +189,8 @@ continue to work. See the [candidate relation contract](docs/resource-grants.md#
 
 ### The 1.0 schema
 
-The `create_` migrations of the group and principal tables changed before
-the freeze.
+The `create_` migrations of the group, principal and resource grant tables
+changed before the freeze.
 
 - every date column of `user_groups`, `user_group_user`, `user_group_role`
   and `principals` is `dateTime` (MySQL `TIMESTAMP` ends in 2038).
@@ -200,36 +202,58 @@ the freeze.
 - Principal provenance uses nullable `source`, `source_connection_public_id`
   and `external_id`. The user and owner links both require restrictive
   foreign keys.
+- **Grant effects (#145).** `resource_grants.effect` uses a case-exact
+  `VARCHAR(96)`. Remove the old effect enum and its value CHECK while
+  keeping the grant row-shape constraints. PHP validates effects and
+  authorization fails closed for an eligible unrecognised effect. For a
+  populated store, change the column through a product migration, preserve
+  recognised values, and review and correct unrecognised values before
+  serving traffic.
+
+### Deploy checks
+
+Run `php artisan access:check` against the write connection after applying
+the schema changes. The command now inspects the live schema even when the
+migration ledger shows the migrations as applied (#133). It checks
+nullability, generated columns, indexes, unique keys, foreign keys and
+required checks or triggers. The resource grant checks run when the feature
+is enabled. Product-owned group and principal tables may use the supported
+legacy shapes described in the [public API](docs/public-api.md#tables).
+
+For ordinary lookup indexes, the required columns must be the leading
+columns in the documented order. Extra trailing columns are valid
+(#135). Primary and unique keys must enforce the exact required columns.
 
 ### Upgrading from a beta
 
-Published betas used disposable databases. Laravel records migration file
-names, so `php artisan migrate` will not replay a create migration that ran
-on a beta. The pre-RC schema widens provisioning sources to 96 characters,
-stores tagged grant digests and epoch keys, and replaces the grant effect
-enum column and its value CHECK with a case-exact string column. The package
-now interprets principal and group dates as UTC, regardless of `app.timezone`. The group pivots
-`user_group_user` and `user_group_role` are keyed on their pair with a primary
-key, which managed MySQL with `sql_require_primary_key` requires.
-
-Remove any files from earlier beta publishes whose names differ from the
-package basenames when rebuilding a disposable database. Publish again with `access-migrations`
-and, if using resource grants, `access-resource-migrations`. The current
-tags preserve the package's basenames and timestamps. Keep one published
-copy per migration. Host-created groups and principals must exist before
-the resource grant migration.
-
-1. Select the disposable beta database in the application's configuration.
-   `php artisan migrate:fresh --seed` drops **every** table on that connection.
-2. Run `php artisan migrate:fresh --seed` with the new package installed.
-3. Run `php artisan access:check` before serving traffic. It compares the
-   live package schema against the current migrations and names each mismatch.
+The RC reset applies to disposable `0.1.0-beta.2` and `0.1.0-beta.3`
+databases. Use the populated-store procedure below for data you need to keep.
+Laravel records migration filenames, so `php artisan migrate` will not replay
+a create migration that ran on a beta. The pre-RC schema widens provisioning
+sources to 96 characters and stores tagged grant digests and epoch keys.
+The package now interprets principal and group dates as UTC, regardless of
+`app.timezone`. The group pivots `user_group_user` and `user_group_role` use
+their column pair as the primary key, as required by managed MySQL with
+`sql_require_primary_key`.
 
 Move any values from `ACCESS_API_GUARDS`, `ACCESS_WEB_GUARDS` and
 `ACCESS_PERMISSION_ENUM` into the product's `config/access.php`. Set
 `api_guards` and `web_guards` to arrays of guard names and `permission_enum`
 to the enum class when using `SpatiePermissionVocabulary`. Replace old
 `env()` calls in a copy published from a beta and rebuild the config cache.
+
+1. Select the disposable beta database in the application's configuration.
+   `php artisan migrate:fresh --seed` drops **every** table on that connection.
+2. Replace any package-owned published beta migration copies with the RC
+   versions. Remove superseded beta copies and republish with
+   `php artisan vendor:publish --tag=access-migrations` and, if enabled,
+   `php artisan vendor:publish --tag=access-resource-migrations`. Remove the
+   previous copies with matching basenames too so publishing writes the RC
+   file for every migration. Keep product-owned migration files and ensure
+   the host's users, roles, groups and principals are created before resource
+   grants.
+3. Run `php artisan migrate:fresh --seed` with the new package installed.
+4. Run the [deploy checks](#deploy-checks) before serving traffic.
 
 Deploy [NFKC-aware password hashing](docs/decisions/2026-12-13-password-normalisation.md)
 to all password-authenticating processes together. Older processes compare
@@ -238,17 +262,25 @@ processes verify raw beta hashes and rehash eligible passwords on sign-in,
 with `hashing.rehash_on_login` enabled. Existing account passwords need no
 bulk migration.
 
-If the product owns populated tables, keep the data and bring the schema up
-to date with product migrations. A populated Externa 1.x database follows
-the [group rehearsal](docs/externa-groups-rehearsal.md).
-If `access:check` reports unrecognised grant effects, review and correct the
-affected grants before serving traffic.
+For a populated database, preserve the existing data and bring the schema
+up to date with product migrations. Rehearse on a copy and compare the
+stored grants and effective access before deploying. A populated Externa
+1.x database follows the [group rehearsal](docs/externa-groups-rehearsal.md).
 
 Replace imports, type hints and container bindings for
 `Qiick\Access\Principals\PrincipalDirectory` with
 `Qiick\Access\Contracts\PrincipalDirectoryContract`. Use public group and
 role UUIDs in `ResourceGrantData` and grant inventory lookups. Update
 governance consumers to the [public snapshot fields](docs/public-api.md#governance-callbacks).
+
+### After the RC
+
+The `v1.0.0-rc.1` tag freezes the published migrations. Keep those files and
+basenames intact. Add a new, additive migration for each later schema
+change. Test the upgrade from the previous release on a populated database
+and verify that existing rows, public IDs, relationships and effective
+grants survive. Keep the previous application version usable against the
+expanded schema so an application rollback preserves the data.
 
 ### Export
 
