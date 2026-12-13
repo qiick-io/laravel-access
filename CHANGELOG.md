@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `access:check` inspects the live schema on the write connection even when
+  Laravel has recorded the migrations. It reports drift in columns,
+  generated keys, indexes, foreign keys and row constraints, including
+  resource grants when enabled (#133). An ordinary lookup index may cover
+  extra trailing columns. Primary and unique keys must match exactly (#135).
 - Preserve the basenames of published package migrations so Laravel applies
   their dependencies in order and uses the same history for loaded copies.
 - Use the MariaDB server's case-exact collation for resource grants and keep
@@ -104,6 +109,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (schema):** `resource_grants.effect` is a case-exact
+  `VARCHAR(96)`. PHP validates effects, and `access:check` reports legacy
+  effect storage or unrecognised values. See
+  [The 1.0 schema](UPGRADING.md#the-10-schema) for the upgrade (#145).
+- Resource types can register named candidate relations and pass a
+  candidate to `constraintFor()` to authorize one branch of a multi-table
+  projection. The deploy check validates the candidate's projected columns
+  on the writer. Existing registrations and stored grants work as before
+  (#141).
 - Apply NFKC before password blocklist checks and Argon2id hashing, and
   count submitted Unicode code points for length limits. Successful
   sign-in upgrades Argon2id hashes that still verify against the original
@@ -148,7 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `deletion_key` that both unique keys end with, so a soft-deleted group's
   name and `external_id` can be used again. The `create_` migrations
   changed: a beta database needs `migrate:fresh` (see
-  [UPGRADING.md](UPGRADING.md#unreleased)).
+  [UPGRADING.md](UPGRADING.md#100-rc1)).
 - The 2026-11-29 renames shipped without aliases.
 
 ### Removed
@@ -162,10 +176,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Contracts\LegacyGateBeforeContract` and the config keys
   `access.use_package_gate`, `access.gate_shadow` and
   `access.gate_shadow_log_channel`. A published config that still asks for
-  the legacy gate stops the boot. See [UPGRADING.md](UPGRADING.md#unreleased).
+  the legacy gate stops the boot. See [UPGRADING.md](UPGRADING.md#100-rc1).
 - **Breaking:** `SuperAdminGuard` no longer takes a `DatabaseManager`; it
   runs its transaction on the connection of `ActiveUsersContract::query()`.
-  See [UPGRADING.md](UPGRADING.md#unreleased).
+  See [UPGRADING.md](UPGRADING.md#100-rc1).
 
 ### Fixed
 
