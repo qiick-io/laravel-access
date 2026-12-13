@@ -1,0 +1,28 @@
+# qiick/laravel-access
+
+> Shared authorization core for qiick Laravel products: Gate::before, effective permissions, actor context, and enforced 2FA.
+
+Base URL: https://github.com/qiick-io/laravel-access/blob/develop/
+
+## Start here
+
+- [README](README.md): install, requirements and `access:check`
+- [Docs index](docs/README.md): tutorials, how-to, reference and explanation
+- [Public API](docs/public-api.md): the `@api` surface and the deprecation policy
+- [Adoption](docs/adoption.md): wiring the package into a product
+- [Upgrade guide](UPGRADING.md): moving from a beta
+- [Security checklist](docs/security-checklist.md): properties mapped to tests
+
+## Reference
+
+- [Reference schema](docs/reference-schema.md): tables and columns
+- [Reference contracts](docs/reference-contracts.md): interfaces products implement
+- [Resource grants](docs/resource-grants.md): perimeter grants
+- [Stored formats](docs/stored-formats.md): on-disk and in-row encodings
+- [Dependencies](docs/dependencies.md): Composer `require` register
+- [Changelog](CHANGELOG.md): released and unreleased changes
+
+## Agents
+
+- [AGENTS.md](AGENTS.md): hard rules for agents and contributors
+- [Package agent notes](docs/agents/laravel-access.md): access-specific constraints

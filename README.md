@@ -13,11 +13,15 @@
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
 
-Shared authorization core for qiick Laravel products: one `Gate::before`, the
-effective-permission resolver (direct ∪ group roles, soft-deleted groups
-excluded), a typed actor context so API actors never get the super-admin pass,
-enforced 2FA middleware, the `EnsureUserHasPermissionMiddleware` route middleware and the
-`AuthorizesWithPermissionTrait` FormRequest trait.
+Shared authorization core for qiick Laravel products: Gate::before, effective permissions, actor context, and enforced 2FA.
+
+## What it is / who it is for / not for
+
+**What it is.** One `Gate::before`, the effective-permission resolver (direct ∪ group roles, soft-deleted groups excluded), a typed actor context so API actors never get the super-admin pass, enforced 2FA middleware, `EnsureUserHasPermissionMiddleware` and the `AuthorizesWithPermissionTrait` FormRequest trait.
+
+**Who it is for.** qiick Laravel 12–13 products that need one authorization core shared by the web UI, REST, MCP and CLI.
+
+**Who it is not for.** Not an ACL admin UI and not a standalone replacement for `spatie/laravel-permission`. Apps that only need Laravel's default `Gate` without fleet actor context or 2FA enforcement should not take this package.
 
 Part of the qiick fleet. Binding design:
 `projects/qiick/packages/laravel-access-design.md` in the knowledge base
