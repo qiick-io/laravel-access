@@ -23,11 +23,7 @@ Shared authorization core for qiick Laravel products: Gate::before, effective pe
 
 **Who it is not for.** Not an ACL admin UI and not a standalone replacement for `spatie/laravel-permission`. Apps that only need Laravel's default `Gate` without fleet actor context or 2FA enforcement should not take this package.
 
-Part of the qiick fleet. Binding design:
-`projects/qiick/packages/laravel-access-design.md` in the knowledge base
-(overlays: `decisions/2026-11-22-laravel-access-package.md`,
-`decisions/2026-11-22-mcp-oauth-and-access-design-answers.md`,
-`decisions/2026-11-20-core-hardening.md`).
+Part of the qiick fleet.
 
 ## Status
 
