@@ -72,22 +72,28 @@ final class StepUpProtectionService
             throw new HttpException(403);
         }
 
-        return $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $proof, $mutation): mixed {
+        $outcome = $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $proof, $mutation): array {
             $key = $session->prefix.'proof:'.hash('sha256', $proof);
             $confirmation = $state->get($key);
             $action = $this->product->action($request, $session->user, null);
 
             if (! $confirmation instanceof StepUpConfirmationData || $action === null || ! $action->needsProof()
                 || ! $confirmation->action->matches($action) || ! $this->permits($request, $session->user, $action, $confirmation)) {
-                $this->product->audit($request, 'protected.proof_denied', $confirmation instanceof StepUpConfirmationData ? $confirmation->method : null);
-
-                throw new HttpException(423);
+                return ['denied' => $confirmation instanceof StepUpConfirmationData ? $confirmation->method : null];
             }
 
             $state->take($key);
 
-            return $mutation($confirmation);
+            return ['result' => $mutation($confirmation)];
         });
+
+        if (array_key_exists('denied', $outcome)) {
+            $this->product->audit($request, 'protected.proof_denied', $outcome['denied']);
+
+            throw new HttpException(423);
+        }
+
+        return $outcome['result'];
     }
 
     private function permits(Request $request, Authenticatable $user, StepUpActionData $action, StepUpConfirmationData $confirmation): bool

@@ -7,14 +7,17 @@ use Illuminate\Http\Request;
 use Qiick\Access\StepUp\StepUpRateLimitService;
 use Qiick\Access\StepUp\StepUpStoreService;
 
-test('step-up meters account and IP independently for each phase', function (bool $isVerify, int $maximum): void {
+test('step-up meters account and shared IP independently for each phase', function (bool $isVerify, int $accountMaximum, int $ipMaximum): void {
     config(['cache.default' => 'array']);
     $this->freezeTime();
     $limiter = new StepUpRateLimitService(app(RateLimiter::class));
     $request = static fn (string $ip): Request => Request::create('/user/step-up', server: ['REMOTE_ADDR' => $ip]);
 
-    foreach (range(1, $maximum) as $index) {
+    foreach (range(1, $ipMaximum) as $index) {
         expect($limiter->allows($request('192.0.2.1'), "user-{$index}", $isVerify))->toBeTrue();
+    }
+
+    foreach (range(1, $accountMaximum) as $index) {
         expect($limiter->allows($request("198.51.100.{$index}"), 'account-limit', $isVerify))->toBeTrue();
     }
 
@@ -25,7 +28,7 @@ test('step-up meters account and IP independently for each phase', function (boo
     expect($limiter->allows($request('192.0.2.1'), 'different-user', $isVerify))->toBeFalse();
     $this->travel(1)->seconds();
     expect($limiter->allows($request('192.0.2.1'), 'account-limit', $isVerify))->toBeTrue();
-})->with([[false, 15], [true, 10]]);
+})->with([[false, 15, 300], [true, 10, 200]]);
 
 test('step-up reserves a separate Laravel limiter namespace for each phase and dimension', function (): void {
     config(['cache.default' => 'array']);

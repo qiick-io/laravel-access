@@ -41,6 +41,8 @@ final class FakeStepUpProductService implements StepUpProductContract
 
     public ?\Closure $beforeFactors = null;
 
+    public ?\Closure $afterAudit = null;
+
     public string $acceptedPassword = 'test-password';
 
     public array $oidcExchange = [];
@@ -124,6 +126,7 @@ final class FakeStepUpProductService implements StepUpProductContract
     public function audit(Request $request, string $event, ?StepUpMethodEnum $method, ?bool $isBackupEligible = null, ?bool $isBackedUp = null): void
     {
         $this->audit[] = [$event, $method, $isBackupEligible, $isBackedUp];
+        ($this->afterAudit)?->__invoke($event);
     }
 
     public function notifySessionTerminated(Authenticatable $user): void

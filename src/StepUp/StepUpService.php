@@ -111,29 +111,47 @@ final class StepUpService
             return $this->reject($request, 'verify.caller_denied', 403);
         }
 
-        if (! $this->rateLimit->allows($request, $session->userId, true)) {
-            return $this->reject($request, 'verify.throttled', 429);
-        }
         $token = $isCallback ? $request->query('state') : $this->input($request, 'attempt');
-        $attempt = is_string($token) && preg_match('/\A[0-9a-f]{64}\z/D', $token) === 1
-            ? $this->store->write($session->userId, static fn (StepUpStateService $state): mixed => $state->take($session->prefix.'attempt:'.hash('sha256', $token)))
-            : null;
+
+        if (! is_string($token) || preg_match('/\A[0-9a-f]{64}\z/D', $token) !== 1) {
+            return $this->unboundAttempt($request);
+        }
+
+        $key = $session->prefix.'attempt:'.hash('sha256', $token);
+        $attempt = $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $key, $isCallback): StepUpAttemptData|StepUpResponseData {
+            if ($state->get($session->prefix.'terminated') === true) {
+                return $this->reject($request, 'verify.caller_denied', 403);
+            }
+            $candidate = $state->get($key);
+
+            // Only the owning browser and the expected verification channel may claim state.
+            if (! $candidate instanceof StepUpAttemptData || $isCallback !== ($candidate->method === Method::IdentityProvider)) {
+                return $this->unboundAttempt($request);
+            }
+
+            if (! $this->rateLimit->allows($request, $session->userId, true)) {
+                return $this->reject($request, 'verify.throttled', 429);
+            }
+            $state->take($key);
+
+            return $candidate;
+        });
+
+        if ($attempt instanceof StepUpResponseData) {
+            return $attempt;
+        }
 
         $result = $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $attempt, $isCallback): StepUpResponseData {
             if ($state->get($session->prefix.'terminated') === true) {
                 return $this->reject($request, 'verify.caller_denied', 403);
             }
 
-            if (! $attempt instanceof StepUpAttemptData) {
-                return $this->failure($request, $state, $session, null, 'verify.replay_or_expiry');
-            }
-
             return $this->verifyAttempt($request, $state, $session, $attempt, $isCallback);
         });
 
         if ($result->isSessionTerminated) {
-            $this->product->audit($request, 'verify.session_terminated', $attempt instanceof StepUpAttemptData ? $attempt->method : null);
-            $session->guard->logoutCurrentDevice();
+            $this->product->audit($request, 'verify.session_terminated', $attempt->method);
+            $session->guard->logout();
             $session->session->invalidate();
             $session->session->regenerateToken();
             $this->product->notifySessionTerminated($session->user);
@@ -239,7 +257,7 @@ final class StepUpService
         $lifetime = $method === Method::Passkey ? self::PASSKEY_LIFETIME : self::FRESHNESS;
 
         if ($action === null || ! $action->matches($attempt->action) || $attempt->version !== $factors->credentialVersion
-            || $isCallback !== ($method === Method::IdentityProvider) || $now < $attempt->startedAt || $now - $attempt->startedAt >= $lifetime
+            || $now < $attempt->startedAt || $now - $attempt->startedAt >= $lifetime
             || ! in_array($method, $this->policy->methods($action->requirement, $factors), true)) {
             return $this->failure($request, $state, $session, $method, 'verify.context_denied');
         }
@@ -309,7 +327,7 @@ final class StepUpService
         return new StepUpResponseData(200, $body, continuation: $action->continuation);
     }
 
-    private function failure(Request $request, StepUpStateService $state, StepUpSessionData $session, ?Method $method, string $event, ?string $authenticatorKey = null): StepUpResponseData
+    private function failure(Request $request, StepUpStateService $state, StepUpSessionData $session, Method $method, string $event, ?string $authenticatorKey = null): StepUpResponseData
     {
         $failureKey = $session->prefix.'failures';
         $failures = $this->failures($state, $failureKey) + 1;
@@ -325,7 +343,7 @@ final class StepUpService
 
             return new StepUpResponseData(401, ['code' => 'step_up_session_terminated'], isSessionTerminated: true);
         }
-        $state->put($failureKey, $failures);
+        $state->put($failureKey, $failures, now()->addMinutes(config()->integer('session.lifetime'))->getTimestamp());
 
         return new StepUpResponseData(422, ['code' => 'step_up_verification_failed']);
     }
@@ -359,6 +377,13 @@ final class StepUpService
         $key = 'factor:'.$method->value;
 
         return $method === Method::Passkey && $credentialId !== null ? $key.':'.hash('sha256', $credentialId) : $key;
+    }
+
+    private function unboundAttempt(Request $request): StepUpResponseData
+    {
+        $this->product->audit($request, 'verify.replay_or_expiry', null);
+
+        return new StepUpResponseData(422, ['code' => 'step_up_verification_failed']);
     }
 
     private function reject(Request $request, string $event, int $status, ?Method $method = null): StepUpResponseData

@@ -25,18 +25,19 @@ final class StepUpMethodPolicy
         $hasPasskey = $factors->passkeyIds !== [];
         $hasLocalFactor = $hasPasskey || $factors->hasTotp;
         $hasIdentityProvider = $factors->issuer !== null && $factors->subject !== null;
-        $hasPasswordOnly = $factors->hasPassword && ! $hasLocalFactor && ! $hasIdentityProvider;
+        $hasPasswordOnly = $factors->hasPassword && ! $hasLocalFactor;
+        $identityMethods = $hasIdentityProvider ? [Method::IdentityProvider] : [];
 
         if ($requirement === Requirement::ReplacePasskey) {
+            if ($hasIdentityProvider) {
+                return $identityMethods;
+            }
+
             return $hasPasskey && ! $factors->hasTotp && $factors->hasRecoveryCode ? [Method::RecoveryCode] : [];
         }
 
         if ($requirement === Requirement::FirstFactor && $hasPasswordOnly) {
-            return [Method::Password];
-        }
-
-        if ($hasIdentityProvider && ! $factors->hasPassword && ! $hasLocalFactor) {
-            return [Method::IdentityProvider];
+            return [Method::Password, ...$identityMethods];
         }
 
         $methods = $hasPasskey ? [Method::Passkey] : [];
@@ -50,7 +51,7 @@ final class StepUpMethodPolicy
                 $methods[] = Method::Password;
             }
 
-            return $methods;
+            return [...$methods, ...$identityMethods];
         }
 
         if ($factors->hasPassword && $factors->hasTotp) {
@@ -61,6 +62,6 @@ final class StepUpMethodPolicy
             $methods[] = Method::Password;
         }
 
-        return $methods;
+        return [...$methods, ...$identityMethods];
     }
 }

@@ -22,8 +22,8 @@ Keep Fortify’s legacy route names, confirmation redirects and browser
 `423` response. A session with a legacy timestamp will receive a new
 confirmation prompt on its first protected request. Users with enrolled
 passkeys or confirmed authenticator codes need an eligible strong method
-for protected account changes. SSO-only users need access to their
-linked identity provider. A recovery code for a lost passkey authorizes
+for protected account changes. Accounts with a linked identity provider can
+confirm by signing in again at the provider. A recovery code for a lost passkey authorizes
 only replacement enrollment.
 
 ## 1.0.0-rc.1
