@@ -8,6 +8,24 @@ steps from the earlier betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## Opt in to step-up identity confirmation
+
+Existing applications can take this update without adopting step-up. When
+a product opts in, run the additive migration and bind its existing
+authenticator and audit services as described in [the integration
+guide](docs/step-up.md). Set the session guard and keep
+`auth.password_timeout` at 300 seconds or less in place of Laravel’s
+legacy three-hour default. Set `access.step_up.oidc_clock_skew` if the
+linked provider needs a different clock tolerance.
+
+Keep Fortify’s legacy route names, confirmation redirects and browser
+`423` response. A session with a legacy timestamp will receive a new
+confirmation prompt on its first protected request. Users with enrolled
+passkeys or confirmed authenticator codes need an eligible strong method
+for protected account changes. SSO-only users need access to their
+linked identity provider. A recovery code for a lost passkey authorizes
+only replacement enrollment.
+
 ## 1.0.0-rc.1
 
 ### Shared password policy and Argon2id

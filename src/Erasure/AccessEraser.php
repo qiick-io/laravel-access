@@ -18,6 +18,7 @@ use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\SubjectErasedEvent;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Resources\ResourceGrantPrivacyService;
+use Qiick\Access\StepUp\StepUpStoreService;
 use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\SuperAdminMutex;
 use RuntimeException;
@@ -166,6 +167,13 @@ final class AccessEraser
         if ($resourceGrants !== null) {
             $stores['resource_grants'] = $this->counts(deleted: $resourceGrants['deleted'], anonymised: $resourceGrants['anonymised']);
             $stores['resource_grant_terms'] = $this->counts(deleted: $resourceGrants['terms']);
+        }
+
+        if ($schema->hasTable(StepUpStoreService::TABLE)) {
+            $records = $connection->table(StepUpStoreService::TABLE)->where('account_key', StepUpStoreService::accountKey((string) $userId));
+            $stores[StepUpStoreService::TABLE] = $organisationId === null
+                ? $this->counts(deleted: $isDryRun ? $records->count() : $records->delete())
+                : $this->counts(kept: $records->count(), reason: 'outside_organisation_scope');
         }
 
         if ($schema->hasTable('user_group_user')) {
