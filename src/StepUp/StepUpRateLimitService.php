@@ -35,4 +35,24 @@ final class StepUpRateLimitService
 
         return true;
     }
+
+    /** Bound audit volume separately so failed navigations leave valid attempts usable. */
+    public function allowsUnboundCallbackAudit(Request $request, ?string $userId): bool
+    {
+        $accountLimit = Limit::perMinute(5);
+        $gatewayLimit = Limit::perMinute(100);
+        $namespace = 'access:step-up:unbound-callback';
+
+        if ($userId !== null) {
+            $account = $namespace.':account:'.StepUpStoreService::accountKey($userId);
+
+            if ($this->limiter->hit($account, $accountLimit->decaySeconds) > $accountLimit->maxAttempts) {
+                return false;
+            }
+        }
+
+        $ip = $namespace.':ip:'.hash('sha256', (string) $request->ip());
+
+        return $this->limiter->hit($ip, $gatewayLimit->decaySeconds) <= $gatewayLimit->maxAttempts;
+    }
 }

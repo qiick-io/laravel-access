@@ -43,5 +43,33 @@ test('step-up reserves a separate Laravel limiter namespace for each phase and d
         ->and($cacheLimiter->attempts("access:step-up:begin:ip:{$ip}"))->toBe(1)
         ->and($limiter->allows($request, '1', true))->toBeTrue()
         ->and($cacheLimiter->attempts("access:step-up:verify:account:{$account}"))->toBe(1)
-        ->and($cacheLimiter->attempts("access:step-up:verify:ip:{$ip}"))->toBe(1);
+        ->and($cacheLimiter->attempts("access:step-up:verify:ip:{$ip}"))->toBe(1)
+        ->and($limiter->allowsUnboundCallbackAudit($request, '1'))->toBeTrue()
+        ->and($cacheLimiter->attempts("access:step-up:unbound-callback:account:{$account}"))->toBe(1)
+        ->and($cacheLimiter->attempts("access:step-up:unbound-callback:ip:{$ip}"))->toBe(1);
+});
+
+test('unbound provider callback audits have independent account and gateway ceilings', function (): void {
+    config(['cache.default' => 'array']);
+    $this->freezeTime();
+    $limiter = new StepUpRateLimitService(app(RateLimiter::class));
+    $request = static fn (string $ip): Request => Request::create('/step-up', server: ['REMOTE_ADDR' => $ip]);
+
+    foreach (range(1, 5) as $index) {
+        expect($limiter->allowsUnboundCallbackAudit($request("198.51.100.{$index}"), 'account'))->toBeTrue();
+    }
+
+    expect($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), 'account'))->toBeFalse();
+
+    foreach (range(1, 100) as $index) {
+        expect($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), "user-{$index}"))->toBeTrue();
+    }
+
+    expect($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), null))->toBeFalse()
+        ->and($limiter->allows($request('203.0.113.1'), 'account', true))->toBeTrue();
+    $this->travel(59)->seconds();
+    expect($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), 'account'))->toBeFalse()
+        ->and($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), null))->toBeFalse();
+    $this->travel(1)->seconds();
+    expect($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), 'account'))->toBeTrue();
 });

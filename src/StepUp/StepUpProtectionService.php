@@ -110,9 +110,10 @@ final class StepUpProtectionService
             return $action->requirement === StepUpRequirementEnum::ReplacePasskey && $factors->passkeyIds !== [] && ! $factors->hasTotp;
         }
 
-        if ($confirmation->identity !== null && ($confirmation->identity->issuer !== $factors->issuer || $confirmation->identity->subject !== $factors->subject
-            || ! $this->product->acceptsIdentityAssurance($action, $confirmation->identity))) {
-            return false;
+        if ($confirmation->method === StepUpMethodEnum::IdentityProvider) {
+            return $confirmation->identity !== null
+                && $this->policy->allowsIdentity($action->requirement, $factors, $confirmation->identity)
+                && $this->product->acceptsIdentityAssurance($action, $confirmation->identity);
         }
 
         return in_array($confirmation->method, $this->policy->methods($action->requirement, $factors), true);

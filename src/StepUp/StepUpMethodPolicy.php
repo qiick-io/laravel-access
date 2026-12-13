@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\Access\StepUp;
 
 use Qiick\Access\Data\StepUpFactorsData;
+use Qiick\Access\Data\StepUpIdentityData;
 use Qiick\Access\Enums\StepUpMethodEnum as Method;
 use Qiick\Access\Enums\StepUpRequirementEnum as Requirement;
 
@@ -29,11 +30,9 @@ final class StepUpMethodPolicy
         $identityMethods = $hasIdentityProvider ? [Method::IdentityProvider] : [];
 
         if ($requirement === Requirement::ReplacePasskey) {
-            if ($hasIdentityProvider) {
-                return $identityMethods;
-            }
+            $recoveryMethods = $hasPasskey && ! $factors->hasTotp && $factors->hasRecoveryCode ? [Method::RecoveryCode] : [];
 
-            return $hasPasskey && ! $factors->hasTotp && $factors->hasRecoveryCode ? [Method::RecoveryCode] : [];
+            return [...$identityMethods, ...$recoveryMethods];
         }
 
         if ($requirement === Requirement::FirstFactor && $hasPasswordOnly) {
@@ -63,5 +62,30 @@ final class StepUpMethodPolicy
         }
 
         return [...$methods, ...$identityMethods];
+    }
+
+    /** Verified provider claims can satisfy the action's floor after method discovery. */
+    public function allowsIdentity(Requirement $requirement, StepUpFactorsData $factors, StepUpIdentityData $identity): bool
+    {
+        if ($identity->issuer !== $factors->issuer || $identity->subject !== $factors->subject) {
+            return false;
+        }
+
+        $allowsPasswordLevel = $requirement === Requirement::FirstFactor || $requirement === Requirement::StrongOrPasswordOnly;
+
+        if ($requirement === Requirement::Recent
+            || ($allowsPasswordLevel && $factors->passkeyIds === [] && ! $factors->hasTotp)) {
+            return true;
+        }
+
+        if (array_intersect(['mfa', 'hwk'], $identity->amr) !== []) {
+            return true;
+        }
+
+        $issuerLevels = config('access.step_up.oidc_mfa_acr', []);
+        $agreedLevels = is_array($issuerLevels) ? ($issuerLevels[$identity->issuer] ?? null) : null;
+
+        return is_array($agreedLevels) && $identity->acr !== null && $identity->acr !== ''
+            && in_array($identity->acr, $agreedLevels, true);
     }
 }
