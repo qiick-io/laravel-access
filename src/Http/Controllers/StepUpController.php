@@ -35,7 +35,7 @@ final class StepUpController
 
         if ($result->status === 200) {
             // The product supplies a local GET continuation. Never put a proof in the URL.
-            $isLocal = preg_match('~\A/(?!/)[^\x00-\x20\x5c\x7f]*\z~D', $path ?? '') === 1;
+            $isLocal = $path !== null && preg_match('~\A/(?!/)[^\x00-\x20\x5c\x7f]*\z~D', $path) === 1;
 
             return redirect()->to($isLocal ? $path : '/')->withHeaders($this->privateHeaders());
         }

@@ -29,7 +29,7 @@ final class PruneStepUpStateCommand extends Command
         $expired = DB::table(StepUpStoreService::TABLE)->where('expires_at', '<=', StepUpStoreService::databaseExpiry($now));
 
         if ($this->option('dry-run')) {
-            $this->info((string) $expired->count());
+            $this->info(sprintf('%d', $expired->count()));
 
             return self::SUCCESS;
         }

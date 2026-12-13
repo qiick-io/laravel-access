@@ -63,7 +63,7 @@ final class StepUpService
         $methods = $this->policy->methods($action->requirement, $factors);
 
         if ($this->body($request, 'can_use_passkey') === false) {
-            $methods = array_values(array_filter($methods, static fn (Method $method): bool => $method !== Method::Passkey));
+            $methods = array_filter($methods, static fn (Method $method): bool => $method !== Method::Passkey);
         }
 
         $selection = $this->input($request, 'method');
@@ -73,7 +73,7 @@ final class StepUpService
             return $this->reject($request, 'begin.method_unavailable', 403, $method);
         }
 
-        $hasConfirmedName = $action->typedName === null || hash_equals($action->typedName, $this->input($request, 'typed_name') ?? '');
+        $hasConfirmedName = $this->hasConfirmedName($request, $action);
 
         if ($method === Method::IdentityProvider && ! $hasConfirmedName) {
             return $this->reject($request, 'begin.validation_failed', 422, $method);
@@ -84,9 +84,9 @@ final class StepUpService
                 return $this->reject($request, 'begin.caller_denied', 403);
             }
             $passkeys = array_values(array_filter($factors->passkeyIds, fn (string $id): bool => $this->failures($state, $this->factorKey(Method::Passkey, $id)) < self::AUTHENTICATOR_FAILURE_LIMIT));
-            $methods = array_values(array_filter($methods, fn (Method $option): bool => $option === Method::Passkey
+            $methods = array_filter($methods, fn (Method $option): bool => $option === Method::Passkey
                 ? $passkeys !== []
-                : $this->canVerifyAuthenticator($state, $option)));
+                : $this->canVerifyAuthenticator($state, $option));
 
             if ($methods === [] || ($method !== null && ! in_array($method, $methods, true))) {
                 return $this->reject($request, 'begin.authenticator_locked', 429, $method);
@@ -200,11 +200,13 @@ final class StepUpService
     /** Run on session revocation and on both sides of impersonation, before rotating the session ID. */
     public function invalidateSession(string $userId, string $sessionId): void
     {
-        $this->store->write($userId, static function (StepUpStateService $state) use ($sessionId): void {
-            $prefix = StepUpSessionService::prefix($sessionId);
-            $state->forgetSession($prefix);
-            $state->put($prefix.'terminated', true, now()->getTimestamp() + self::FRESHNESS);
-        });
+        $this->store->write($userId, fn (StepUpStateService $state) => $this->invalidateSessionState($state, StepUpSessionService::prefix($sessionId)));
+    }
+
+    private function invalidateSessionState(StepUpStateService $state, string $prefix): void
+    {
+        $state->forgetSession($prefix);
+        $state->put($prefix.'terminated', true, now()->getTimestamp() + self::FRESHNESS);
     }
 
     /**
@@ -262,35 +264,37 @@ final class StepUpService
             return $this->failure($request, $state, $session, $method, 'verify.context_denied');
         }
 
-        $assertion = $this->body($request, 'assertion');
+        $assertion = $method === Method::Passkey ? $this->body($request, 'assertion') : null;
         $presentedId = is_array($assertion) ? ($assertion['id'] ?? null) : null;
-        $passkeyId = $method === Method::Passkey && is_string($presentedId) && in_array($presentedId, $factors->passkeyIds, true) ? $presentedId : null;
+        $passkeyId = is_string($presentedId) && in_array($presentedId, $factors->passkeyIds, true) ? $presentedId : null;
 
         if (! $this->canVerifyAuthenticator($state, $method, $passkeyId)) {
             return $this->reject($request, 'verify.authenticator_locked', 429, $method);
         }
 
-        $hasConfirmedName = $isCallback ? $attempt->hasConfirmedName : $action->typedName === null || hash_equals($action->typedName, $this->input($request, 'typed_name') ?? '');
+        $hasConfirmedName = $isCallback ? $attempt->hasConfirmedName : $this->hasConfirmedName($request, $action);
 
         if (! $hasConfirmedName) {
             return $this->failure($request, $state, $session, $method, 'verify.validation_failed');
         }
 
-        $backup = $method === Method::Passkey && is_array($assertion)
+        $backup = is_array($assertion)
             ? $this->credentials->passkey($session->user, $factors, $attempt, $assertion)
             : null;
         $providerCode = $isCallback ? $request->query('code') : null;
         $identity = $method === Method::IdentityProvider && is_string($providerCode) ? $this->credentials->identity($attempt, $providerCode) : null;
+        $password = $this->input($request, 'password');
+        $code = $this->input($request, 'code');
         $hasVerifiedPassword = ($method === Method::Password || $method === Method::PasswordAndTotp)
-            && $this->product->verifiesPassword($session->user, $this->input($request, 'password') ?? '');
-        $totp = $method === Method::Totp || ($method === Method::PasswordAndTotp && $hasVerifiedPassword)
-            ? $this->credentials->totp($state, $session->user, $factors, $this->input($request, 'code') ?? '')
+            && $password !== null && $this->product->verifiesPassword($session->user, $password);
+        $totp = $code !== null && ($method === Method::Totp || ($method === Method::PasswordAndTotp && $hasVerifiedPassword))
+            ? $this->credentials->totp($state, $session->user, $factors, $code)
             : null;
         $verified = match ($method) {
             Method::Passkey => $backup !== null,
             Method::Password => $hasVerifiedPassword,
             Method::Totp, Method::PasswordAndTotp => $totp === true,
-            Method::RecoveryCode => $this->product->consumeRecoveryCode($session->user, $this->input($request, 'code') ?? ''),
+            Method::RecoveryCode => $code !== null && $this->product->consumeRecoveryCode($session->user, $code),
             Method::IdentityProvider => $identity !== null && $identity->issuer === $factors->issuer && $identity->subject === $factors->subject,
         };
 
@@ -338,8 +342,7 @@ final class StepUpService
         $this->product->audit($request, $event, $method);
 
         if ($failures >= self::SESSION_FAILURE_LIMIT) {
-            $state->forgetSession($session->prefix);
-            $state->put($session->prefix.'terminated', true, now()->getTimestamp() + self::FRESHNESS);
+            $this->invalidateSessionState($state, $session->prefix);
 
             return new StepUpResponseData(401, ['code' => 'step_up_session_terminated'], isSessionTerminated: true);
         }
@@ -398,6 +401,13 @@ final class StepUpService
         $value = $this->body($request, $name);
 
         return is_string($value) && strlen($value) <= 4096 ? $value : null;
+    }
+
+    private function hasConfirmedName(Request $request, StepUpActionData $action): bool
+    {
+        $name = $this->input($request, 'typed_name');
+
+        return $action->typedName === null || ($name !== null && hash_equals($action->typedName, $name));
     }
 
     /**

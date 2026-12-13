@@ -37,6 +37,7 @@ test('step-up passkey validation enforces both credential allow-lists and valida
     'invalid user handle shape' => [[], ['userHandle' => ['handle']], ['allowCredentials' => [['id' => 'key-id']]], 'handle'],
     'account has no matching user handle' => [[], [], ['allowCredentials' => [['id' => 'key-id']]], null],
     'authenticator data has invalid alphabet' => [[], ['authenticatorData' => 'not base64!'], ['allowCredentials' => [['id' => 'key-id']]], 'handle'],
+    'otherwise valid authenticator data has trailing junk' => [[], ['authenticatorData' => base64_encode(str_repeat("\x00", 32)."\x05\x00").'!'], ['allowCredentials' => [['id' => 'key-id']]], 'handle'],
     'authenticator data is missing' => [[], ['authenticatorData' => null], ['allowCredentials' => [['id' => 'key-id']]], 'handle'],
     'authenticator data ends before flags' => [[], ['authenticatorData' => base64_encode(str_repeat("\0", 32))], ['allowCredentials' => [['id' => 'key-id']]], 'handle'],
 ]);
