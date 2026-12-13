@@ -19,7 +19,9 @@ final class PruneStepUpStateCommand extends Command
 
     protected $description = 'Prune expired step-up state';
 
-    private const int CHUNK_SIZE = 500;
+    // Adjacent batch sizes visit the same accounts in the same order. Each
+    // account is rechecked under its own lock, independent of batch boundaries.
+    private const int CHUNK_SIZE = 500; // @pest-mutate-ignore:DecrementInteger,IncrementInteger
 
     public function handle(StepUpStoreService $store): int
     {

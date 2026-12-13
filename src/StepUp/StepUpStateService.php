@@ -47,7 +47,7 @@ final class StepUpStateService
 
     public function expiresAt(): ?int
     {
-        $expiries = array_values(array_filter(array_column($this->entries, 'expires'), is_int(...)));
+        $expiries = array_filter(array_column($this->entries, 'expires'), is_int(...));
 
         return $expiries === [] ? null : min($expiries);
     }

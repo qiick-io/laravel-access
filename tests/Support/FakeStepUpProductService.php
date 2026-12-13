@@ -37,6 +37,16 @@ final class FakeStepUpProductService implements StepUpProductContract
 
     public int $notifications = 0;
 
+    public bool $deniesAction = false;
+
+    public ?\Closure $beforeFactors = null;
+
+    public string $acceptedPassword = 'test-password';
+
+    public array $oidcExchange = [];
+
+    public ?int $totpReplayExpiresAt = null;
+
     public function __construct()
     {
         $this->action = new StepUpActionData('security', 'read', StepUpRequirementEnum::Recent, continuation: '/security');
@@ -50,22 +60,26 @@ final class FakeStepUpProductService implements StepUpProductContract
 
     public function action(Request $request, Authenticatable $user, ?string $reference): ?StepUpActionData
     {
-        return $reference === null || $reference === 'context' ? $this->action : null;
+        return ! $this->deniesAction && ($reference === null || $reference === 'context') ? $this->action : null;
     }
 
     public function factors(Request $request, Authenticatable $user): StepUpFactorsData
     {
+        if ($this->beforeFactors !== null) {
+            ($this->beforeFactors)();
+        }
+
         return $this->factors;
     }
 
     public function verifiesPassword(Authenticatable $user, #[\SensitiveParameter] string $password): bool
     {
-        return $password === 'test-password';
+        return $password === $this->acceptedPassword;
     }
 
     public function totpReplayUntil(Authenticatable $user, #[\SensitiveParameter] string $code): ?int
     {
-        return $code === '123456' ? now()->getTimestamp() + 90 : null;
+        return $code === '123456' ? ($this->totpReplayExpiresAt ?? now()->getTimestamp() + 90) : null;
     }
 
     public function passkeyOptions(Authenticatable $user): array
@@ -97,6 +111,8 @@ final class FakeStepUpProductService implements StepUpProductContract
 
     public function identityProviderClaims(string $issuer, string $redirectUri, #[\SensitiveParameter] string $code, #[\SensitiveParameter] string $verifier): ?StepUpIdentityData
     {
+        $this->oidcExchange = [$issuer, $redirectUri, $verifier];
+
         return $code === 'example-code' ? $this->identity : null;
     }
 

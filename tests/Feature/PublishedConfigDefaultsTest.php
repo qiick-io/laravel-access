@@ -44,6 +44,7 @@ dataset('invalid_access_config_values', [
     'groups switch as 1' => ['access.migrations.groups', 1, 'access.migrations.groups must be a boolean'],
     'principals switch as string' => ['access.migrations.principals', 'true', 'access.migrations.principals must be a boolean'],
     'locks switch as string' => ['access.migrations.locks', 'false', 'access.migrations.locks must be a boolean'],
+    'step-up switch as string' => ['access.step_up.enabled', 'false', 'access.step_up.enabled must be a boolean'],
     'organisation required as string' => ['access.principals.organisation_required', '1', 'access.principals.organisation_required must be a boolean'],
     'types empty' => ['access.principals.types', [], 'access.principals.types must be a non-empty list of strings'],
     'instance types map' => ['access.principals.instance_types', ['a' => 'x'], 'access.principals.instance_types must be a list of principal types', InvalidArgumentException::class],

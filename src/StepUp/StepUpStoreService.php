@@ -46,7 +46,6 @@ final class StepUpStoreService
             $connection->table(self::TABLE)->insertOrIgnore([
                 'account_key' => $account,
                 'payload' => Crypt::encrypt([]),
-                'expires_at' => self::databaseExpiry(now()->getTimestamp()),
             ]);
             $payload = $row->lockForUpdate()->value('payload');
 

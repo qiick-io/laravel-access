@@ -22,10 +22,6 @@ final class StepUpCredentialService
 
     private const int USER_PRESENT = 0x01;
 
-    private const int BACKUP_ELIGIBLE = 0x08;
-
-    private const int BACKED_UP = 0x10;
-
     private const int FLAGS_OFFSET = 32;
 
     public function __construct(private readonly StepUpProductContract $product) {}
@@ -59,15 +55,20 @@ final class StepUpCredentialService
         }
 
         $flags = ord($authenticatorData[self::FLAGS_OFFSET]);
-        $isBackupEligible = ($flags & self::BACKUP_ELIGIBLE) !== 0;
-        $isBackedUp = ($flags & self::BACKED_UP) !== 0;
+        // The signed BE and BS bits form one state. BS without BE is invalid.
+        $backupState = match ($flags & 0x18) {
+            0x00 => [false, false],
+            0x08 => [true, false],
+            0x18 => [true, true],
+            default => null,
+        };
 
-        if (($flags & self::USER_VERIFIED) === 0 || ($flags & self::USER_PRESENT) === 0 || ($isBackedUp && ! $isBackupEligible)
+        if (($flags & self::USER_VERIFIED) === 0 || ($flags & self::USER_PRESENT) === 0 || $backupState === null
             || ! $this->product->verifiesPasskey($user, $assertion, $attempt->options)) {
             return null;
         }
 
-        return [$isBackupEligible, $isBackedUp];
+        return $backupState;
     }
 
     /** Null denotes an invalid code, false denotes replay of a valid code. */

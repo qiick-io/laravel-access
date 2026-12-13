@@ -9,6 +9,7 @@ use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -26,6 +27,7 @@ use Qiick\Access\Laravel\AccessServiceProvider;
 use Qiick\Access\Laravel\StepUpServiceProvider;
 use Qiick\Access\StepUp\StepUpProtectionService;
 use Qiick\Access\StepUp\StepUpService;
+use Qiick\Access\StepUp\StepUpSessionService;
 use Qiick\Access\StepUp\StepUpStateService;
 use Qiick\Access\StepUp\StepUpStoreService;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
@@ -58,8 +60,16 @@ test('step-up is off by default and adds no routes or bindings', function (): vo
 
 test('step-up refuses to boot without its product integration', function (): void {
     config(['access.step_up.enabled' => true]);
-    expect(fn () => $this->app->register(StepUpServiceProvider::class))->toThrow(RuntimeException::class, 'Step-up requires a product binding');
+    expect(fn () => $this->app->register(StepUpServiceProvider::class))->toThrow(RuntimeException::class, 'Step-up requires a product binding for '.StepUpProductContract::class.'.');
 });
+
+test('step-up accepts the configured browser guard and documented freshness bounds', function (int $timeout, int $skew): void {
+    config(['access.step_up.enabled' => true, 'auth.password_timeout' => $timeout, 'access.step_up.oidc_clock_skew' => $skew, 'session.driver' => 'array']);
+    $this->app->bind(StepUpProductContract::class, FakeStepUpProductService::class);
+    $this->app->register(StepUpServiceProvider::class);
+    expect($this->app->bound(StepUpService::class))->toBeTrue()
+        ->and($this->app->bound(StepUpProtectionService::class))->toBeTrue();
+})->with([[1, 0], [300, 60]]);
 
 test('step-up refuses invalid session guard and freshness config at boot', function (string $key, mixed $value, string $message): void {
     config(['auth.password_timeout' => 300, 'session.driver' => 'array', $key => $value]);
@@ -358,6 +368,23 @@ describe('step-up browser endpoints', function (): void {
         $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertTooManyRequests();
     });
 
+    test('step-up pruning retains unexpired entries and advances the next cleanup deadline', function (): void {
+        $this->freezeTime();
+        $now = now()->getTimestamp();
+        $store = app(StepUpStoreService::class);
+        $store->write('1', static function (StepUpStateService $state) use ($now): void {
+            $state->put('early', true, $now + 1);
+            $state->put('late', true, $now + 3);
+            $state->put('factor:password', 4);
+        });
+        expect(DB::table(StepUpStoreService::TABLE)->value('expires_at'))->toBe(gmdate('Y-m-d H:i:s', $now + 1));
+        $this->travel(1)->seconds();
+        $this->artisan('access:prune-step-up')->assertSuccessful();
+        $row = DB::table(StepUpStoreService::TABLE)->first();
+        expect($row->expires_at)->toBe(gmdate('Y-m-d H:i:s', $now + 3))
+            ->and(array_keys(Crypt::decrypt($row->payload)))->toBe(['late', 'factor:password']);
+    });
+
     test('recovered sign-in cannot create a step-up attempt', function (): void {
         stepUpProduct()->factors = new StepUpFactorsData('initial', hasPassword: true, isRecoveredSession: true);
         $this->postJson('/user/step-up/begin')->assertForbidden();
@@ -392,5 +419,281 @@ describe('step-up browser endpoints', function (): void {
             ->and($fixture->audit)->toContain(['verify.session_terminated', Method::Password, null, null]);
         $this->assertGuest('web');
         $this->postJson('/user/step-up/begin')->assertForbidden();
+    });
+
+    test('begin and verify report independent policy and throttle denials', function (): void {
+        $this->freezeTime();
+        $this->postJson('/user/step-up/begin', ['context' => 'unknown'])->assertForbidden()
+            ->assertExactJson(['code' => 'step_up_begin_context_denied']);
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()
+            ->assertJsonPath('expires_in', 300)->json('attempt');
+        config(['cache.default' => 'array']);
+
+        for ($count = 0; $count < 10; $count++) {
+            $fresh = $count === 0 ? $attempt : $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+            $this->postJson('/user/step-up/verify', ['attempt' => $fresh, 'password' => 'test-password'])->assertOk();
+        }
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt])->assertTooManyRequests()
+            ->assertExactJson(['code' => 'step_up_verify_throttled']);
+        expect(stepUpProduct()->audit)->toContain(
+            ['begin.context_denied', null, null, null],
+            ['begin.succeeded', Method::Password, null, null],
+            ['verify.succeeded', Method::Password, null, null],
+            ['verify.throttled', null, null, null],
+        );
+    });
+
+    test('step-up verifies the live context even after a valid begin', function (string $change): void {
+        $this->freezeTime();
+        $fixture = stepUpProduct();
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password', 'context' => 'context'])->assertOk()->json('attempt');
+        $url = '/user/step-up/verify';
+        match ($change) {
+            'denied' => $fixture->deniesAction = true,
+            'target' => $fixture->action = new StepUpActionData('security', 'other', Requirement::Recent, continuation: '/security'),
+            'version' => $fixture->factors = new StepUpFactorsData('new', true),
+            'method' => $fixture->factors = new StepUpFactorsData('initial', false),
+            'clock rewind' => $this->travel(-1)->seconds(),
+            'callback' => $url = '/user/step-up/callback?state='.$attempt,
+        };
+        $response = $change === 'callback'
+            ? $this->getJson($url)
+            : $this->postJson($url, ['attempt' => $attempt, 'password' => 'test-password']);
+        $response->assertUnprocessable()->assertExactJson(['code' => 'step_up_verification_failed']);
+        expect($fixture->audit)->toContain(['verify.context_denied', Method::Password, null, null]);
+    })->with(['denied', 'target', 'version', 'method', 'clock rewind', 'callback']);
+
+    test('step-up denies an attempt that expires while rechecking context', function (): void {
+        $this->freezeTime();
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        stepUpProduct()->beforeFactors = fn () => $this->travel(300)->seconds();
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])->assertUnprocessable();
+        expect(stepUpProduct()->audit)->toContain(['verify.context_denied', Method::Password, null, null]);
+    });
+
+    test('step-up excludes a locked method even when another option remains available', function (): void {
+        stepUpProduct()->factors = new StepUpFactorsData('initial', true, true, totpGeneration: 'totp');
+        app(StepUpStoreService::class)->write('1', static fn (StepUpStateService $state) => $state->put('factor:password', 100));
+        $this->postJson('/user/step-up/begin')->assertOk()->assertJsonPath('methods', ['totp']);
+        $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertTooManyRequests()
+            ->assertExactJson(['code' => 'step_up_begin_authenticator_locked']);
+    });
+
+    test('step-up checks the per-key ceiling again after issuing a challenge', function (): void {
+        stepUpProduct()->factors = new StepUpFactorsData('initial', false, passkeyIds: ['key-id'], webauthnHandle: 'handle');
+        $store = app(StepUpStoreService::class);
+        $key = 'factor:passkey:'.hash('sha256', 'key-id');
+        $store->write('1', static fn (StepUpStateService $state) => $state->put($key, 99));
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'passkey'])->assertOk()
+            ->assertJsonPath('public_key.timeout', 120000)->json('attempt');
+        $store->write('1', static fn (StepUpStateService $state) => $state->put($key, 100));
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'assertion' => stepUpAssertion()])->assertTooManyRequests()
+            ->assertExactJson(['code' => 'step_up_verify_authenticator_locked']);
+    });
+
+    test('step-up records the factor that failed a combined verification', function (bool $validPassword): void {
+        $fixture = stepUpProduct();
+        $fixture->action = new StepUpActionData('delete-account', 'user:1', Requirement::Strong);
+        $fixture->factors = new StepUpFactorsData('initial', true, true, totpGeneration: 'totp');
+        $store = app(StepUpStoreService::class);
+        $store->write('1', static function (StepUpStateService $state): void {
+            $state->put('factor:password', 98);
+            $state->put('factor:totp', 98);
+        });
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password_and_totp'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', [
+            'attempt' => $attempt,
+            'password' => $validPassword ? 'test-password' : 'wrong',
+            'code' => $validPassword ? 'wrong' : '123456',
+        ])->assertUnprocessable();
+        expect($store->write('1', static fn (StepUpStateService $state): array => [$state->get('factor:password'), $state->get('factor:totp')]))
+            ->toBe($validPassword ? [null, 99] : [99, 98]);
+        expect(app(StepUpService::class)->verifySignInTotp(Request::create('/login'), new FakeAuthenticatable, '123456'))->toBeTrue();
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password_and_totp'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password', 'code' => '123456'])->assertUnprocessable();
+        expect($fixture->audit)->toContain(['verify.otp_replay', Method::PasswordAndTotp, null, null]);
+        expect(app(StepUpService::class)->verifySignInTotp(Request::create('/login'), new FakeAuthenticatable, '123456'))->toBeFalse();
+        expect($fixture->audit)->toContain(['sign_in.otp_replay', Method::Totp, null, null]);
+    })->with([true, false]);
+
+    test('successful step-up clears consecutive failures for its authenticator only', function (): void {
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', true, true, totpGeneration: 'totp');
+        $store = app(StepUpStoreService::class);
+        $store->write('1', static function (StepUpStateService $state): void {
+            $state->put('factor:password', 99);
+            $state->put('factor:totp', 99);
+        });
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])->assertOk();
+        expect($store->write('1', static fn (StepUpStateService $state): array => [$state->get('factor:password'), $state->get('factor:totp')]))
+            ->toBe([null, 99]);
+    });
+
+    test('step-up ends a session after five malformed submissions and rotates its CSRF token', function (): void {
+        $this->freezeTime();
+        $sessionId = session()->getId();
+        $csrf = session()->token();
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+
+        foreach (range(1, 4) as $count) {
+            $this->postJson('/user/step-up/verify', ['attempt' => 'invalid'])->assertUnprocessable()
+                ->assertExactJson(['code' => 'step_up_verification_failed']);
+        }
+        $this->postJson('/user/step-up/verify', ['attempt' => 'invalid'])->assertUnauthorized()
+            ->assertExactJson(['code' => 'step_up_session_terminated']);
+        expect(session()->getId())->not->toBe($sessionId)
+            ->and(session()->token())->not->toBe($csrf)
+            ->and(stepUpProduct()->audit)->toContain(['verify.session_terminated', null, null, null]);
+        $prefix = StepUpSessionService::prefix($sessionId);
+        $store = app(StepUpStoreService::class);
+        expect($store->write('1', static fn (StepUpStateService $state): array => $state->entries))->toBe([
+            $prefix.'terminated' => ['expires' => now()->getTimestamp() + 300, 'value' => true],
+        ]);
+    });
+
+    test('step-up clamps IdP evidence time and cryptographically binds PKCE to the callback', function (int $offset): void {
+        $this->freezeTime();
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', false, issuer: 'https://idp.example.test', subject: 'linked');
+        $fixture->action = new StepUpActionData('link', 'draft', Requirement::Strong, typedName: 'Example', freshness: 45, continuation: '/security');
+        $now = now()->getTimestamp();
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider', 'typed_name' => 'Example'])->assertOk()->json('attempt');
+        $fixture->identity = new StepUpIdentityData('https://idp.example.test', 'linked', $fixture->oidcParameters['nonce'], $now + $offset);
+        $response = $this->get('/user/step-up/callback?'.http_build_query(['state' => $attempt, 'code' => 'example-code']))
+            ->assertRedirect('/security')->assertSessionHas(StepUpService::CALLBACK_PROOF);
+        [$issuer, $redirectUri, $verifier] = $fixture->oidcExchange;
+        $proof = session(StepUpService::CALLBACK_PROOF);
+        $prefix = StepUpSessionService::prefix(session()->getId());
+        $record = app(StepUpStoreService::class)->write('1', static fn (StepUpStateService $state): mixed => $state->get($prefix.'proof:'.hash('sha256', $proof)));
+        expect($issuer)->toBe('https://idp.example.test')
+            ->and($redirectUri)->toBe(route('access.step-up.callback'))
+            ->and($verifier)->toMatch('/\A[0-9a-f]{64}\z/')
+            ->and($fixture->oidcParameters['nonce'])->toMatch('/\A[0-9a-f]{64}\z/')
+            ->and($fixture->oidcParameters['code_challenge'])->toBe(rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='))
+            ->and($record->verifiedAt)->toBe(min($now, $now + $offset));
+        $response->assertSessionMissing('auth.password_confirmed_at');
+    })->with([-30, 30]);
+
+    test('IdP step-up refuses evidence exactly at a stricter actions expiry', function (): void {
+        $this->freezeTime();
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', false, issuer: 'https://idp.example.test', subject: 'linked');
+        $fixture->action = new StepUpActionData('read', 'target', Requirement::Recent, freshness: 20);
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+        $fixture->identity = new StepUpIdentityData('https://idp.example.test', 'linked', $fixture->oidcParameters['nonce'], now()->getTimestamp() - 20);
+        $this->get('/user/step-up/callback?'.http_build_query(['state' => $attempt, 'code' => 'example-code']))->assertUnprocessable();
+        expect($fixture->audit)->toContain(['verify.expired', Method::IdentityProvider, null, null]);
+    });
+
+    test('IdP step-up refuses malformed and missing callback codes and unrelated identity evidence', function (mixed $code, bool $matchingNonce): void {
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', false, issuer: 'https://idp.example.test', subject: 'linked');
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+        $fixture->identity = new StepUpIdentityData('https://idp.example.test', 'linked', $matchingNonce ? $fixture->oidcParameters['nonce'] : 'other', now()->getTimestamp());
+        $this->get('/user/step-up/callback?'.http_build_query(['state' => $attempt, 'code' => $code]))->assertUnprocessable();
+    })->with([[null, true], [[], true], [['invalid'], true], ['', true], ['wrong-code', true], ['example-code', false]]);
+
+    test('local step-up validates credential input length before forwarding the secret', function (): void {
+        $fixture = stepUpProduct();
+        $fixture->acceptedPassword = str_repeat('x', 4096);
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => $fixture->acceptedPassword])->assertOk();
+        $fixture->acceptedPassword .= 'x';
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => $fixture->acceptedPassword])->assertUnprocessable();
+    });
+
+    test('step-up protection denies forbidden callers and audits before any mutation', function (): void {
+        stepUpProduct()->isImpersonated = true;
+        $this->postJson('/test-mutation', ['proof' => 'opaque'])->assertForbidden();
+        expect(DB::table('step_up_test_changes')->count())->toBe(0);
+        expect(stepUpProduct()->audit)->toContain(['protected.caller_denied', null, null, null]);
+    });
+
+    test('step-up protects writes without using a write as the confirmation continuation', function (): void {
+        $this->withSession(['url.intended' => '/original']);
+        Route::middleware(['web', RequireStepUpMiddleware::class])->post('test-protected-write', static fn () => response()->noContent());
+        $this->post('/test-protected-write')->assertRedirect(route('password.confirm'))
+            ->assertHeader('Cache-Control', 'no-store, private')->assertSessionHas('url.intended', '/original');
+    });
+
+    test('step-up protection rechecks action policy and factor state on reusable receipts', function (string $change): void {
+        $this->freezeTime();
+        $fixture = stepUpProduct();
+        $fixture->action = new StepUpActionData('security', 'read', Requirement::Recent, freshness: 45);
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])->assertOk()
+            ->assertJsonPath('expires_at', now()->getTimestamp() + 45);
+        $this->getJson('/test-security')->assertNoContent();
+
+        match ($change) {
+            'denied' => $fixture->deniesAction = true,
+            'requires action proof' => $fixture->action = new StepUpActionData('security', 'read', Requirement::Recent, requiresSingleUse: true),
+            'authentication changed' => $fixture->factors = new StepUpFactorsData('changed', true),
+            'factor mode recovered' => $fixture->factors = new StepUpFactorsData('initial', true, isRecoveredSession: true),
+            'method unavailable' => $fixture->factors = new StepUpFactorsData('initial', false),
+            'clock rewind' => $this->travel(-1)->seconds(),
+            'shorter policy' => $this->travel(45)->seconds(),
+        };
+        $this->getJson('/test-security')->assertStatus(423)->assertHeader('Cache-Control', 'no-store, private');
+    })->with(['denied', 'requires action proof', 'authentication changed', 'factor mode recovered', 'method unavailable', 'clock rewind', 'shorter policy']);
+
+    test('step-up rejects a protected proof at its boundary without executing the operation', function (): void {
+        $this->freezeTime();
+        stepUpProduct()->action = new StepUpActionData('pii', 'draft', Requirement::Recent, requiresSingleUse: true, freshness: 30);
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $proof = $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])->assertOk()
+            ->assertJsonPath('expires_at', now()->getTimestamp() + 30)->json('proof');
+        $this->travel(30)->seconds();
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
+        expect(DB::table('step_up_test_changes')->count())->toBe(0)
+            ->and(stepUpProduct()->audit)->toContain(['protected.proof_denied', null, null, null]);
+    });
+
+    test('step-up protection rechecks IdP linkage and assurance on every access', function (string $changed): void {
+        $this->freezeTime();
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', false, issuer: 'https://idp.example.test', subject: 'linked');
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+        $fixture->identity = new StepUpIdentityData('https://idp.example.test', 'linked', $fixture->oidcParameters['nonce'], now()->getTimestamp());
+        $this->get('/user/step-up/callback?'.http_build_query(['state' => $attempt, 'code' => 'example-code']))->assertRedirect('/security');
+        $this->getJson('/test-security')->assertNoContent();
+        match ($changed) {
+            'issuer' => $fixture->factors = new StepUpFactorsData('initial', false, issuer: 'https://other.example.test', subject: 'linked'),
+            'subject' => $fixture->factors = new StepUpFactorsData('initial', false, issuer: 'https://idp.example.test', subject: 'different'),
+            'assurance' => $fixture->acceptsAssurance = false,
+        };
+        $this->getJson('/test-security')->assertStatus(423);
+    })->with(['issuer', 'subject', 'assurance']);
+
+    test('step-up recovery proof is invalidated when live replacement eligibility changes', function (string $change): void {
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', false, passkeyIds: ['lost-key'], hasRecoveryCode: true);
+        $fixture->action = new StepUpActionData('replacement', 'enrollment', Requirement::ReplacePasskey);
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'recovery_code'])->assertOk()->json('attempt');
+        $proof = $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'code' => 'test-recovery-code'])->assertOk()->json('proof');
+        match ($change) {
+            'no enrolled passkey' => $fixture->factors = new StepUpFactorsData('initial', false),
+            'confirmed authenticator available' => $fixture->factors = new StepUpFactorsData('initial', false, true, ['lost-key'], totpGeneration: 'totp'),
+        };
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
+        expect(DB::table('step_up_test_changes')->count())->toBe(0)
+            ->and($fixture->audit)->toContain(['protected.proof_denied', Method::RecoveryCode, null, null]);
+    })->with(['no enrolled passkey', 'confirmed authenticator available']);
+
+    test('step-up invalidation isolates the current browser session from another session for that account', function (): void {
+        $store = app(StepUpStoreService::class);
+        $sessionId = session()->getId();
+        $old = StepUpSessionService::prefix($sessionId);
+        $other = StepUpSessionService::prefix(str_repeat('R', 40));
+        $store->write('1', static function (StepUpStateService $state) use ($old, $other): void {
+            $state->put($old.'recent', true);
+            $state->put($other.'recent', true);
+        });
+        expect($old)->toBe('session:'.hash_hmac('sha256', $sessionId, Crypt::getKey()).':');
+        app(StepUpService::class)->invalidateSession('1', $sessionId);
+        expect($store->write('1', static fn (StepUpStateService $state) => $state->get($old.'recent')))->toBeNull()
+            ->and($store->write('1', static fn (StepUpStateService $state) => $state->get($other.'recent')))->toBeTrue();
     });
 });

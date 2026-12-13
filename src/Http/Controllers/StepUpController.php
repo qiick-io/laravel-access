@@ -16,8 +16,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class StepUpController
 {
-    private const array PRIVATE_HEADERS = ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
-
     public function __construct(private readonly StepUpService $stepUp) {}
 
     public function begin(Request $request): Response
@@ -39,7 +37,7 @@ final class StepUpController
             // The product supplies a local GET continuation. Never put a proof in the URL.
             $isLocal = preg_match('~\A/(?!/)[^\x00-\x20\x5c\x7f]*\z~D', $path ?? '') === 1;
 
-            return redirect()->to($isLocal ? $path : '/')->withHeaders(self::PRIVATE_HEADERS);
+            return redirect()->to($isLocal ? $path : '/')->withHeaders($this->privateHeaders());
         }
 
         return $this->response($result);
@@ -47,6 +45,12 @@ final class StepUpController
 
     private function response(StepUpResponseData $result): Response
     {
-        return response()->json($result->body, $result->status)->withHeaders(self::PRIVATE_HEADERS);
+        return response()->json($result->body, $result->status)->withHeaders($this->privateHeaders());
+    }
+
+    /** @return array<string, string> */
+    private function privateHeaders(): array
+    {
+        return ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
     }
 }
