@@ -5,6 +5,7 @@
     "erasure": true,
     "requiredChecks": [
         "Databases (MariaDB 11.4)",
+        "Databases (MariaDB 10.11)",
         "Databases (MySQL 8.4)",
         "Databases (PostgreSQL 17)",
         "Erasure (E1–E14)",
@@ -15,5 +16,8 @@
         "pr-title / commitlint",
         "standards / standards"
     ],
-    "package": true
+    "package": true,
+    "conventions": {
+        "adopted": ["F36", "F41", "F43", "F44", "F45"]
+    }
 }

@@ -1,6 +1,6 @@
 # Public API
 
-Everything listed here is the public API for `1.0.0`. After the freeze it changes only as
+Everything listed here is the public API frozen at `v1.0.0-rc.1`. It changes only as
 the [deprecation policy](#deprecation-policy) allows. Everything else in `src/`
 is tagged `@internal` and may change in any release; products never call or
 extend it. `tests/Arch/PublicApiTest.php` fails when a class is neither `@api`
@@ -158,10 +158,18 @@ individual members, constructor options and input values from the freeze.
 - `AssertsRolesSchema` (class)
 - `AssertsSpatieTeamSchema` (class)
 - `DirectPermissionCheckScanner` (class)
+- `FakeAuthorizationResponderService` (class)
+- `FakeRoleCatalogService` (class)
+- `FakeTwoFactorPolicy` (class)
+- `FakeTwoFactorResponderService` (class)
 - `PerimeterConformanceService` (class)
 - `ProbeAbility` (class)
 - `ResourcePerimeterScanner` (class)
 - `TrustApiGuardInConsole` (class)
+
+The four fakes implement the app-provided authorization, role catalogue and
+two-factor contracts for Testbench and product tests. Test code binds them
+explicitly.
 
 ## Behaviour frozen at 1.0
 
@@ -687,7 +695,7 @@ The package defines no HTTP error codes: denials go through the product's
 
 ## Deprecation policy
 
-From `1.0.0` the public API is everything this page lists. Code tagged
+From `1.0.0-rc.1` the public API is everything this page lists. Code tagged
 `@internal` carries no promise.
 
 - A public name or behaviour is removed only in a major release.
@@ -706,7 +714,7 @@ From `1.0.0` the public API is everything this page lists. Code tagged
   implement, as `ListsAllGroupRolesContract` does for
   `GroupRoleSourceContract`. The package supplies the default implementation of
   `PrincipalDirectoryContract`, which products can replace.
-- Migrations are forward-only after `1.0.0`: a schema change is a new
-  migration, never an edit.
+- The RC freezes published migrations. Later schema changes require a new
+  additive migration and a tested, lossless upgrade path.
 - Before `1.0.0` (`0.x`), a minor may break; each break is recorded in
   `UPGRADING.md`.

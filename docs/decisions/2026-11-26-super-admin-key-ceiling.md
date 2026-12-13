@@ -1,4 +1,4 @@
-# Super-admin key ceiling and exclusive super-admin role
+# 2026-11-26: Super-admin key ceiling and exclusive super-admin role
 
 - Date: 2026-11-26
 - Status: accepted (the maintainer)

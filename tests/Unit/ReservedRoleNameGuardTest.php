@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Laravel\ReservedRoleNameGuard;
-use Qiick\Access\Tests\Support\FakeRoleCatalog;
+use Qiick\Access\Testing\FakeRoleCatalogService;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
@@ -22,7 +22,7 @@ function reservedRoleNameGuard(bool $isTeamsEnabled, ?RoleCatalogContract $roleC
     $registrar->teams = $isTeamsEnabled;
     $registrar->teamsKey = 'organisation_id';
 
-    return new ReservedRoleNameGuard($roleCatalog ?? new FakeRoleCatalog, $registrar);
+    return new ReservedRoleNameGuard($roleCatalog ?? new FakeRoleCatalogService, $registrar);
 }
 
 it('refuses a team-local role with the reserved name under teams', function (): void {

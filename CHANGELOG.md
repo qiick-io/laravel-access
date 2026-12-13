@@ -8,8 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-13
+
+### Upgrade notes
+
+- Read [Upgrading from a beta](UPGRADING.md#upgrading-from-a-beta) for the
+  config, API and schema changes from `0.1.0-beta.2` and `0.1.0-beta.3`.
+  The reset applies only to disposable beta databases.
+- The [public API](docs/public-api.md) and published migrations freeze at the
+  RC tag. Later schema changes use additive migrations with a tested,
+  data-preserving upgrade path from the previous release.
+
 ### Added
 
+- Reusable test fakes for the role catalogue, authorization responder and
+  two-factor contracts under `Qiick\Access\Testing`.
 - One fleet password policy (NIST SP 800-63B-4): `PasswordPolicyService`
   registers `Password::defaults()` with a 15-character minimum by default
   (`PasswordPolicyEnum` strong 15, medium 12, weak 8), a 128-character
@@ -195,12 +208,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   public ids never make a record the person's.
 - Group memberships can schedule access with a nullable `starts_at`.
   Existing beta databases need the column before upgrading. See
-  [UPGRADING.md](UPGRADING.md#unreleased).
+  [UPGRADING.md](UPGRADING.md#upgrading-from-a-beta).
 - Schema for identity-provider groups ahead of SCIM / OIDC sync:
   `user_groups.source` and `external_id` (unique per source within an
   organisation), `user_group_user.source` and `granted_by` (null on delete,
   nulled by erasure). Null keeps today's behaviour. Existing beta databases
-  need the columns before upgrading. See [UPGRADING.md](UPGRADING.md#unreleased).
+  need the columns before upgrading. See [UPGRADING.md](UPGRADING.md#upgrading-from-a-beta).
 
 ## [0.1.0-beta.3] - 2026-11-27
 
@@ -627,7 +640,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...v1.0.0-rc.1
 [0.1.0-beta.3]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.2...v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.1...v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/qiick-io/laravel-access/releases/tag/v0.1.0-beta.1

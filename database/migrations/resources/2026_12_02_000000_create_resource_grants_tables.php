@@ -18,6 +18,8 @@ return new class extends Migration
 {
     private const int EFFECT_LENGTH = 96;
 
+    private const string ROLE_PUBLIC_ID = 'public_id';
+
     public function up(): void
     {
         $schema = Schema::getFacadeRoot();
@@ -33,20 +35,20 @@ return new class extends Migration
         $roles = config()->string('permission.table_names.roles', 'roles');
         $users = MigrationSettings::usersTable();
 
-        if (! $schema->hasColumn($roles, 'public_id')) {
+        if (! $schema->hasColumn($roles, self::ROLE_PUBLIC_ID)) {
             $schema->table($roles, static function (Blueprint $table): void {
-                $table->uuid('public_id')->nullable()->unique('access_roles_public_id_unique');
+                $table->uuid(self::ROLE_PUBLIC_ID)->nullable()->unique('access_roles_public_id_unique');
             });
         }
 
-        $connection->table($roles)->whereNull('public_id')->lazyById()->each(
+        $connection->table($roles)->whereNull(self::ROLE_PUBLIC_ID)->lazyById()->each(
             static function (object $role) use ($connection, $roles): void {
-                $connection->table($roles)->where('id', $role->id)->whereNull('public_id')
-                    ->update(['public_id' => (string) Str::uuid7()]);
+                $connection->table($roles)->where('id', $role->id)->whereNull(self::ROLE_PUBLIC_ID)
+                    ->update([self::ROLE_PUBLIC_ID => (string) Str::uuid7()]);
             },
         );
         $schema->table($roles, static function (Blueprint $table): void {
-            $table->uuid('public_id')->nullable(false)->change();
+            $table->uuid(self::ROLE_PUBLIC_ID)->nullable(false)->change();
         });
 
         $schema->create('resource_grants', static function (Blueprint $table) use ($roles, $users, $collation, $driver): void {

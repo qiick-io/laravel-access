@@ -21,15 +21,15 @@ use RuntimeException;
  */
 final class CommonPasswordRule implements ValidationRule
 {
-    /** @var array<int|string, int>|null Immutable package data, so one copy per process is safe under Octane. */
-    private static ?array $blocklist = null;
+    /** @var array<int|string, int>|null Immutable package data shared by the app's rule instance. */
+    private ?array $blocklist = null;
 
     /**
      * @param  Closure(string, ?string=): PotentiallyTranslatedString  $fail
      */
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        if (is_string($value) && isset(self::blocklist()[mb_strtolower($value, 'UTF-8')])) {
+        if (is_string($value) && isset($this->blocklist()[mb_strtolower($value, 'UTF-8')])) {
             $fail('access::passwords.common')->translate();
         }
     }
@@ -39,11 +39,11 @@ final class CommonPasswordRule implements ValidationRule
      *
      * @return array<int|string, int>
      */
-    private static function blocklist(): array
+    private function blocklist(): array
     {
         // A missing list fails closed instead of accepting every password. Reloading
         // on every call would give the same list, only slower.
-        return self::$blocklist ??= array_flip(file(dirname(__DIR__, 2).'/resources/data/common-passwords.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) // @pest-mutate-ignore:CoalesceEqualToEqual
+        return $this->blocklist ??= array_flip(file(dirname(__DIR__, 2).'/resources/data/common-passwords.txt', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) // @pest-mutate-ignore:CoalesceEqualToEqual
             ?: throw new RuntimeException('The password blocklist resources/data/common-passwords.txt is missing or empty.'));
     }
 }

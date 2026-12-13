@@ -12,7 +12,6 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-1.0 (`0.x`): public APIs may change in any minor.**
 
 Shared authorization core for qiick Laravel products: one `Gate::before`, the
 effective-permission resolver (direct ∪ group roles, soft-deleted groups
@@ -28,9 +27,10 @@ Part of the qiick fleet. Binding design:
 
 ## Status
 
-`0.1.0-beta.3` is the current tagged pre-release (the first was
-`0.1.0-beta.1`), for beta adoption in the qiick products. Public APIs may change in any 0.x release; see
-[UPGRADING.md](./UPGRADING.md) before updating.
+`1.0.0-rc.1` is the first 1.0 release candidate. Its tag freezes the
+[public API](./docs/public-api.md) and the published package migrations.
+See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
+`0.1.0-beta.3`.
 
 ## Requirements
 
@@ -44,7 +44,7 @@ Part of the qiick fleet. Binding design:
 ## Install
 
 ```bash
-composer require qiick/laravel-access:0.1.0-beta.3
+composer require qiick/laravel-access:1.0.0-rc.1
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -228,8 +228,8 @@ composer analyse   # PHPStan level max
 
 Every class in `src/` runs mutation per class at MSI ≥ 95 via
 `scripts/mutate-per-class.sh` in CI (all classes on push and nightly, the
-changed ones on a pull request). Real-HTTP middleware tests use `php -S`
-(no shell wrapper; torn down in `tearDown`).
+changed ones on a pull request). The test harness rejects outbound Laravel
+HTTP requests and process calls that lack a matching fake.
 
 ## License
 
