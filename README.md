@@ -27,10 +27,9 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.1` is the first 1.0 release candidate. Its tag freezes the
-[public API](./docs/public-api.md) and the published package migrations.
-See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
-`0.1.0-beta.3`.
+`1.0.0-rc.2` is the second 1.0 release candidate. The `1.0.0-rc.1` tag
+froze the [public API](./docs/public-api.md) and the published package
+migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
 ## Requirements
 
@@ -44,7 +43,7 @@ See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.1
+composer require qiick/laravel-access:1.0.0-rc.2
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -61,6 +60,13 @@ After binding the contracts and running the required migrations, run
 `php artisan access:check` before serving traffic. Use it as a deploy gate.
 
 In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
+
+## Step-up identity confirmation
+
+Products can opt in to fresh identity confirmation for protected browser pages
+and sensitive actions. The product supplies its action policy, authenticator
+and audit integrations. Use the [step-up integration guide](docs/step-up.md)
+to wire those bindings and configure assurance for linked identity providers.
 
 ## Passwords
 

@@ -1,14 +1,21 @@
 # Upgrading
 
-The first 1.0 release candidate freezes the public API and the published
-package migrations. The notes below record breaking changes and upgrade
-steps from the earlier betas.
+The first 1.0 release candidate froze the public API and the published
+package migrations. The notes below cover release candidates and the earlier
+betas.
 
 ## Deprecation policy
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Opt in to step-up identity confirmation
+## From 1.0.0-rc.1 to 1.0.0-rc.2
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.2
+php artisan access:check
+```
+
+### Opt in to step-up identity confirmation
 
 Existing applications can take this update without adopting step-up. When
 a product opts in, run the additive migration and bind its existing
@@ -23,8 +30,10 @@ Keep Fortify’s legacy route names, confirmation redirects and browser
 confirmation prompt on its first protected request. Users with enrolled
 passkeys or confirmed authenticator codes need an eligible strong method
 for protected account changes. Accounts with a linked identity provider can
-confirm by signing in again at the provider. A recovery code for a lost passkey authorizes
-only replacement enrollment.
+confirm by signing in again at the provider. For strong provider confirmation,
+the validated `amr` must contain `mfa` or `hwk`, or the validated `acr` must
+match an MFA level configured for that issuer in `access.step_up.oidc_mfa_acr`.
+A recovery code for a lost passkey authorizes only replacement enrollment.
 
 ## 1.0.0-rc.1
 
