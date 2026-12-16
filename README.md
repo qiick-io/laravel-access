@@ -60,6 +60,8 @@ Products can replace the default principal directory by binding
 After binding the contracts and running the required migrations, run
 `php artisan access:check` before serving traffic. Use it as a deploy gate.
 
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
+
 ## Passwords
 
 The package owns the fleet password policy (NIST SP 800-63B-4) and the
