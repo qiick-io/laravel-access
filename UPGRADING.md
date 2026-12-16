@@ -8,11 +8,6 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## From 1.0.0-rc.2 to 1.0.0-rc.3
-
-RC.3 is planned. Check its release notes for any configuration or migration
-steps when it ships, and run `php artisan access:check` after upgrading.
-
 ## From 1.0.0-rc.1 to 1.0.0-rc.2
 
 ```bash
