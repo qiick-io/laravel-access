@@ -38,7 +38,7 @@ migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
 - A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
-  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS.
+  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS. CI pulls its database and PHP images through mirror.gcr.io.
 
 ## Install
 
