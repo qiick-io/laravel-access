@@ -54,9 +54,9 @@ test('step-up classifies verified AMR and issuer-specific ACR for strong provide
     'same ACR at a different issuer' => ['urn:example:mfa', [], 'https://other.example.test', false],
 ]);
 
-test('weak provider evidence follows the password-level floor', function (Requirement $requirement, bool $hasPasskey, bool $hasTotp, bool $isAllowed): void {
+test('weak provider evidence follows the password-level floor', function (Requirement $requirement, bool $hasPasskey, bool $hasTotp, bool $isAllowed, bool $hasPassword = false): void {
     $issuer = 'https://idp.example.test';
-    $factors = new StepUpFactorsData('v1', false, $hasTotp, $hasPasskey ? ['enrolled'] : [], issuer: $issuer, subject: 'linked');
+    $factors = new StepUpFactorsData('v1', $hasPassword, $hasTotp, $hasPasskey ? ['enrolled'] : [], issuer: $issuer, subject: 'linked');
     $identity = new StepUpIdentityData($issuer, 'linked', 'nonce', now()->getTimestamp(), amr: ['pwd']);
 
     expect((new StepUpMethodPolicy)->allowsIdentity($requirement, $factors, $identity))->toBe($isAllowed);
@@ -65,7 +65,8 @@ test('weak provider evidence follows the password-level floor', function (Requir
     [Requirement::FirstFactor, false, false, true],
     [Requirement::FirstFactor, true, false, false],
     [Requirement::FirstFactor, false, true, false],
-    [Requirement::StrongOrPasswordOnly, false, false, true],
+    [Requirement::StrongOrPasswordOnly, false, false, false],
+    'a usable local password does not lower provider assurance' => [Requirement::StrongOrPasswordOnly, false, false, false, true],
     [Requirement::StrongOrPasswordOnly, true, false, false],
     [Requirement::StrongOrPasswordOnly, false, true, false],
     [Requirement::Strong, false, false, false],

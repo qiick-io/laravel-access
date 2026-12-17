@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Schema;
 use Qiick\Access\Contracts\StepUpProductContract;
 use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\Data\StepUpActionData;
+use Qiick\Access\Data\StepUpConfirmationData;
 use Qiick\Access\Data\StepUpFactorsData;
 use Qiick\Access\Data\StepUpIdentityData;
 use Qiick\Access\Enums\ActorKindEnum;
@@ -176,9 +177,9 @@ describe('step-up browser endpoints', function (): void {
         $this->post('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])->assertOk()->assertJsonPath('method', 'password');
     });
 
-    test('password-only action proof matches the typed name and rolls back with the mutation', function (): void {
+    test('a local password-only action proof matches the typed name and rolls back with the mutation', function (string $purpose): void {
         $fixture = stepUpProduct();
-        $fixture->action = new StepUpActionData('delete-account', 'user:1', Requirement::StrongOrPasswordOnly, typedName: 'Example');
+        $fixture->action = new StepUpActionData($purpose, 'user:1', Requirement::StrongOrPasswordOnly, typedName: 'Example');
         $body = ['method' => 'password', 'context' => 'context'];
         $attempt = $this->postJson('/user/step-up/begin', $body)->assertOk()->json('attempt');
         $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password', 'typed_name' => 'Wrong'])->assertUnprocessable();
@@ -188,14 +189,14 @@ describe('step-up browser endpoints', function (): void {
             ->assertOk()->assertSessionMissing('auth.password_confirmed_at')->json('proof');
         expect($proof)->toMatch('/\A[0-9a-f]{64}\z/');
 
-        $fixture->action = new StepUpActionData('delete-account', 'user:2', Requirement::StrongOrPasswordOnly, typedName: 'Example');
+        $fixture->action = new StepUpActionData($purpose, 'user:2', Requirement::StrongOrPasswordOnly, typedName: 'Example');
         $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
-        $fixture->action = new StepUpActionData('delete-account', 'user:1', Requirement::StrongOrPasswordOnly, typedName: 'Example');
+        $fixture->action = new StepUpActionData($purpose, 'user:1', Requirement::StrongOrPasswordOnly, typedName: 'Example');
         $this->postJson('/test-mutation', ['proof' => $proof, 'fails' => true])->assertServerError();
         expect(DB::table('step_up_test_changes')->count())->toBe(0);
         $this->postJson('/test-mutation', ['proof' => $proof])->assertNoContent();
         $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
-    });
+    })->with(['change-email', 'delete-account']);
 
     test('an enrolled factor rejects weak methods and invalidates a prior password proof', function (): void {
         $fixture = stepUpProduct();
@@ -859,12 +860,12 @@ describe('step-up browser endpoints', function (): void {
         }
     });
 
-    test('provider proof verification and consumption enforce the action and enrolled factors', function (?string $acr, array $amr, bool $isAllowed, bool $hasTotp = true): void {
+    test('provider proof verification and consumption enforce strong assurance for account changes', function (string $purpose, ?string $acr, array $amr, bool $isAllowed, bool $hasTotp = false): void {
         $fixture = stepUpProduct();
         $issuer = 'https://idp.example.test';
         config(['access.step_up.oidc_mfa_acr' => [$issuer => ['urn:example:mfa']]]);
         $fixture->factors = new StepUpFactorsData('initial', false, $hasTotp, totpGeneration: $hasTotp ? 'totp' : null, issuer: $issuer, subject: 'linked');
-        $fixture->action = new StepUpActionData('delete-account', 'draft', Requirement::StrongOrPasswordOnly, requiresSingleUse: true, continuation: '/security');
+        $fixture->action = new StepUpActionData($purpose, 'draft', Requirement::StrongOrPasswordOnly, requiresSingleUse: true, continuation: '/security');
 
         $this->postJson('/user/step-up/begin')->assertOk()->assertExactJson(['methods' => ['identity_provider']]);
         $this->postJson('/user/step-up/begin', ['method' => 'totp'])->assertForbidden();
@@ -888,13 +889,55 @@ describe('step-up browser endpoints', function (): void {
             config(['access.step_up.oidc_mfa_acr' => [$issuer => ['urn:example:mfa']]]);
         }
         $this->postJson('/test-mutation', ['proof' => $proof])->assertNoContent();
-    })->with([
-        'strong AMR' => [null, ['mfa'], true],
-        'issuer-agreed ACR' => ['urn:example:mfa', [], true],
-        'missing AMR and ACR' => [null, [], false],
-        'weak AMR and ACR' => ['urn:example:basic', ['pwd'], false],
-        'weak AMR for an SSO-only account' => [null, ['pwd'], true, false],
+    })->with(['change-email', 'delete-account'])->with([
+        'SSO-only with MFA AMR' => [null, ['mfa'], true],
+        'SSO-only with hardware-key AMR' => [null, ['hwk'], true],
+        'SSO-only with issuer-agreed ACR' => ['urn:example:mfa', [], true],
+        'SSO-only with password AMR' => [null, ['pwd'], false],
+        'SSO-only with software-key AMR' => [null, ['swk'], false],
+        'SSO-only with one-time-password AMR' => [null, ['otp'], false],
+        'enrolled TOTP with strong AMR' => [null, ['mfa'], true, true],
+        'enrolled TOTP with issuer-agreed ACR' => ['urn:example:mfa', [], true, true],
+        'enrolled TOTP with missing AMR and ACR' => [null, [], false, true],
+        'enrolled TOTP with weak AMR and ACR' => ['urn:example:basic', ['pwd'], false, true],
     ]);
+
+    test('account changes reject an outstanding SSO password-only proof', function (string $purpose): void {
+        $fixture = stepUpProduct();
+        $issuer = 'https://idp.example.test';
+        $fixture->factors = new StepUpFactorsData('initial', false, issuer: $issuer, subject: 'linked');
+        $fixture->action = new StepUpActionData($purpose, 'draft', Requirement::StrongOrPasswordOnly, requiresSingleUse: true);
+        $now = now()->getTimestamp();
+        $identity = new StepUpIdentityData($issuer, 'linked', 'nonce', $now, amr: ['pwd']);
+        $confirmation = new StepUpConfirmationData(Method::IdentityProvider, 'initial', $now, $fixture->action, $identity);
+        $proof = str_repeat('a', 64);
+        $key = StepUpSessionService::prefix(session()->getId()).'proof:'.hash('sha256', $proof);
+
+        app(StepUpStoreService::class)->write('1', static function (StepUpStateService $state) use ($key, $confirmation, $now): void {
+            $state->put($key, $confirmation, $now + StepUpService::FRESHNESS);
+        });
+
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
+        expect(DB::table('step_up_test_changes')->count())->toBe(0);
+    })->with(['change-email', 'delete-account']);
+
+    test('a linked account can confirm a password change with its local password', function (): void {
+        $fixture = stepUpProduct();
+        $issuer = 'https://idp.example.test';
+        $fixture->factors = new StepUpFactorsData('initial', hasPassword: true, issuer: $issuer, subject: 'linked');
+        $fixture->action = new StepUpActionData('change-password', 'draft', Requirement::StrongOrPasswordOnly, continuation: '/security');
+
+        $this->postJson('/user/step-up/begin')->assertOk()->assertExactJson(['methods' => ['password', 'identity_provider']]);
+        $state = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+        $fixture->identity = new StepUpIdentityData($issuer, 'linked', $fixture->oidcParameters['nonce'], now()->getTimestamp(), amr: ['pwd']);
+        $this->get('/user/step-up/callback?'.http_build_query(['state' => $state, 'code' => 'example-code']))
+            ->assertUnprocessable()->assertSessionMissing(StepUpService::CALLBACK_PROOF);
+
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $proof = $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])
+            ->assertOk()->assertJsonPath('method', 'password')->json('proof');
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertNoContent();
+    });
 
     test('step-up protection rechecks IdP linkage and assurance on every access', function (string $changed): void {
         $this->freezeTime();
