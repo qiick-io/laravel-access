@@ -8,6 +8,29 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.3 to 1.0.0-rc.4
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.4
+php artisan access:check
+```
+
+This upgrade requires no migration or configuration changes. Local and linked
+accounts with an enrolled passkey can use a saved recovery code once to confirm
+replacement enrollment, even when TOTP is confirmed and the linked provider
+cannot supply strong assurance. The proof is valid only for the specific
+replacement enrollment. Impersonated sessions cannot use this flow
+([#174](https://github.com/qiick-io/laravel-access/pull/174)).
+
+Products that copied the RC.3 eligibility check should remove the confirmed-TOTP
+exclusion from lost-passkey recovery. See the [integration guide](docs/step-up.md#product-binding).
+
+The package's CI pulls its Docker Hub database and PHP images through
+`mirror.gcr.io` to avoid anonymous-pull rate limits. Runners that reuse those
+image references need access to the mirror. Image tags and pinned digests
+carry forward, and the shared REUSE workflow uses the corresponding mirror
+update ([#173](https://github.com/qiick-io/laravel-access/pull/173)).
+
 ## From 1.0.0-rc.2 to 1.0.0-rc.3
 
 ```bash

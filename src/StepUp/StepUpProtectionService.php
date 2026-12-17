@@ -107,7 +107,7 @@ final class StepUpProtectionService
         }
 
         if ($confirmation->method === StepUpMethodEnum::RecoveryCode) {
-            return $action->requirement === StepUpRequirementEnum::ReplacePasskey && $factors->passkeyIds !== [] && ! $factors->hasTotp;
+            return $action->requirement === StepUpRequirementEnum::ReplacePasskey && $factors->passkeyIds !== [];
         }
 
         if ($confirmation->method === StepUpMethodEnum::IdentityProvider) {
