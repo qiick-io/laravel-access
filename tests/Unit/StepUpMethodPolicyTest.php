@@ -65,7 +65,7 @@ test('weak provider evidence follows the password-level floor', function (Requir
     [Requirement::FirstFactor, false, false, true],
     [Requirement::FirstFactor, true, false, false],
     [Requirement::FirstFactor, false, true, false],
-    [Requirement::StrongOrPasswordOnly, false, false, true],
+    [Requirement::StrongOrPasswordOnly, false, false, false],
     [Requirement::StrongOrPasswordOnly, true, false, false],
     [Requirement::StrongOrPasswordOnly, false, true, false],
     [Requirement::Strong, false, false, false],

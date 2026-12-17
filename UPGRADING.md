@@ -8,6 +8,20 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.2 to 1.0.0-rc.3
+
+SSO-only accounts now need strong linked-provider confirmation to change their
+email or delete their account. Configure the provider to return a validated
+`amr` containing `mfa` or `hwk`, or configure its exact MFA `acr` values
+under its issuer URL in `access.step_up.oidc_mfa_acr`. Recheck the flow for
+each issuer before deploying the upgrade.
+
+The package applies the policy when issuing and consuming proofs. Users with
+an outstanding SSO password-only proof from RC.2 must confirm again with
+strong provider assurance. Accounts with only a usable local password can
+still confirm with a single-use password proof. On an eligible linked account,
+a saved recovery code still works once to enroll a replacement for a lost passkey.
+
 ## From 1.0.0-rc.1 to 1.0.0-rc.2
 
 ```bash

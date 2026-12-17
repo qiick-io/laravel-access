@@ -68,6 +68,12 @@ and sensitive actions. The product supplies its action policy, authenticator
 and audit integrations. Use the [step-up integration guide](docs/step-up.md)
 to wire those bindings and configure assurance for linked identity providers.
 
+For email changes and account deletion, linked-provider confirmation requires a
+fresh sign-in with validated `amr` containing `mfa` or `hwk`, or a validated
+`acr` that exactly matches a configured MFA level for the issuer. This applies
+to SSO-only accounts. Local accounts with only a usable password can still
+confirm those actions with a fresh, single-use password proof.
+
 ## Passwords
 
 The package owns the fleet password policy (NIST SP 800-63B-4) and the
