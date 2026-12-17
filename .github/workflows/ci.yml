@@ -159,7 +159,7 @@ jobs:
       DB_PASSWORD: ${{ matrix.database.password }}
     services:
       database:
-        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && matrix.database.image || '' }}
+        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && matrix.database.image && (contains(matrix.database.image, '/') && matrix.database.image || format('mirror.gcr.io/library/{0}', matrix.database.image)) || '' }}
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
@@ -209,7 +209,7 @@ jobs:
       DB_PASSWORD: ''
     services:
       database:
-        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && 'mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7' || '' }}
+        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && 'mirror.gcr.io/library/mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7' || '' }}
         env:
           MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
           MARIADB_DATABASE: qiick_package
@@ -259,7 +259,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: php:8.4-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
+      image: mirror.gcr.io/library/php:8.4-cli-bookworm@sha256:93a0fed307238c5645ccff9d4b87625bd5b96fdfa987e243dab531fd6140bac8
     steps:
       # Git first: without it, checkout falls back to an archive that
       # leaves out the export-ignored tests.
@@ -395,7 +395,7 @@ jobs:
       registry: false
 
   reuse:
-    uses: qiick-io/app-ui/.github/workflows/reuse.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui develop after #360
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@50994e08fef1dccc54c5764767d7deeb89aee560 # app-ui PR 480
 
   pr-title:
     if: github.event_name == 'pull_request'
