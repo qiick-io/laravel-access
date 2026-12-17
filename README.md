@@ -27,7 +27,7 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.3` is the third 1.0 release candidate. The `1.0.0-rc.1` tag
+`1.0.0-rc.4` is the fourth 1.0 release candidate. The `1.0.0-rc.1` tag
 froze the [public API](./docs/public-api.md) and the published package
 migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
@@ -38,12 +38,12 @@ migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
 - A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
-  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS.
+  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS. CI pulls its database and PHP images through mirror.gcr.io.
 
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.3
+composer require qiick/laravel-access:1.0.0-rc.4
 php artisan vendor:publish --tag=access-config
 ```
 
