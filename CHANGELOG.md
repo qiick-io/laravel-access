@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - [ADR 0011](docs/adr/0011-keep-established-public-names-at-1-0.md) records
-  that the existing public class, trait and config key names stay unchanged
-  at 1.0.
+  that the existing public class and config key names stay unchanged at 1.0,
+  guarded by an allowlist test.
 
 ## [1.0.0-rc.4] - 2026-12-17
 
