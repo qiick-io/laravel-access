@@ -921,6 +921,24 @@ describe('step-up browser endpoints', function (): void {
         expect(DB::table('step_up_test_changes')->count())->toBe(0);
     })->with(['change-email', 'delete-account']);
 
+    test('a linked account can confirm a password change with its local password', function (): void {
+        $fixture = stepUpProduct();
+        $issuer = 'https://idp.example.test';
+        $fixture->factors = new StepUpFactorsData('initial', hasPassword: true, issuer: $issuer, subject: 'linked');
+        $fixture->action = new StepUpActionData('change-password', 'draft', Requirement::StrongOrPasswordOnly, continuation: '/security');
+
+        $this->postJson('/user/step-up/begin')->assertOk()->assertExactJson(['methods' => ['password', 'identity_provider']]);
+        $state = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+        $fixture->identity = new StepUpIdentityData($issuer, 'linked', $fixture->oidcParameters['nonce'], now()->getTimestamp(), amr: ['pwd']);
+        $this->get('/user/step-up/callback?'.http_build_query(['state' => $state, 'code' => 'example-code']))
+            ->assertUnprocessable()->assertSessionMissing(StepUpService::CALLBACK_PROOF);
+
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $proof = $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])
+            ->assertOk()->assertJsonPath('method', 'password')->json('proof');
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertNoContent();
+    });
+
     test('step-up protection rechecks IdP linkage and assurance on every access', function (string $changed): void {
         $this->freezeTime();
         $fixture = stepUpProduct();

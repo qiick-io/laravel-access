@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Require strong linked-provider confirmation to change an email address or
-  delete an account, including for SSO-only users. The package checks assurance
-  when issuing and consuming proofs. See [Upgrading from RC.2](UPGRADING.md#from-100-rc2-to-100-rc3).
+- Require strong linked-provider confirmation for every `StrongOrPasswordOnly`
+  action, including local password changes, email changes and account deletion.
+  The package checks assurance for every linked account when issuing and
+  consuming proofs. See [Upgrading from RC.2](UPGRADING.md#from-100-rc2-to-100-rc3).
 
 ## [1.0.0-rc.2] - 2026-12-16
 

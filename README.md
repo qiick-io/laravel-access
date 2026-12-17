@@ -68,11 +68,14 @@ and sensitive actions. The product supplies its action policy, authenticator
 and audit integrations. Use the [step-up integration guide](docs/step-up.md)
 to wire those bindings and configure assurance for linked identity providers.
 
-For email changes and account deletion, linked-provider confirmation requires a
-fresh sign-in with validated `amr` containing `mfa` or `hwk`, or a validated
-`acr` that exactly matches a configured MFA level for the issuer. This applies
-to SSO-only accounts. Local accounts with only a usable password can still
-confirm those actions with a fresh, single-use password proof.
+Actions using `StrongOrPasswordOnly`, including local password changes, email
+changes and account deletion, require strong confirmation when the user signs
+in again through a linked provider. This applies to every linked account,
+including accounts with a local password. The provider must supply validated
+`amr` containing `mfa` or `hwk`, or a validated `acr` that exactly matches a
+configured MFA level for the issuer. An account with a usable local password
+and neither an enrolled passkey nor confirmed TOTP can confirm these actions
+with a fresh, single-use local password proof.
 
 ## Passwords
 
