@@ -54,7 +54,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     foreach (['resource_grant_terms', 'resource_grants', 'resource_grant_epochs', 'resource_grant_source_slots', 'resource_grant_registry',
-        'user_group_role', 'user_group_user', 'user_groups', 'principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'access_locks', 'migrations'] as $table) {
+        'user_group_role', 'user_group_user', 'user_groups', 'principals', 'model_has_permissions', 'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'access_locks', 'access_step_up_states', 'migrations'] as $table) {
         Schema::dropIfExists($table);
     }
 });
@@ -64,6 +64,18 @@ it('passes on a configured and migrated install (F2)', function (): void {
         ->expectsOutputToContain('configuration, bindings and tables are ready')
         ->assertSuccessful();
 })->group('engines');
+
+it('checks the live step-up store only when the module is enabled', function (): void {
+    config()->set('access.step_up.enabled', true);
+    $this->artisan('access:check')->expectsOutputToContain('Table [access_step_up_states] is missing')->assertFailed();
+    (require dirname(__DIR__, 3).'/database/migrations/step-up/2026_12_13_000000_create_access_step_up_states_table.php')->up();
+    $this->artisan('access:check')->assertSuccessful();
+
+    Schema::table('access_step_up_states', static function (Blueprint $table): void {
+        $table->dropIndex(['expires_at']);
+    });
+    $this->artisan('access:check')->expectsOutputToContain('access_step_up_states')->assertFailed();
+})->group('engines', 'schema-validation');
 
 it('detects stale provisioning and digest columns in the installed schema', function (): void {
     config()->set('access.resource_grants.enabled', true);

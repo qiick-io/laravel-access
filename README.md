@@ -13,24 +13,23 @@
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
 
-Shared authorization core for qiick Laravel products: one `Gate::before`, the
-effective-permission resolver (direct ∪ group roles, soft-deleted groups
-excluded), a typed actor context so API actors never get the super-admin pass,
-enforced 2FA middleware, the `EnsureUserHasPermissionMiddleware` route middleware and the
-`AuthorizesWithPermissionTrait` FormRequest trait.
+Shared authorization core for qiick Laravel products: Gate::before, effective permissions, actor context, and enforced 2FA.
 
-Part of the qiick fleet. Binding design:
-`projects/qiick/packages/laravel-access-design.md` in the knowledge base
-(overlays: `decisions/2026-11-22-laravel-access-package.md`,
-`decisions/2026-11-22-mcp-oauth-and-access-design-answers.md`,
-`decisions/2026-11-20-core-hardening.md`).
+## What it is / who it is for / not for
+
+**What it is.** One `Gate::before`, the effective-permission resolver (direct ∪ group roles, soft-deleted groups excluded), a typed actor context so API actors never get the super-admin pass, enforced 2FA middleware, `EnsureUserHasPermissionMiddleware` and the `AuthorizesWithPermissionTrait` FormRequest trait.
+
+**Who it is for.** qiick Laravel 12–13 products that need one authorization core shared by the web UI, REST, MCP and CLI.
+
+**Who it is not for.** Not an ACL admin UI and not a standalone replacement for `spatie/laravel-permission`. Apps that only need Laravel's default `Gate` without fleet actor context or 2FA enforcement should not take this package.
+
+Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.1` is the first 1.0 release candidate. Its tag freezes the
-[public API](./docs/public-api.md) and the published package migrations.
-See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
-`0.1.0-beta.3`.
+`1.0.0-rc.2` is the second 1.0 release candidate. The `1.0.0-rc.1` tag
+froze the [public API](./docs/public-api.md) and the published package
+migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
 ## Requirements
 
@@ -44,7 +43,7 @@ See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.1
+composer require qiick/laravel-access:1.0.0-rc.2
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -59,6 +58,15 @@ Products can replace the default principal directory by binding
 
 After binding the contracts and running the required migrations, run
 `php artisan access:check` before serving traffic. Use it as a deploy gate.
+
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
+
+## Step-up identity confirmation
+
+Products can opt in to fresh identity confirmation for protected browser pages
+and sensitive actions. The product supplies its action policy, authenticator
+and audit integrations. Use the [step-up integration guide](docs/step-up.md)
+to wire those bindings and configure assurance for linked identity providers.
 
 ## Passwords
 

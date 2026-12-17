@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\MySqlConnection;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\StepUp\StepUpStoreService;
 
 // Current package-managed schema. Product extensions may add columns and indexes.
 $usersTable = MigrationSettings::usersTable();
@@ -166,6 +167,17 @@ if ($hasResourceGrants) {
 } else {
     unset($contracts['resource_grants'], $contracts['resource_grant_terms'], $contracts['resource_grant_source_slots'],
         $contracts['resource_grant_registry'], $contracts['resource_grant_epochs']);
+}
+
+if (config('access.step_up.enabled') === true) {
+    $contracts[StepUpStoreService::TABLE] = [
+        'required' => ['account_key', 'payload'],
+        'nullable' => ['expires_at'],
+        'primary' => ['account_key'],
+        'indexes' => [['expires_at']],
+        'dates' => ['expires_at'],
+        'strings' => ['account_key' => 64],
+    ];
 }
 
 if (! $hasGroupMigrations && ! $hasResourceGrants) {
