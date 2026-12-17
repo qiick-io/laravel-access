@@ -535,6 +535,9 @@ pruning.
 
 `config/access.php`, published with the `access-config` tag. The keys and
 their meaning are public; renaming or removing one is a breaking change.
+Boolean keys keep the Laravel config style, and 27 public classes and traits
+keep their names without a role suffix: see
+[ADR 0011](adr/0011-keep-established-public-names-at-1-0.md).
 
 | Key | Default | Meaning |
 | --- | --- | --- |

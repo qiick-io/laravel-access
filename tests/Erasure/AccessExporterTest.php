@@ -78,6 +78,8 @@ it('exports every store the eraser writes, as observed JSON rows keyed by public
     expect(array_keys($export))->toBe(array_values(array_filter($eraserStores, static fn (string $store): bool => ! str_contains($store, ':'))))
         ->and(array_unique(array_column($export, 'basis')))->toBe(['observed'])
         ->and(json_encode($export, JSON_THROW_ON_ERROR))->toBeString()
+        // The frozen row shape: every cell is a JSON scalar or null, never a nested value.
+        ->and(collect($export)->pluck('rows')->flatten(2)->reject(static fn (mixed $cell): bool => $cell === null || is_scalar($cell))->all())->toBe([])
         ->and($principalRows->map(fn (array $row): string => $row['relation'])->only(array_values($principalIds))->all())->toEqual([
             $principalIds['member'] => 'subject',
             $principalIds['owned'] => 'owned',
