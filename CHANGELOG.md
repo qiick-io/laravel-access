@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-17
+
+### Upgrade notes
+
+- See [Upgrading from RC.2](UPGRADING.md#from-100-rc2-to-100-rc3) for the
+  Composer update and the linked-provider assurance checks to run before deploying.
+
+### Changed
+
+- Require strong linked-provider confirmation for every `StrongOrPasswordOnly`
+  action, including local password changes, email changes and account deletion.
+  The package checks assurance for every linked account when issuing and
+  consuming proofs ([#169](https://github.com/qiick-io/laravel-access/pull/169)).
+
 ## [1.0.0-rc.2] - 2026-12-16
 
 ### Upgrade notes
@@ -677,7 +691,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...v1.0.0-rc.1
 [0.1.0-beta.3]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.2...v0.1.0-beta.3

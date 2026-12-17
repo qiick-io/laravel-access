@@ -71,10 +71,9 @@ final class StepUpMethodPolicy
             return false;
         }
 
-        $allowsPasswordLevel = $requirement === Requirement::FirstFactor || $requirement === Requirement::StrongOrPasswordOnly;
-
+        // The password-only exception for account changes requires a local password.
         if ($requirement === Requirement::Recent
-            || ($allowsPasswordLevel && $factors->passkeyIds === [] && ! $factors->hasTotp)) {
+            || ($requirement === Requirement::FirstFactor && $factors->passkeyIds === [] && ! $factors->hasTotp)) {
             return true;
         }
 

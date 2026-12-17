@@ -8,6 +8,31 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.2 to 1.0.0-rc.3
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.3
+php artisan access:check
+```
+
+RC.3 uses the RC.2 schema. For products with step-up enabled, review the
+linked-provider requirements in [#169](https://github.com/qiick-io/laravel-access/pull/169).
+
+Every `StrongOrPasswordOnly` action now requires strong assurance for
+linked-provider confirmation. This includes local password changes, email
+changes and account deletion, for both SSO-only accounts and linked accounts
+with a local password. Configure the provider to return a validated `amr`
+containing `mfa` or `hwk`, or configure its exact MFA `acr` values under its
+issuer URL in `access.step_up.oidc_mfa_acr`. Recheck the flow for each issuer
+before deploying the upgrade.
+
+The package applies the policy when issuing and consuming proofs. Users with
+an outstanding password-level provider proof from RC.2 for one of these
+actions must confirm again using an eligible method. A usable local password
+still qualifies for a single-use proof on accounts with neither an enrolled
+passkey nor confirmed TOTP. On an eligible linked account, a saved recovery
+code still works once to enroll a replacement for a lost passkey.
+
 ## From 1.0.0-rc.1 to 1.0.0-rc.2
 
 ```bash

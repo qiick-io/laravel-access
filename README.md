@@ -27,7 +27,7 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.2` is the second 1.0 release candidate. The `1.0.0-rc.1` tag
+`1.0.0-rc.3` is the third 1.0 release candidate. The `1.0.0-rc.1` tag
 froze the [public API](./docs/public-api.md) and the published package
 migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
@@ -43,7 +43,7 @@ migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.2
+composer require qiick/laravel-access:1.0.0-rc.3
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -67,6 +67,15 @@ Products can opt in to fresh identity confirmation for protected browser pages
 and sensitive actions. The product supplies its action policy, authenticator
 and audit integrations. Use the [step-up integration guide](docs/step-up.md)
 to wire those bindings and configure assurance for linked identity providers.
+
+Actions using `StrongOrPasswordOnly`, including local password changes, email
+changes and account deletion, require strong confirmation when the user signs
+in again through a linked provider. This applies to every linked account,
+including accounts with a local password. The provider must supply validated
+`amr` containing `mfa` or `hwk`, or a validated `acr` that exactly matches a
+configured MFA level for the issuer. An account with a usable local password
+and neither an enrolled passkey nor confirmed TOTP can confirm these actions
+with a fresh, single-use local password proof.
 
 ## Passwords
 
