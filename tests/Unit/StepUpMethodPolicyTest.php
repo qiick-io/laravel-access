@@ -30,7 +30,7 @@ test('step-up eligibility follows the action and current enrollment', function (
     'linked TOTP alone never qualifies for dangerous confirmation' => [Requirement::StrongOrPasswordOnly, new StepUpFactorsData('v1', false, true, issuer: 'https://idp.example.test', subject: 'user'), [Method::IdentityProvider]],
     'linked identity preserves the saved recovery option' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', false, passkeyIds: ['passkey'], hasRecoveryCode: true, issuer: 'https://idp.example.test', subject: 'user'), [Method::IdentityProvider, Method::RecoveryCode]],
     'replacement enrollment requires a saved code and a lost passkey' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', false, false, ['passkey'], hasRecoveryCode: true), [Method::RecoveryCode]],
-    'recovery does not replace an available authenticator code' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', true, true, ['passkey'], hasRecoveryCode: true), []],
+    'confirmed TOTP does not exclude replacement recovery' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', true, true, ['passkey'], hasRecoveryCode: true), [Method::RecoveryCode]],
     'recovery requires an enrolled passkey' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', false, hasRecoveryCode: true), []],
 ]);
 
