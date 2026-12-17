@@ -10,6 +10,14 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
 ## From 1.0.0-rc.2 to 1.0.0-rc.3
 
+```bash
+composer require qiick/laravel-access:1.0.0-rc.3
+php artisan access:check
+```
+
+RC.3 uses the RC.2 schema. For products with step-up enabled, review the
+linked-provider requirements in [#169](https://github.com/qiick-io/laravel-access/pull/169).
+
 Every `StrongOrPasswordOnly` action now requires strong assurance for
 linked-provider confirmation. This includes local password changes, email
 changes and account deletion, for both SSO-only accounts and linked accounts
