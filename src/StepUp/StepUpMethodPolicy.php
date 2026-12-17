@@ -30,7 +30,7 @@ final class StepUpMethodPolicy
         $identityMethods = $hasIdentityProvider ? [Method::IdentityProvider] : [];
 
         if ($requirement === Requirement::ReplacePasskey) {
-            $recoveryMethods = $hasPasskey && ! $factors->hasTotp && $factors->hasRecoveryCode ? [Method::RecoveryCode] : [];
+            $recoveryMethods = $hasPasskey && $factors->hasRecoveryCode ? [Method::RecoveryCode] : [];
 
             return [...$identityMethods, ...$recoveryMethods];
         }

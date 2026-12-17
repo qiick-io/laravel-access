@@ -8,6 +8,17 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.3 to the next release
+
+This upgrade requires no migration or configuration changes. Local and linked
+accounts with an enrolled passkey can use a saved recovery code once to confirm
+replacement enrollment, even when TOTP is confirmed and the linked provider
+cannot supply strong assurance. The proof is valid only for the specific
+replacement enrollment. Impersonated sessions cannot use this flow.
+
+Products that copied the RC.3 eligibility check should remove the confirmed-TOTP
+exclusion from lost-passkey recovery. See the [integration guide](docs/step-up.md#product-binding).
+
 ## From 1.0.0-rc.2 to 1.0.0-rc.3
 
 ```bash
