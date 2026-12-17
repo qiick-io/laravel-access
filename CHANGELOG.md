@@ -8,10 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-17
+
+### Upgrade notes
+
+- See [Upgrading from RC.3](UPGRADING.md#from-100-rc3-to-100-rc4) for the
+  Composer update, lost-passkey recovery guidance and CI mirror details.
+
 ### Fixed
 
 - Allow local and linked accounts with confirmed TOTP to use a saved recovery
-  code once for lost-passkey replacement.
+  code once for lost-passkey replacement ([#174](https://github.com/qiick-io/laravel-access/pull/174)).
 
 ## [1.0.0-rc.3] - 2026-12-17
 
@@ -696,7 +703,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...v1.0.0-rc.1
