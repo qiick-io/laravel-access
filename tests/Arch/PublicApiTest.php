@@ -85,3 +85,19 @@ it('keeps unsuffixed public class names limited to established integrations', fu
 
     expect($classes)->toEqualCanonicalizing($naming['legacyPublicClassNames']);
 });
+
+it('keeps the ADR 0011 exception list identical to the allowlist', function (): void {
+    $naming = require __DIR__.'/naming-architecture.php';
+    preg_match_all('/^- `(Qiick\\\\Access\\\\[\w\\\\]+)`$/m', (string) file_get_contents(dirname(__DIR__, 2).'/docs/adr/0011-keep-established-public-names-at-1-0.md'), $excepted);
+
+    expect($excepted[1])->toBe($naming['legacyPublicClassNames']);
+});
+
+it('gives every public interface, enum and trait its role suffix, without exceptions', function (): void {
+    $suffixes = ['interface' => 'Contract', 'enum' => 'Enum', 'trait' => 'Trait'];
+    $unsuffixed = array_column(array_filter(sourceDeclarations(), static fn (array $declaration): bool => $declaration['tag'] === 'api'
+        && isset($suffixes[$declaration['kind']])
+        && ! str_ends_with($declaration['name'], $suffixes[$declaration['kind']])), 'name');
+
+    expect($unsuffixed)->toBe([]);
+});

@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SECURITY.md` names `1.x` as the supported line, with its end date set at
+  the 1.0.0 release, and states that security fixes ship as separate patch
+  releases with a CVE ID ([#93](https://github.com/qiick-io/laravel-access/issues/93)).
+- Pull request titles accept the `security` commit type, and the standards
+  check now enforces the export convention (F37).
+
+### Documentation
+
+- [ADR 0011](docs/adr/0011-keep-established-public-names-at-1-0.md) records
+  that the existing public class and config key names stay unchanged at 1.0,
+  guarded by an allowlist test.
+
 ## [1.0.0-rc.4] - 2026-12-17
 
 ### Upgrade notes
