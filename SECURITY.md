@@ -2,13 +2,15 @@
 
 ## Supported versions
 
-| Version | Security fixes |
-| --- | --- |
-| Latest tagged pre-release and `develop` | Best effort during pre-release development. |
-| Older pre-release tags | Upgrade to the latest pre-release for fixes. |
+| Version | Security fixes | Supported until |
+| --- | --- | --- |
+| `1.x` (from 1.0.0) | Yes, as a patch release | Set at the 1.0.0 release |
+| Latest pre-release | Fixed in the next pre-release (not a supported line) | none |
+| Older pre-releases, `develop` | No: upgrade to the latest pre-release, then to 1.0.0 | ended |
 
-The maintainer sets the stable line's support end date at its first stable
-release under the fleet's F38 policy.
+There is no stable release yet. The maintainer sets the end date of the
+`1.x` line when 1.0.0 ships and never shortens it (Cyber Resilience Act
+Art. 13(8)).
 
 ## Reporting a vulnerability
 
@@ -27,15 +29,17 @@ when a finding spans packages.
 
 ## Security updates
 
-Fixes for supported stable lines ship free of charge as separate patch
-releases with a `Security` entry in the changelog. Every published security
-advisory carries a CVE ID requested through GitHub. Watch releases and
-security advisories to hear about fixes. Dependabot and `composer audit`
-surface published advisories for affected package versions.
+A fix ships free of charge as a separate security release: a patch on every
+supported line, never bundled with new features, with a `Security` entry in
+the changelog. Every fix is published in a GitHub security advisory with a
+CVE ID, requested from GitHub before the advisory is published, so the
+GitHub Advisory Database, Dependabot and `composer audit` tell operators.
+Watch this repository's releases and security advisories to hear of a fix
+the day it ships.
 
 ## Trusted release path
 
 The maintainer signs release tags, and the release workflow verifies the
 signature through GitHub before attaching a CycloneDX SBOM and the source
-archive with build provenance. Packagist publishing requires the
-maintainer's explicit approval.
+archive with build provenance, verifiable with `gh attestation verify`.
+Packagist publishing requires the maintainer's explicit approval.

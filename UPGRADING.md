@@ -1,14 +1,69 @@
 # Upgrading
 
-The first 1.0 release candidate freezes the public API and the published
-package migrations. The notes below record breaking changes and upgrade
-steps from the earlier betas.
+The first 1.0 release candidate froze the public API and the published
+package migrations. The notes below cover release candidates and the earlier
+betas.
 
 ## Deprecation policy
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Opt in to step-up identity confirmation
+## From 1.0.0-rc.3 to 1.0.0-rc.4
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.4
+php artisan access:check
+```
+
+This upgrade requires no migration or configuration changes. Local and linked
+accounts with an enrolled passkey can use a saved recovery code once to confirm
+replacement enrollment, even when TOTP is confirmed and the linked provider
+cannot supply strong assurance. The proof is valid only for the specific
+replacement enrollment. Impersonated sessions cannot use this flow
+([#174](https://github.com/qiick-io/laravel-access/pull/174)).
+
+Products that copied the RC.3 eligibility check should remove the confirmed-TOTP
+exclusion from lost-passkey recovery. See the [integration guide](docs/step-up.md#product-binding).
+
+The package's CI pulls its Docker Hub database and PHP images through
+`mirror.gcr.io` to avoid anonymous-pull rate limits. Runners that reuse those
+image references need access to the mirror. Image tags and pinned digests
+carry forward, and the shared REUSE workflow uses the corresponding mirror
+update ([#173](https://github.com/qiick-io/laravel-access/pull/173)).
+
+## From 1.0.0-rc.2 to 1.0.0-rc.3
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.3
+php artisan access:check
+```
+
+RC.3 uses the RC.2 schema. For products with step-up enabled, review the
+linked-provider requirements in [#169](https://github.com/qiick-io/laravel-access/pull/169).
+
+Every `StrongOrPasswordOnly` action now requires strong assurance for
+linked-provider confirmation. This includes local password changes, email
+changes and account deletion, for both SSO-only accounts and linked accounts
+with a local password. Configure the provider to return a validated `amr`
+containing `mfa` or `hwk`, or configure its exact MFA `acr` values under its
+issuer URL in `access.step_up.oidc_mfa_acr`. Recheck the flow for each issuer
+before deploying the upgrade.
+
+The package applies the policy when issuing and consuming proofs. Users with
+an outstanding password-level provider proof from RC.2 for one of these
+actions must confirm again using an eligible method. A usable local password
+still qualifies for a single-use proof on accounts with neither an enrolled
+passkey nor confirmed TOTP. On an eligible linked account, a saved recovery
+code still works once to enroll a replacement for a lost passkey.
+
+## From 1.0.0-rc.1 to 1.0.0-rc.2
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.2
+php artisan access:check
+```
+
+### Opt in to step-up identity confirmation
 
 Existing applications can take this update without adopting step-up. When
 a product opts in, run the additive migration and bind its existing
@@ -23,8 +78,10 @@ Keep Fortify’s legacy route names, confirmation redirects and browser
 confirmation prompt on its first protected request. Users with enrolled
 passkeys or confirmed authenticator codes need an eligible strong method
 for protected account changes. Accounts with a linked identity provider can
-confirm by signing in again at the provider. A recovery code for a lost passkey authorizes
-only replacement enrollment.
+confirm by signing in again at the provider. For strong provider confirmation,
+the validated `amr` must contain `mfa` or `hwk`, or the validated `acr` must
+match an MFA level configured for that issuer in `access.step_up.oidc_mfa_acr`.
+A recovery code for a lost passkey authorizes only replacement enrollment.
 
 ## 1.0.0-rc.1
 

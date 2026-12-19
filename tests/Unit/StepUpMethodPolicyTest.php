@@ -30,7 +30,7 @@ test('step-up eligibility follows the action and current enrollment', function (
     'linked TOTP alone never qualifies for dangerous confirmation' => [Requirement::StrongOrPasswordOnly, new StepUpFactorsData('v1', false, true, issuer: 'https://idp.example.test', subject: 'user'), [Method::IdentityProvider]],
     'linked identity preserves the saved recovery option' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', false, passkeyIds: ['passkey'], hasRecoveryCode: true, issuer: 'https://idp.example.test', subject: 'user'), [Method::IdentityProvider, Method::RecoveryCode]],
     'replacement enrollment requires a saved code and a lost passkey' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', false, false, ['passkey'], hasRecoveryCode: true), [Method::RecoveryCode]],
-    'recovery does not replace an available authenticator code' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', true, true, ['passkey'], hasRecoveryCode: true), []],
+    'confirmed TOTP does not exclude replacement recovery' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', true, true, ['passkey'], hasRecoveryCode: true), [Method::RecoveryCode]],
     'recovery requires an enrolled passkey' => [Requirement::ReplacePasskey, new StepUpFactorsData('v1', false, hasRecoveryCode: true), []],
 ]);
 
@@ -54,9 +54,9 @@ test('step-up classifies verified AMR and issuer-specific ACR for strong provide
     'same ACR at a different issuer' => ['urn:example:mfa', [], 'https://other.example.test', false],
 ]);
 
-test('weak provider evidence follows the password-level floor', function (Requirement $requirement, bool $hasPasskey, bool $hasTotp, bool $isAllowed): void {
+test('weak provider evidence follows the password-level floor', function (Requirement $requirement, bool $hasPasskey, bool $hasTotp, bool $isAllowed, bool $hasPassword = false): void {
     $issuer = 'https://idp.example.test';
-    $factors = new StepUpFactorsData('v1', false, $hasTotp, $hasPasskey ? ['enrolled'] : [], issuer: $issuer, subject: 'linked');
+    $factors = new StepUpFactorsData('v1', $hasPassword, $hasTotp, $hasPasskey ? ['enrolled'] : [], issuer: $issuer, subject: 'linked');
     $identity = new StepUpIdentityData($issuer, 'linked', 'nonce', now()->getTimestamp(), amr: ['pwd']);
 
     expect((new StepUpMethodPolicy)->allowsIdentity($requirement, $factors, $identity))->toBe($isAllowed);
@@ -65,7 +65,8 @@ test('weak provider evidence follows the password-level floor', function (Requir
     [Requirement::FirstFactor, false, false, true],
     [Requirement::FirstFactor, true, false, false],
     [Requirement::FirstFactor, false, true, false],
-    [Requirement::StrongOrPasswordOnly, false, false, true],
+    [Requirement::StrongOrPasswordOnly, false, false, false],
+    'a usable local password does not lower provider assurance' => [Requirement::StrongOrPasswordOnly, false, false, false, true],
     [Requirement::StrongOrPasswordOnly, true, false, false],
     [Requirement::StrongOrPasswordOnly, false, true, false],
     [Requirement::Strong, false, false, false],

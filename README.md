@@ -27,10 +27,9 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.1` is the first 1.0 release candidate. Its tag freezes the
-[public API](./docs/public-api.md) and the published package migrations.
-See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
-`0.1.0-beta.3`.
+`1.0.0-rc.4` is the fourth 1.0 release candidate. The `1.0.0-rc.1` tag
+froze the [public API](./docs/public-api.md) and the published package
+migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
 ## Requirements
 
@@ -39,12 +38,12 @@ See [UPGRADING.md](./UPGRADING.md) when moving from `0.1.0-beta.2` or
   (never `laravel/framework`)
 - `spatie/laravel-permission` `^8.0`
 - A database: SQLite, PostgreSQL, MySQL 8 or MariaDB 10.11 or later. CI tests
-  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS.
+  SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 10.11 LTS and 11.4 LTS. CI pulls its database and PHP images through mirror.gcr.io.
 
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.1
+composer require qiick/laravel-access:1.0.0-rc.4
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -59,6 +58,24 @@ Products can replace the default principal directory by binding
 
 After binding the contracts and running the required migrations, run
 `php artisan access:check` before serving traffic. Use it as a deploy gate.
+
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
+
+## Step-up identity confirmation
+
+Products can opt in to fresh identity confirmation for protected browser pages
+and sensitive actions. The product supplies its action policy, authenticator
+and audit integrations. Use the [step-up integration guide](docs/step-up.md)
+to wire those bindings and configure assurance for linked identity providers.
+
+Actions using `StrongOrPasswordOnly`, including local password changes, email
+changes and account deletion, require strong confirmation when the user signs
+in again through a linked provider. This applies to every linked account,
+including accounts with a local password. The provider must supply validated
+`amr` containing `mfa` or `hwk`, or a validated `acr` that exactly matches a
+configured MFA level for the issuer. An account with a usable local password
+and neither an enrolled passkey nor confirmed TOTP can confirm these actions
+with a fresh, single-use local password proof.
 
 ## Passwords
 

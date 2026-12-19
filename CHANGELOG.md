@@ -8,9 +8,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SECURITY.md` names `1.x` as the supported line, with its end date set at
+  the 1.0.0 release, and states that security fixes ship as separate patch
+  releases with a CVE ID ([#93](https://github.com/qiick-io/laravel-access/issues/93)).
+- Pull request titles accept the `security` commit type, and the standards
+  check now enforces the export convention (F37).
+
+### Documentation
+
+- [ADR 0011](docs/adr/0011-keep-established-public-names-at-1-0.md) records
+  that the existing public class and config key names stay unchanged at 1.0,
+  guarded by an allowlist test.
+
+## [1.0.0-rc.4] - 2026-12-17
+
+### Upgrade notes
+
+- See [Upgrading from RC.3](UPGRADING.md#from-100-rc3-to-100-rc4) for the
+  Composer update, lost-passkey recovery guidance and CI mirror details.
+
+### Fixed
+
+- Allow local and linked accounts with confirmed TOTP to use a saved recovery
+  code once for lost-passkey replacement ([#174](https://github.com/qiick-io/laravel-access/pull/174)).
+
+## [1.0.0-rc.3] - 2026-12-17
+
+### Upgrade notes
+
+- See [Upgrading from RC.2](UPGRADING.md#from-100-rc2-to-100-rc3) for the
+  Composer update and the linked-provider assurance checks to run before deploying.
+
+### Changed
+
+- Require strong linked-provider confirmation for every `StrongOrPasswordOnly`
+  action, including local password changes, email changes and account deletion.
+  The package checks assurance for every linked account when issuing and
+  consuming proofs ([#169](https://github.com/qiick-io/laravel-access/pull/169)).
+
+## [1.0.0-rc.2] - 2026-12-16
+
+### Upgrade notes
+
+- See [Upgrading from RC.1](UPGRADING.md#from-100-rc1-to-100-rc2) for the
+  Composer update and the additive migration and configuration needed to
+  enable step-up identity confirmation.
+
 ### Added
 
 - Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+- Opt-in step-up identity confirmation for protected browser pages and
+  sensitive actions, with product-supplied policy and authenticator bindings
+  ([integration guide](docs/step-up.md), #158).
+- [Architecture decision records](docs/adr/README.md) for the package's
+  authorization, storage and security contracts (#161).
+- Laravel Boost guidelines and a skill for adding permissions (#163).
+
+### Fixed
+
+- Linked identity provider confirmations require verified MFA evidence for
+  strong assurance. Provider callback auditing has its own rate limit (#160).
 
 ## [1.0.0-rc.1] - 2026-12-13
 
@@ -658,7 +717,10 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.3...v1.0.0-rc.4
+[1.0.0-rc.3]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.2...v1.0.0-rc.3
+[1.0.0-rc.2]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.3...v1.0.0-rc.1
 [0.1.0-beta.3]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.2...v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/qiick-io/laravel-access/compare/v0.1.0-beta.1...v0.1.0-beta.2
