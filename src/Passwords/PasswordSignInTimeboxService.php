@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Passwords;
 
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Timebox;
 
@@ -15,12 +16,6 @@ use Illuminate\Support\Timebox;
  */
 final class PasswordSignInTimeboxService
 {
-    /** The default floor products can also use for Laravel's session guard. */
-    public static function minimumMicroseconds(): int
-    {
-        return 500_000;
-    }
-
     /**
      * The callback returns a user after all credential and eligibility checks,
      * or null for a rejected sign-in. Exceptions keep the same minimum delay.
@@ -32,8 +27,14 @@ final class PasswordSignInTimeboxService
      */
     public function authenticate(callable $authenticate): ?Authenticatable
     {
-        $minimumMicroseconds = self::minimumMicroseconds();
-        $microseconds = max($minimumMicroseconds, config()->integer('auth.timebox_duration', $minimumMicroseconds));
+        $minimumMicroseconds = 500 * CarbonInterface::MICROSECONDS_PER_MILLISECOND;
+        $maximumMicroseconds = 5 * CarbonInterface::MICROSECONDS_PER_SECOND;
+        $configuredMicroseconds = config('auth.timebox_duration');
+        $requestedMicroseconds = is_numeric($configuredMicroseconds) ? (float) $configuredMicroseconds : $minimumMicroseconds;
+        // Bound the float before casting so values outside PHP's integer range cannot wrap.
+        $microseconds = is_finite($requestedMicroseconds)
+            ? (int) max($minimumMicroseconds, min($requestedMicroseconds, $maximumMicroseconds))
+            : $minimumMicroseconds;
 
         return (new Timebox)->call(function (Timebox $timebox) use ($authenticate): ?Authenticatable {
             $user = $authenticate();

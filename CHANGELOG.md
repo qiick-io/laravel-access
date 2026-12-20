@@ -10,9 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Add `PasswordSignInTimeboxService` with a 500 ms minimum for failed
-  password sign-ins, allowing for both Argon2id verification passes. Products
-  must [wrap their sign-in callbacks](UPGRADING.md#password-sign-in-timebox)
+- Add `PasswordSignInTimeboxService` with a configurable 500 ms–5 s budget for
+  failed password sign-ins, allowing for both Argon2id verification passes.
+  Products must [wrap their sign-in callbacks](UPGRADING.md#password-sign-in-timebox)
   and tune the duration for their deployment.
 
 ### Changed

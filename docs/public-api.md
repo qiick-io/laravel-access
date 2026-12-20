@@ -589,7 +589,7 @@ Set guard classifications and the permission enum in the product's
 | Translation keys `access::passwords.common`, `access::passwords.context_specific`, `access::passwords.hashed`, `access::passwords.guidance` | The blocklist and context-word messages and the length guidance (`:min`, `:max`), shipped in en, de and it |
 | Translation keys `access::roles.names_required`, `access::roles.super_admin_exclusive` | Role-list validation messages in en, de and it |
 | `hashing.driver` = `argon2id` | The provider hashes NFKC-normalised passwords and verifies eligible legacy bcrypt and raw Argon2id hashes. A successful sign-in upgrades a legacy match when `hashing.rehash_on_login` is enabled. |
-| `Passwords\PasswordSignInTimeboxService` | `authenticate()` runs a custom password sign-in callback returning a user or `null`. Pads failures and exceptions to the larger of `auth.timebox_duration` and `minimumMicroseconds()` (500 ms) when the callback completes within that budget. See [Password sign-in](adoption.md#password-sign-in). |
+| `Passwords\PasswordSignInTimeboxService` | `authenticate()` runs a custom password sign-in callback returning a user or `null`. Pads failures and exceptions to the `auth.timebox_duration` budget when the callback completes within it. The budget defaults to 500 ms and is bounded to 500 ms–5 s. See [Password sign-in](adoption.md#password-sign-in). |
 
 ## Middleware and validation rules
 
