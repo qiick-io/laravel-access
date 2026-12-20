@@ -8,6 +8,17 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## Password sign-in Timebox
+
+Wrap custom Fortify password authenticators in `PasswordSignInTimeboxService`
+when upgrading from RC.4 or earlier. Replace hardcoded Timebox durations in
+those callbacks and set `auth.timebox_duration` to an integer between `500_000`
+and `5_000_000` microseconds. The Laravel session guard, Fortify and password
+brokers can also read this setting directly.
+See the [integration guide](docs/adoption.md#password-sign-in) for the wrapper
+and deployment sizing. The upgrade requires no schema migration, password
+reset or change to stored hashes.
+
 ## From 1.0.0-rc.3 to 1.0.0-rc.4
 
 ```bash

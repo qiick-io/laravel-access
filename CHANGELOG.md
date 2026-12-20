@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Add `PasswordSignInTimeboxService` with a configurable 500 ms–5 s budget for
+  failed password sign-ins, allowing for both Argon2id verification passes.
+  Products must [wrap their sign-in callbacks](UPGRADING.md#password-sign-in-timebox)
+  and tune the duration for their deployment.
+
 ### Changed
 
 - `SECURITY.md` names `1.x` as the supported line, with its end date set at
