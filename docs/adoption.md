@@ -1,5 +1,45 @@
 # Adoption
 
+## Password sign-in
+
+Wrap the entire custom `Fortify::authenticateUsing()` callback, starting
+before account lookup and continuing through verification, eligibility checks
+and any rehash. For example, given the product's existing `$authenticate`
+callback, which receives the request and returns `?User`:
+
+```php
+use Illuminate\Http\Request;
+use Laravel\Fortify\Fortify;
+use Qiick\Access\Passwords\PasswordSignInTimeboxService;
+
+Fortify::authenticateUsing(fn (Request $request) => app(PasswordSignInTimeboxService::class)
+    ->authenticate(fn () => $authenticate($request)));
+```
+
+Return `null` for ordinary rejected credentials, including an unknown account
+and a wrong password. The wrapper pads failures and exceptions and returns
+successful credential checks as soon as the callback completes. Keep the
+product's rate limits and normal Fortify two-factor pipeline. Apply the wrapper
+to the callback itself so it also runs during Fortify's two-factor credential check.
+
+The wrapper uses the larger of `500_000` microseconds (500 ms) and the
+integer `auth.timebox_duration`. A failed Argon2id check can perform a second
+verification to preserve compatibility with passwords stored before NFKC
+normalisation. When the Laravel session guard also handles password sign-in,
+set `timebox_duration` in the product's `config/auth.php` to at least
+`PasswordSignInTimeboxService::minimumMicroseconds()`. Laravel reads that key
+directly for its built-in guard.
+
+Timebox pads only callbacks that finish within the duration. Size the value on
+the slowest deployment class under expected load, allowing headroom for account
+lookup, two checks at the highest costs present in stored Argon2id hashes,
+legacy bcrypt, and any product-specific work on failure. Include directory
+latency when the same callback also handles LDAP. Verify that unknown accounts
+and local failures with both verification paths receive the same generic
+response and fit within the chosen budget.
+
+## Authorization setup
+
 Product adoption order: package `0.1.0-beta.3` → **excubia-app** →
 signaculum-core → instituta-core → **externa-core** last → then
 `qiick/laravel-api-keys` in each product.
