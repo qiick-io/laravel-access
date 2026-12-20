@@ -332,14 +332,14 @@ jobs:
   # Per-class mutation at >= 95% (checklist item 3): every file in src/ on
   # push and nightly, the classes a pull request changes otherwise.
   mutation-shards:
-    name: Mutation (shard ${{ matrix.shard }}/4)
+    name: Mutation (shard ${{ matrix.shard }}/5)
     needs: package-matrix
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     env:
       # Not only mutate-classes: the shared plan leaves src/Testing/ out, and
       # the script adds the changed test helpers itself.
@@ -372,7 +372,7 @@ jobs:
           MUTATE_SCOPE: ${{ needs.package-matrix.outputs.mutate-scope }}
           MUTATE_CLASSES: ${{ needs.package-matrix.outputs.mutate-classes }}
           MUTATE_SHARD: ${{ matrix.shard }}
-          MUTATE_SHARDS: 4
+          MUTATE_SHARDS: 5
           MUTATE_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/mutate-per-class.sh
 
