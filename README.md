@@ -27,7 +27,7 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.4` is the fourth 1.0 release candidate. The `1.0.0-rc.1` tag
+`1.0.0-rc.5` is the fifth 1.0 release candidate. The `1.0.0-rc.1` tag
 froze the [public API](./docs/public-api.md) and the published package
 migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
@@ -43,7 +43,7 @@ migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.4
+composer require qiick/laravel-access:1.0.0-rc.5
 php artisan vendor:publish --tag=access-config
 ```
 
@@ -166,6 +166,10 @@ password hash, so no product keeps its own copy.
   and checks the normalised value against the blocklists. A successful sign-in with a
   raw pre-RC Argon2id hash upgrades it at the configured cost. See the
   [normalisation decision](docs/decisions/2026-12-13-password-normalisation.md).
+- **Sign-in timing.** Use `PasswordSignInTimeboxService` around custom
+  Fortify password callbacks. Size Laravel's `auth.timebox_duration` for
+  the full failed sign-in, including a possible second Argon2id verification.
+  See [Password sign-in](docs/adoption.md#password-sign-in).
 - **Legacy bcrypt.** The package's `argon2id` driver also verifies bcrypt
   (`$2y$`) hashes, whatever `hashing.argon.verify` says, and reports them as
   needing a rehash, so Laravel's `hashing.rehash_on_login` (on by default)

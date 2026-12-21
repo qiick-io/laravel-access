@@ -1,8 +1,57 @@
 # Adoption
 
-Product adoption order: package `0.1.0-beta.3` → **excubia-app** →
-signaculum-core → instituta-core → **externa-core** last → then
-`qiick/laravel-api-keys` in each product.
+## Password sign-in
+
+Wrap the entire custom `Fortify::authenticateUsing()` callback, starting
+before account lookup and continuing through verification, eligibility checks
+and any rehash. For example, given the product's existing `$authenticate`
+callback, which receives the request and returns `?User`:
+
+```php
+use Illuminate\Http\Request;
+use Laravel\Fortify\Fortify;
+use Qiick\Access\Passwords\PasswordSignInTimeboxService;
+
+Fortify::authenticateUsing(fn (Request $request) => app(PasswordSignInTimeboxService::class)
+    ->authenticate(fn () => $authenticate($request)));
+```
+
+Return `null` for ordinary rejected credentials, including an unknown account
+and a wrong password. The wrapper pads failures and exceptions and returns
+successful credential checks as soon as the callback completes. Enforce the
+login rate limiter before entering the callback so throttled requests do not
+hold a worker for the padding delay. Fortify's default pipeline runs the login
+limiter before credential checks. Its two-factor redirect action calls the same
+custom callback when it validates the password.
+
+The wrapper reads `auth.timebox_duration` in microseconds. It accepts finite
+numbers and numeric strings, truncates fractional microseconds, and clamps to
+`500_000`–`5_000_000` (500 ms to 5 s). Missing or invalid values use `500_000`.
+Publish an integer within that range in the product's `config/auth.php`, including
+when it comes from an environment variable. The Laravel session guard, Fortify
+and password brokers can read the same key independently. The package's bounds
+apply only inside the wrapper.
+
+A failed Argon2id check can perform a second verification for passwords stored
+before NFKC normalisation. **If those two verifications and the rest of the
+failure path exceed the budget, the Timebox provides no padding for that
+callback.** Measure both verification passes on the slowest deployment class
+under expected load and leave headroom for account lookup and other failure-side
+work. Include the highest Argon2id memory and time costs already present in
+stored hashes, legacy bcrypt, and directory latency when the callback also
+handles LDAP. Verify that unknown accounts and local failures with both
+verification paths fit within the same budget and get a generic response. Raise
+the budget within the supported range when these checks overrun it. If work
+still overruns at 5 s, bring the failure path within the budget before relying
+on the wrapper to equalize sign-in timing.
+
+## Original rollout order
+
+The beta rollout plan started with package `0.1.0-beta.3`, followed by
+**excubia-app**, signaculum-core, instituta-core and **externa-core**.
+Each product was then to adopt `qiick/laravel-api-keys`.
+
+## Authorization setup
 
 Each product:
 
