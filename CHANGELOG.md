@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.5] - 2026-12-21
+
+### Upgrade notes
+
+- Wrap custom password sign-in callbacks in `PasswordSignInTimeboxService` and tune `auth.timebox_duration` for the deployment. No schema migration is required. See [UPGRADING](UPGRADING.md#from-100-rc4-to-100-rc5).
+
 ### Security
 
 - Add `PasswordSignInTimeboxService` with a configurable 500 ms–5 s budget for
@@ -724,7 +730,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.4...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.5...HEAD
+[1.0.0-rc.5]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.1...v1.0.0-rc.2

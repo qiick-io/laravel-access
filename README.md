@@ -27,7 +27,7 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.4` is the fourth 1.0 release candidate. The `1.0.0-rc.1` tag
+`1.0.0-rc.5` is the fifth 1.0 release candidate. The `1.0.0-rc.1` tag
 froze the [public API](./docs/public-api.md) and the published package
 migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 
@@ -43,7 +43,7 @@ migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.4
+composer require qiick/laravel-access:1.0.0-rc.5
 php artisan vendor:publish --tag=access-config
 ```
 
