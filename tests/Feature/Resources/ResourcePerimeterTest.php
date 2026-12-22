@@ -285,12 +285,12 @@ it('requires verified API context and product approval for provisioned group rem
         ->andThrow(new LogicException('Removal is outside credential scope.'));
     app()->instance(ResourceGrantGovernanceContract::class, $governance);
 
-    foreach ([null, (string) Str::uuid()] as $credentialUuid) {
+    foreach ([null, 'unverified', (string) Str::uuid()] as $credentialUuid) {
         app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
             'current' => new ActorContextData(ActorKindEnum::ApiKey, null, $credentialUuid),
         ]));
         expect(fn () => app(WriteResourceGroupAction::class)->delete($group, isProvisioning: true))
-            ->toThrow(LogicException::class, $credentialUuid === null ? 'verified credential' : 'outside credential scope');
+            ->toThrow(LogicException::class, Str::isUuid($credentialUuid) ? 'outside credential scope' : 'verified credential');
     }
 
     expect(UserGroup::query()->whereKey($group->getKey())->exists())->toBeTrue();
@@ -327,6 +327,31 @@ it('permits authorised provisioned group removals for system and verified API ac
     $action->forceDelete($group, isProvisioning: true);
     expect(UserGroup::withTrashed()->whereKey($group->getKey())->exists())->toBeFalse();
 })->with([ActorKindEnum::Unattended, ActorKindEnum::ApiKey]);
+
+it('preserves scheduled super-admin protections during provisioned group removal', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = SpatieUser::query()->findOrFail(1);
+    $organisationGroup = perimeterUserGroup();
+    $instanceGroup = perimeterUserGroup(null, true);
+    $startsAt = new DateTimeImmutable('2099-01-01 UTC');
+    $instanceGroup->roles()->attach(perimeterFixtureRole('super-admin', null));
+    $instanceGroup->members()->attach($member, ['starts_at' => $startsAt->format('Y-m-d H:i:s')]);
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once();
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+        'current' => new ActorContextData(ActorKindEnum::Unattended, null),
+    ]));
+    $action = app(WriteResourceGroupAction::class);
+
+    $action->addMember($organisationGroup, $member, startsAt: $startsAt, isProvisioning: true);
+
+    expect($organisationGroup->members()->sole()->pivot->starts_at)->toBe('2099-01-01 00:00:00')
+        ->and(app(EffectivePermissionResolver::class)->hasScheduledSuperAdminRole($member))->toBeTrue()
+        ->and(fn () => $action->removeMember($organisationGroup, $member, isProvisioning: true))
+        ->toThrow(ExclusiveSuperAdminException::class, 'scheduled super-admin grant')
+        ->and($organisationGroup->members()->count())->toBe(1);
+});
 
 function perimeterUserGroup(?string $boundary = PERIMETER_ORGANISATION, bool $isInstance = false): UserGroup
 {
@@ -537,6 +562,7 @@ it('checks group authority again for enrollment, role sync and restoration', fun
         ->and($audit['group-role-sync']['before']['role_public_ids'])->toBe([])
         ->and($audit['group-role-sync']['after']['role_public_ids'])->toBe([DB::table('roles')->where('id', $role)->value('public_id')])
         ->and($audit['group-delete']['before']['is_deleted'])->toBeFalse()
+        ->and($audit['group-delete']['before']['is_provisioning'])->toBeFalse()
         ->and($audit['group-delete']['after']['is_deleted'])->toBeTrue()
         ->and($audit['group-member-removal']['before']['membership']['starts_at'])->toBe('2026-04-04 06:00:00')
         ->and($audit['group-member-removal']['after']['membership'])->toBeNull()
@@ -569,9 +595,11 @@ it('keeps group grant retirement and audited deletion atomic', function (): void
         }
     });
     $action->forceDelete($group);
+    $audit = collect(app(ResourceGrantGovernanceContract::class)->snapshots)->keyBy('operation');
     expect(DB::table('resource_grants')->count())->toBe(0)
         ->and(DB::table('perimeter_audit_fixtures')->orderBy('id')->pluck('operation')->all())->toBe(['create', 'group-grant-removal', 'group-force-delete'])
         ->and(UserGroup::withTrashed()->count())->toBe(0)
+        ->and($audit['group-force-delete']['before']['is_provisioning'])->toBeFalse()
         ->and((int) DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($priorVersion + 1)
         ->and($chunks)->toBe([100]);
 });
