@@ -257,9 +257,101 @@ function configurePerimeterRoleContext(?string $boundary, ?SpatieUser $actor = n
     app()->scoped(ResourceRoleWriteContextService::class);
     app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => $boundary]));
     app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
-        'current' => new ActorContextData(ActorKindEnum::WebSession, $actor),
+        'current' => new ActorContextData(ActorKindEnum::WebSession, $actor ?? SpatieUser::query()->findOrFail(1)),
     ]));
 }
+
+it('requires a bound human actor before ordinary role and membership writes', function (ActorKindEnum $kind): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $user = PerimeterRoleFixtureUser::query()->findOrFail(1);
+    $group = perimeterUserGroup();
+    app()->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+        'current' => new ActorContextData($kind, null),
+    ]));
+
+    expect(fn () => app(SyncResourceRolesAction::class)->execute($user, [], PERIMETER_ORGANISATION))
+        ->toThrow(LogicException::class, 'bound human actor')
+        ->and(fn () => app(WriteResourceGroupAction::class)->removeMember($group, $user))
+        ->toThrow(LogicException::class, 'bound human actor');
+})->with([ActorKindEnum::Unattended, ActorKindEnum::ApiKey]);
+
+it('requires verified API context and product approval for provisioned group removal', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    app()->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $governance = Mockery::mock(ResourceGrantGovernanceContract::class);
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-delete')
+        ->andThrow(new LogicException('Removal is outside credential scope.'));
+    app()->instance(ResourceGrantGovernanceContract::class, $governance);
+
+    foreach ([null, 'unverified', (string) Str::uuid()] as $credentialUuid) {
+        app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+            'current' => new ActorContextData(ActorKindEnum::ApiKey, null, $credentialUuid),
+        ]));
+        expect(fn () => app(WriteResourceGroupAction::class)->delete($group, isProvisioning: true))
+            ->toThrow(LogicException::class, Str::isUuid($credentialUuid) ? 'outside credential scope' : 'verified credential');
+    }
+
+    expect(UserGroup::query()->whereKey($group->getKey())->exists())->toBeTrue();
+});
+
+it('permits authorised provisioned group removals for system and verified API actors', function (ActorKindEnum $kind): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $user = SpatieUser::query()->findOrFail(1);
+    $group = perimeterUserGroup();
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once();
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $action->addMember($group, $user, isProvisioning: true);
+
+    app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+        'current' => new ActorContextData($kind, null, $kind === ActorKindEnum::ApiKey ? (string) Str::uuid() : null),
+    ]));
+    $action = app(WriteResourceGroupAction::class);
+    $governance = Mockery::mock(ResourceGrantGovernanceContract::class);
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-member-removal')->andReturnNull();
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-delete')->andReturnNull();
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-force-delete')->andReturnNull();
+    $governance->shouldReceive('record')->times(3);
+    app()->instance(ResourceGrantGovernanceContract::class, $governance);
+    $action = app(WriteResourceGroupAction::class);
+
+    $action->removeMember($group, $user, isProvisioning: true);
+    expect($group->members()->exists())->toBeFalse();
+
+    $action->delete($group, isProvisioning: true);
+    expect($group->fresh()?->trashed())->toBeTrue();
+
+    $action->forceDelete($group, isProvisioning: true);
+    expect(UserGroup::withTrashed()->whereKey($group->getKey())->exists())->toBeFalse();
+})->with([ActorKindEnum::Unattended, ActorKindEnum::ApiKey]);
+
+it('preserves scheduled super-admin protections during provisioned group removal', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $member = SpatieUser::query()->findOrFail(1);
+    $organisationGroup = perimeterUserGroup();
+    $instanceGroup = perimeterUserGroup(null, true);
+    $startsAt = new DateTimeImmutable('2099-01-01 UTC');
+    $instanceGroup->roles()->attach(perimeterFixtureRole('super-admin', null));
+    $instanceGroup->members()->attach($member, ['starts_at' => $startsAt->format('Y-m-d H:i:s')]);
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once();
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+        'current' => new ActorContextData(ActorKindEnum::Unattended, null),
+    ]));
+    $action = app(WriteResourceGroupAction::class);
+
+    $action->addMember($organisationGroup, $member, startsAt: $startsAt, isProvisioning: true);
+
+    expect($organisationGroup->members()->sole()->pivot->starts_at)->toBe('2099-01-01 00:00:00')
+        ->and(app(EffectivePermissionResolver::class)->hasScheduledSuperAdminRole($member))->toBeTrue()
+        ->and(fn () => $action->removeMember($organisationGroup, $member, isProvisioning: true))
+        ->toThrow(ExclusiveSuperAdminException::class, 'scheduled super-admin grant')
+        ->and($organisationGroup->members()->count())->toBe(1);
+});
 
 function perimeterUserGroup(?string $boundary = PERIMETER_ORGANISATION, bool $isInstance = false): UserGroup
 {
@@ -470,6 +562,7 @@ it('checks group authority again for enrollment, role sync and restoration', fun
         ->and($audit['group-role-sync']['before']['role_public_ids'])->toBe([])
         ->and($audit['group-role-sync']['after']['role_public_ids'])->toBe([DB::table('roles')->where('id', $role)->value('public_id')])
         ->and($audit['group-delete']['before']['is_deleted'])->toBeFalse()
+        ->and($audit['group-delete']['before']['is_provisioning'])->toBeFalse()
         ->and($audit['group-delete']['after']['is_deleted'])->toBeTrue()
         ->and($audit['group-member-removal']['before']['membership']['starts_at'])->toBe('2026-04-04 06:00:00')
         ->and($audit['group-member-removal']['after']['membership'])->toBeNull()
@@ -502,9 +595,11 @@ it('keeps group grant retirement and audited deletion atomic', function (): void
         }
     });
     $action->forceDelete($group);
+    $audit = collect(app(ResourceGrantGovernanceContract::class)->snapshots)->keyBy('operation');
     expect(DB::table('resource_grants')->count())->toBe(0)
         ->and(DB::table('perimeter_audit_fixtures')->orderBy('id')->pluck('operation')->all())->toBe(['create', 'group-grant-removal', 'group-force-delete'])
         ->and(UserGroup::withTrashed()->count())->toBe(0)
+        ->and($audit['group-force-delete']['before']['is_provisioning'])->toBeFalse()
         ->and((int) DB::table('access_locks')->where('name', 'super_admin')->value('version'))->toBe($priorVersion + 1)
         ->and($chunks)->toBe([100]);
 });
@@ -1740,8 +1835,25 @@ it('keeps memoized constraints live through grant, actor, request and job change
 
     $this->app->forgetScopedInstances();
     expect(app(PerimeterEvaluatorService::class))->not->toBe($evaluator)
-        ->and(app(ResourceEpochService::class))->not->toBe($epochs);
+        ->and(app(ResourceEpochService::class))->toBe($epochs);
 });
+
+it('reuses one database freshness session throughout a long-lived worker', function (): void {
+    (new ResourceAccessServiceProvider($this->app))->register();
+    $database = DB::connection();
+    $countSessions = static fn (): int => (int) $database->scalar(match ($database->getDriverName()) {
+        'pgsql' => 'select count(*) from pg_stat_activity where datname = current_database()',
+        default => 'select count(*) from information_schema.processlist where db = database()',
+    });
+    $initialSessions = $countSessions();
+
+    for ($scope = 0; $scope < 6; $scope++) {
+        $this->app->forgetScopedInstances();
+        $database->transaction(static fn () => app(ResourceEpochService::class)
+            ->assertCurrent($database, static fn (): array => []));
+        expect($countSessions())->toBe($initialSessions + 1);
+    }
+})->skip(fn () => DB::connection()->getDriverName() === 'sqlite', 'Server database sessions only');
 
 it('treats a tagged empty allowlist and an incomplete term projection as denial', function (): void {
     createPerimeterGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => []]]);
@@ -3197,6 +3309,7 @@ it('exports and anonymizes attribution without exposing another subject or cross
     $siblingGroup = perimeterUserGroup(PERIMETER_SIBLING);
     $subject = app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
         'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 3, 'sourceRevision' => 1,
+        'metadata' => ['purpose' => 'review'],
     ]), isProvisioning: true);
     $grantForGroup = static fn (UserGroup $group): ?string => app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
         'subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id, 'organisationId' => $group->organisation_id,
@@ -3209,6 +3322,9 @@ it('exports and anonymizes attribution without exposing another subject or cross
     DB::table('users')->insert(['id' => 2, 'name' => 'Other grantor']);
     $timezoneLessUtc = '2026-03-04 10:11:12';
     DB::table('resource_grants')->whereIn('public_id', [$created, $both, $sibling, $subject])->update(['created_by' => 1, 'created_at' => $timezoneLessUtc]);
+    DB::table('resource_grants')->where('public_id', $subject)->update([
+        'updated_at' => $timezoneLessUtc, 'revoked_at' => $timezoneLessUtc, 'revocation_reason' => 'review-complete',
+    ]);
     DB::table('resource_grants')->whereIn('public_id', [$revoked, $both])->update(['revoked_by' => 1, 'revoked_at' => $timezoneLessUtc]);
     DB::table('resource_grants')->where('public_id', $created)->update(['revoked_by' => 2, 'revoked_at' => $timezoneLessUtc]);
     DB::table('resource_grants')->whereIn('public_id', [$revoked, $unrelated])->update(['created_by' => 2]);
@@ -3219,11 +3335,15 @@ it('exports and anonymizes attribution without exposing another subject or cross
         ->and(array_column($specific, 'public_id'))->not->toContain($sibling)
         ->and($specific)->toHaveCount(5);
     $subjectRow = collect($specific)->firstWhere('public_id', $subject);
+    expect(json_decode($subjectRow['metadata'], true, flags: JSON_THROW_ON_ERROR))->toBe(['purpose' => 'review']);
     expect($subjectRow)->toBe([
         'relation' => 'subject', 'public_id' => $subject, 'organisation_id' => PERIMETER_ORGANISATION,
         'resource_type' => 'fixture.item', 'action_kind' => 'single', 'action_key' => 'read', 'action_version' => 1,
         'scope_kind' => 'boundary', 'scope_public_id' => null, 'effect' => 'allow', 'schema_version' => 1,
-        'constraints' => '{}', 'starts_at' => null, 'expires_at' => null, 'created_at' => '2026-03-04T10:11:12Z', 'revoked_at' => null,
+        'constraints' => '{}', 'metadata' => $subjectRow['metadata'],
+        'source' => 'fixture.import', 'source_public_id' => PERIMETER_PRODUCT, 'source_slot' => 3, 'source_revision' => 1,
+        'starts_at' => null, 'expires_at' => null, 'created_at' => '2026-03-04T10:11:12Z',
+        'updated_at' => '2026-03-04T10:11:12Z', 'revoked_at' => '2026-03-04T10:11:12Z', 'revocation_reason' => 'review-complete',
     ]);
     expect(collect($specific)->where('relation', 'created')->values()->all())->toEqualCanonicalizing([
         ['public_id' => $created, 'created_at' => '2026-03-04T10:11:12Z', 'relation' => 'created'],

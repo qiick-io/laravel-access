@@ -13,6 +13,7 @@ use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\ActorPayloadStamper;
 use Qiick\Access\Laravel\CarriesActorContext;
 use Qiick\Access\Tests\Support\Jobs\CaptureActorJob;
+use Spatie\Permission\PermissionRegistrar;
 
 beforeEach(function (): void {
     AccessContext::clear();
@@ -61,6 +62,19 @@ it('restores the request API actor when a job runs on the sync queue connection'
         ->and(CaptureActorJob::$captures[0]['uuid'])->toBe('sync-conn-cred')
         ->and(AccessContext::current()?->credentialUuid)->toBe('sync-conn-cred')
         ->and(app(ActorResolverContract::class)->current()->isApiActor())->toBeTrue();
+});
+
+it('keeps the actor frame until a sync job returns after signalling failure', function (): void {
+    $actor = new ActorContextData(ActorKindEnum::ApiKey, null, 'sync-cred');
+    AccessContext::enter($actor);
+    $teams = app(PermissionRegistrar::class);
+    $teams->setPermissionsTeamId('request-team');
+
+    dispatch_sync(new CaptureActorJob(shouldFail: true));
+
+    expect(CaptureActorJob::$captures)->toBe([['kind' => 'api_key', 'uuid' => 'sync-cred']])
+        ->and(AccessContext::current())->toBe($actor)
+        ->and($teams->getPermissionsTeamId())->toBe('request-team');
 });
 
 it('restores the request API actor after a job on the deferred connection runs', function (): void {
@@ -184,7 +198,8 @@ it('keeps illuminate log context next to the actor stamp in the job payload', fu
         ->and($payload['illuminate:log:context']['request_id'])->toBe('abc-123');
 });
 
-it('re-binds the stamped API actor when a database queue worker runs the job (AC5)', function (): void {
+it('re-binds the stamped API actor when a database queue worker runs the job (AC5)', function (bool $shouldFail): void {
+    config()->set('queue.failed.driver', 'null');
     config()->set('queue.default', 'database');
     config()->set('queue.connections.database', [
         'driver' => 'database',
@@ -212,7 +227,7 @@ it('re-binds the stamped API actor when a database queue worker runs the job (AC
     });
 
     AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, 'db-queue-cred'));
-    CaptureActorJob::dispatch();
+    CaptureActorJob::dispatch($shouldFail);
     AccessContext::clear();
 
     expect(AccessContext::current())->toBeNull();
@@ -226,4 +241,4 @@ it('re-binds the stamped API actor when a database queue worker runs the job (AC
         ->and(CaptureActorJob::$captures[0]['kind'])->toBe('api_key')
         ->and(CaptureActorJob::$captures[0]['uuid'])->toBe('db-queue-cred')
         ->and(AccessContext::current())->toBeNull();
-});
+})->with([false, true]);

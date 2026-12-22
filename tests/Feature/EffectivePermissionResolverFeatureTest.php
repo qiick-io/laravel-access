@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
@@ -54,6 +56,113 @@ beforeEach(function (): void {
     $noGroups->shouldReceive('roleIdsFor', 'instanceRoleIdsFor')->andReturn([]);
     app()->instance(GroupRoleSourceContract::class, $noGroups);
     app()->forgetInstance(EffectivePermissionResolver::class);
+});
+
+it('denies inactive accounts even after their role and permission facts have been cached', function (bool $isSuperAdmin): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()
+        ->where('is_active', true)->orWhere('email', 'active-exception@example.test'));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+
+    $permission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
+    $role = Role::create(['name' => $isSuperAdmin ? 'super-admin' : 'reader', 'guard_name' => 'web']);
+    $role->givePermissionTo($permission);
+    $user = SpatieUser::query()->create();
+    SpatieUser::query()->create();
+    $user->assignRole($role);
+    $resolver = app(EffectivePermissionResolver::class);
+    Gate::define('product-policy', static fn (): bool => true);
+
+    expect($resolver->roleNamesFor($user))->toBe([$role->name])
+        ->and($resolver->hasPermission($user, $permission->name))->toBeTrue()
+        ->and(Gate::forUser($user)->allows('product-policy'))->toBeTrue();
+
+    $user->update(['is_active' => false]);
+
+    expect($resolver->roleNamesFor($user))->toBe([])
+        ->and($resolver->effectiveRoleIds($user))->toBe([])
+        ->and($resolver->permissionsFor($user))->toBe([])
+        ->and($resolver->hasPermission($user, $permission->name))->toBeFalse()
+        ->and($resolver->hasAssignedPermission($user, $permission->name))->toBeFalse()
+        ->and($resolver->isWithinOwnerCeiling($user, $permission->name))->toBeFalse()
+        ->and($resolver->isSuperAdmin($user))->toBeFalse()
+        ->and(Gate::forUser($user)->allows('product-policy'))->toBeFalse();
+})->with([false, true]);
+
+it('reuses activity decisions for warm Gate checks and refreshes them on the next request', function (): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+
+    $permission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
+    $user = SpatieUser::query()->create();
+    $user->givePermissionTo($permission);
+    $gate = Gate::forUser($user);
+    expect($gate->allows($permission->name))->toBeTrue();
+
+    DB::enableQueryLog();
+
+    try {
+        DB::flushQueryLog();
+        expect($gate->allows($permission->name))->toBeTrue()
+            ->and(DB::getQueryLog())->toBe([]);
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    DB::table('users')->where('id', $user->getKey())->update(['is_active' => false]);
+    app()->forgetScopedInstances();
+    expect($gate->allows($permission->name))->toBeFalse();
+});
+
+it('confines the activity directory to its own account table, primary key and connection', function (): void {
+    $account = SpatieUser::query()->create();
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query());
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+    config()->set('database.connections.activity_other', config('database.connections.'.DB::getDefaultConnection()));
+
+    $unsaved = new SpatieUser(['id' => $account->getKey()]);
+    $otherTable = (new SpatieUser)->setTable('other_users');
+    $otherKey = (new SpatieUser)->setKeyName('other_id');
+    $otherConnection = (new SpatieUser)->setConnection('activity_other');
+    $resolver = app(EffectivePermissionResolver::class);
+
+    expect($resolver->isAccountActive(new FakeAuthenticatable))->toBeTrue()
+        ->and($resolver->isAccountActive($unsaved))->toBeFalse();
+
+    foreach ([$otherTable, $otherKey, $otherConnection] as $unrelated) {
+        expect($resolver->isAccountActive($unrelated))->toBeTrue();
+        $unrelated->setRawAttributes([$unrelated->getKeyName() => $account->getKey()]);
+        $unrelated->exists = true;
+        expect($resolver->isAccountActive($unrelated))->toBeTrue()
+            ->and($resolver->withLockingReads(fn () => $resolver->isAccountActive($unrelated)))->toBeTrue();
+    }
+
+    DB::purge('activity_other');
+});
+
+it('uses current activity during a locking read after the ordinary verdict is cached', function (): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+    $account = SpatieUser::query()->create();
+    $resolver = app(EffectivePermissionResolver::class);
+    expect($resolver->isAccountActive($account))->toBeTrue();
+
+    DB::transaction(function () use ($account, $resolver): void {
+        DB::table('users')->where('id', $account->getKey())->update(['is_active' => false]);
+        expect($resolver->withLockingReads(fn () => $resolver->isAccountActive($account)))->toBeFalse();
+    });
 });
 
 afterEach(function (): void {

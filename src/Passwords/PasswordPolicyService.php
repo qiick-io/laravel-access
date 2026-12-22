@@ -155,7 +155,7 @@ final readonly class PasswordPolicyService
      *
      * @param  Closure(string, ?string=): PotentiallyTranslatedString  $fail
      */
-    private function notAHash(string $attribute, mixed $value, Closure $fail): void
+    private function notAHash(string $attribute, #[\SensitiveParameter] mixed $value, Closure $fail): void
     {
         if (is_string($value) && password_get_info($value)['algo'] !== null) {
             $fail('access::passwords.hashed')->translate();

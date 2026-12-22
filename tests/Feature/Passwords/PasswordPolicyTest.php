@@ -16,7 +16,19 @@ use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\Rules\ContextSpecificPasswordRule;
+use Qiick\Access\Rules\NormalizedPasswordRule;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
+
+it('marks password validation arguments as sensitive', function (string $class, string $method): void {
+    $password = (new ReflectionMethod($class, $method))->getParameters()[1];
+
+    expect($password->getAttributes(SensitiveParameter::class))->toHaveCount(1);
+})->with([
+    [CommonPasswordRule::class, 'validate'],
+    [ContextSpecificPasswordRule::class, 'validate'],
+    [NormalizedPasswordRule::class, 'passes'],
+    [PasswordPolicyService::class, 'notAHash'],
+]);
 
 /*
  * The package's Password::defaults() follows NIST SP 800-63B-4: a length

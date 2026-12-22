@@ -11,8 +11,10 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Data\PreloadedPermissionFactsData;
@@ -64,6 +66,33 @@ function preloadGroup(Role $role, ?string $organisation = null, bool $isInstance
 
     return $group;
 }
+
+it('preloads account activity along with role grants without querying on warm Gate checks', function (): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->once()->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+
+    $permission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value]);
+    $active = SpatieUser::query()->create();
+    $inactive = SpatieUser::query()->create(['is_active' => false]);
+    $active->givePermissionTo($permission);
+    $inactive->givePermissionTo($permission);
+    app(EffectivePermissionResolver::class)->preload([$active, $inactive]);
+
+    DB::enableQueryLog();
+
+    try {
+        DB::flushQueryLog();
+        expect(Gate::forUser($active)->allows($permission->name))->toBeTrue()
+            ->and(Gate::forUser($inactive)->allows($permission->name))->toBeFalse()
+            ->and(DB::getQueryLog())->toBe([]);
+    } finally {
+        DB::disableQueryLog();
+    }
+});
 
 it('preloads effective grants within one query budget for five and fifty distinct subjects', function (): void {
     $first = Permission::create(['name' => 'direct']);

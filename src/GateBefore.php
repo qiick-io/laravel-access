@@ -11,8 +11,8 @@ use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 
 /**
- * The package's single Gate::before callback. Never returns false;
- * denials come from definitions, Policies and middleware. API actors never reach
+ * The package's single Gate::before callback. Inactive users are denied before
+ * definitions or Policies run. API actors never reach
  * the super-admin or permission grants (steps 4–5). Dependencies are resolved
  * from the current container on each invoke so a singleton GateBefore cannot
  * pin a scoped EffectivePermissionResolver / ActorResolverContract across requests,
@@ -32,10 +32,14 @@ final class GateBefore
             return null;
         }
 
+        $resolver = Container::getInstance()->make(EffectivePermissionResolver::class);
+
+        if (! $resolver->isAccountActive($user)) {
+            return false;
+        }
+
         $actors = Container::getInstance()->make(ActorResolverContract::class);
         $context = $actors->current();
-
-        $resolver = Container::getInstance()->make(EffectivePermissionResolver::class);
 
         // The bound context belongs to one user: for any other Gate user it says nothing, so abstain.
         $boundUser = $context->user;

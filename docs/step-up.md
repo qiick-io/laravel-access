@@ -35,3 +35,9 @@ Keep the old Fortify password and passkey confirmation route names and response 
 ## Storage
 
 `access_step_up_states` holds encrypted state under a keyed account hash. Account failure counters persist until full authentication, verified recovery or erasure. Session failure counters expire one configured session lifetime after the last counted failure or on session invalidation. On the fifth failure, the browser guard clears the remember cookie, rotates an existing remember token and ends the current session. Rate limits allow 15 begin and 10 verification requests per account each minute, with shared IP ceilings of 300 and 200 respectively. Audit of unbound callback requests has its own limit of 5 records per account and 100 per IP each minute, including an IP cap for refused callers without an eligible session. The response and bound verification budget are independent of this audit limit. Attempts, proofs and confirmation records have short expiries. The package schedules `access:prune-step-up` for expired state and removes account records during full account erasure. Product audit handles user-facing security history. Keep the database on the default account and mutation connection. Disable the module before rolling back its table.
+
+On `APP_KEY` rotation, retain the previous keys in `APP_PREVIOUS_KEYS`, newest
+first, and restart all workers with the same configuration. Step-up moves the
+account's state to the current key on use. Full erasure searches under every
+configured key. Keep each previous key while any account still has state
+under its hash. Pruning removes due rows it can no longer decrypt.
