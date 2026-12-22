@@ -209,6 +209,14 @@ Grants become eligible 365 days after revocation or expiry, as configured by
 `access.resource_grants.prune_days`. Preview the count with
 `php artisan access:prune-resource-grants --dry-run`.
 
+## Batch permission reads
+
+After selecting the team, call `app(EffectivePermissionResolver::class)->preload($users)`
+before running a list of policies or rendering effective roles for those users.
+The existing resolver and policy calls then reuse the request's permission facts.
+See the [integration guide](docs/adoption.md#batch-permission-reads) for the
+supported models and invalidation rules.
+
 ## Threat model (short)
 
 | Threat | Mitigation |
@@ -220,7 +228,7 @@ Grants become eligible 365 days after revocation or expiry, as configured by
 | Stale permissions after demotion | `shouldBypassCache` use-time checks, event and lifecycle clears, scoped resolver |
 | Soft-deleted group still grants | SQL `whereNull(deleted_at)`; C7 |
 | Organisation bleed | Team id in the cache key; `switchTo()` clears; C29 |
-| A grant changed in the same request or job still counting, or a new one not counting yet | The resolver caches per scope. Requests, jobs, Octane events, `TeamContextContract::switchTo()`, and fresh checks clear the cache. Spatie's role and permission attach and detach events clear it for the affected user. After writing `user_group_user` or `user_group_role`, soft-deleting or restoring a group, or changing a role's permissions, call `EffectivePermissionResolver::forget($user)` for each affected member or `flush()` for a group- or role-wide change. Use a fresh check when a membership starts or expires during a long-running job. Under Octane the Gate, these clears and `switchTo()` use the request's own container (#69). |
+| Same-request grant changes | Spatie and package group writes clear the resolver. After direct SQL, bulk model updates or custom store writes, call `EffectivePermissionResolver::forget($user)` for each affected member or `flush()` for a group- or role-wide change. Use a fresh check for live membership checks during long-running jobs. |
 | Spatie's team filter seen off by another request | The resolver turns `PermissionRegistrar::$teams` off while it builds one `roles()` relation and restores it in `finally`. On the standard Spatie Eloquent path that window runs no query and cannot yield; one process serves one request or job at a time (PHP-FPM, queue workers, Octane on Swoole, RoadRunner or FrankenPHP). Outside the model: a custom user whose `roles()` is not an Eloquent relation (its role names are then read inside the window), a `roles()` that queries while it is built, Swoole's preemptive coroutine scheduler, or any runtime that serves two requests at once in one process |
 | Super-admin overriding a Policy | Step 3 abstains when a Policy exists |
 | 2FA skipped | API actors exempt but get no Gate pass; exempt list minimal |

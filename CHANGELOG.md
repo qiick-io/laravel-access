@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preload effective permission facts for a batch of users in the active team
+  through the request-scoped resolver ([#76](https://github.com/qiick-io/laravel-access/issues/76)).
+
+### Fixed
+
+- Invalidate resolver grants after package group writes, role permission
+  changes, erasure and transaction rollback.
+
 ## [1.0.0-rc.5] - 2026-12-21
 
 ### Upgrade notes

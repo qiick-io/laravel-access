@@ -14,6 +14,7 @@ use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -35,6 +36,8 @@ use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
+use Qiick\Access\Groups\UserGroup;
+use Qiick\Access\Groups\UserGroupAssignmentPivot;
 use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 use Qiick\Access\Passwords\Argon2IdHasher;
 use Qiick\Access\Passwords\LegacyPasswordRehashService;
@@ -46,6 +49,8 @@ use Qiick\Access\Principals\UserDeletionGuard;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use RuntimeException;
+use Spatie\Permission\Contracts\Permission as PermissionContract;
+use Spatie\Permission\Contracts\Role as RoleContract;
 use Spatie\Permission\Events\PermissionAttachedEvent;
 use Spatie\Permission\Events\PermissionDetachedEvent;
 use Spatie\Permission\Events\RoleAttachedEvent;
@@ -418,6 +423,8 @@ final class AccessServiceProvider extends ServiceProvider
 
             if ($model instanceof Authenticatable) {
                 Container::getInstance()->make(EffectivePermissionResolver::class)->forget($model);
+            } elseif ($model instanceof RoleContract) {
+                $this->flushResolver();
             }
         };
 
@@ -425,6 +432,16 @@ final class AccessServiceProvider extends ServiceProvider
         Event::listen(RoleDetachedEvent::class, $forget);
         Event::listen(PermissionAttachedEvent::class, $forget);
         Event::listen(PermissionDetachedEvent::class, $forget);
+        Event::listen(['eloquent.saved: *', 'eloquent.deleted: *'], function (string $event, array $payload): void {
+            $model = $payload[0] ?? null;
+
+            if ($model instanceof RoleContract || $model instanceof PermissionContract
+                || $model instanceof UserGroup || $model instanceof UserGroupAssignmentPivot) {
+                $this->flushResolver();
+            }
+        });
+        // A verdict read during a write transaction cannot survive a rollback.
+        Event::listen(TransactionRolledBack::class, $this->flushResolver(...));
     }
 
     private function registerReservedRoleNameGuard(): void
@@ -448,7 +465,7 @@ final class AccessServiceProvider extends ServiceProvider
         // the boot container, with its own scoped resolver (#69).
         $container = Container::getInstance();
 
-        if ($container->bound(EffectivePermissionResolver::class)) {
+        if ($container->resolved(EffectivePermissionResolver::class)) {
             $container->make(EffectivePermissionResolver::class)->flush();
         }
     }

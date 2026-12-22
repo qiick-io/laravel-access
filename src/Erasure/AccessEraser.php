@@ -82,6 +82,8 @@ final class AccessEraser
         $report = new ErasureReport('qiick/laravel-access', $mode, $dryRun, $stores);
 
         if (! $dryRun) {
+            $this->permissions->forget($user);
+
             $connection->afterCommit(function () use ($user, $report): void {
                 $this->permissions->forget($user);
                 $this->events->dispatch(new SubjectErasedEvent($report));

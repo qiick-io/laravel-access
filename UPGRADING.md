@@ -8,6 +8,16 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.5 to 1.0.0
+
+For lists that check permissions on multiple users in one team, call
+`EffectivePermissionResolver::preload($users)` once before the existing policy
+or resolver calls. This opt-in uses the current schema. See the
+[integration guide](docs/adoption.md#batch-permission-reads).
+
+The resolver now observes erasure inside the surrounding transaction as soon
+as it is applied. A rollback clears any verdicts read in that transaction.
+
 ## From 1.0.0-rc.4 to 1.0.0-rc.5
 
 ```bash
