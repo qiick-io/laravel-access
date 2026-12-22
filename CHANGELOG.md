@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `.github/workflows/signed-tag.yml` now calls the shared signed-tag check on `v*` tags.
+- The tag-push `signed-tag` job moved from `security-release.yml` into `.github/workflows/signed-tag.yml`, so a `v*` tag push reports one `signed-tag / verified` check. Release-time verification stays in `release-sbom.yml`.
 
 ## [1.0.0-rc.6] - 2026-12-22
 
