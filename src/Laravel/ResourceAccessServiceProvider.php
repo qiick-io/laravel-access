@@ -41,13 +41,17 @@ final class ResourceAccessServiceProvider extends ServiceProvider
     {
         $this->app->scoped(PerimeterEvaluatorService::class);
         $this->app->scoped(PerimeterMemoService::class);
-        $this->app->scoped(ResourceEpochService::class);
+        // The probe owns an independent PDO per live reader connection.
+        $this->app->singleton(ResourceEpochService::class);
         $this->app->scoped(WriteResourceGrantAction::class);
         $this->app->scoped(ResourceRoleWriteContextService::class);
     }
 
     public function boot(): void
     {
+        // Warm the singleton in the application that Octane clones per request.
+        $this->app->make(ResourceEpochService::class);
+
         foreach ([ResourceRegistryService::class, PerimeterActorResolverContract::class, ActiveUsersContract::class,
             ResourceGrantGovernanceContract::class, ResourceRoleDelegationContract::class] as $required) {
             if (! $this->app->bound($required)) {

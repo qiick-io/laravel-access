@@ -65,7 +65,8 @@ final readonly class ResourceGrantPrivacyService
 
         foreach ($owned->orderBy('public_id')->get(['public_id', 'organisation_id', 'resource_type', 'action_kind', 'action_key',
             'action_version', 'scope_kind', 'scope_public_id', 'effect', 'schema_version', 'constraints',
-            'starts_at', 'expires_at', 'created_at', 'revoked_at']) as $row) {
+            'metadata', 'source', 'source_public_id', 'source_slot', 'source_revision', 'starts_at',
+            'expires_at', 'created_at', 'updated_at', 'revoked_at', 'revocation_reason']) as $row) {
             $rows[] = ['relation' => 'subject', ...$this->scalars($row)];
         }
 

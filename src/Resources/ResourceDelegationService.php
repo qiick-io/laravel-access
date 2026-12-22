@@ -13,6 +13,7 @@ use Illuminate\Support\Str;
 use LogicException;
 use Qiick\Access\Contracts\PerimeterActorResolverContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
+use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\Data\PerimeterRequestData;
 use Qiick\Access\Data\ResourceGrantData;
 use Qiick\Access\Data\ResourceScopeData;
@@ -40,6 +41,16 @@ final readonly class ResourceDelegationService
         private ResourceGrantContainmentService $containment,
         private ResourceGrantTermsService $terms,
     ) {}
+
+    /** A credential or an unidentified requester cannot invoke the trusted write path. */
+    public function roleWriter(ActorContextData $actor, bool $isProvisioning): ?Authenticatable
+    {
+        if ($actor->isApiActor() || ($actor->user === null && ! $isProvisioning)) {
+            throw new LogicException('Role and group writes require a bound human actor or approved provisioning.');
+        }
+
+        return $actor->user;
+    }
 
     /**
      * The caller fixes the provisioning mode in trusted server code. Approval

@@ -190,7 +190,7 @@ final class ExclusiveSuperAdmin
                     }
 
                     $this->resolver->forget($user);
-                    $wasEffective[$index] = $this->resolver->isSuperAdmin($user);
+                    $wasEffective[$index] = $this->resolver->hasEffectiveSuperAdminAssignment($user);
                 }
 
                 $result = $write();
@@ -203,7 +203,7 @@ final class ExclusiveSuperAdmin
                     // Check pending first so a grant that starts between reads is still caught.
                     if (! $actorMayManage
                         && ($this->resolver->hasScheduledSuperAdminRole($user)
-                            || (! $wasEffective[$index] && $this->resolver->isSuperAdmin($user)))
+                            || (! $wasEffective[$index] && $this->resolver->hasEffectiveSuperAdminAssignment($user)))
                     ) {
                         throw ExclusiveSuperAdminException::promotionBy($user);
                     }

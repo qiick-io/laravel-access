@@ -6,8 +6,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Queue\Events\JobFailed;
-use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobAttempted;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Jobs\SyncJob;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
@@ -68,10 +67,14 @@ it('flushes the resolver when a job starts (AC11)', function (): void {
 });
 
 it('flushes the resolver when a job ends or fails (AC11)', function (string $outcome): void {
-    app(Dispatcher::class)->dispatch(new JobProcessing('sync', syncJob()));
-    $endEvent = $outcome === 'processed'
-        ? new JobProcessed('sync', syncJob())
-        : new JobFailed('sync', syncJob(), new RuntimeException('failed'));
+    $job = syncJob();
+    app(Dispatcher::class)->dispatch(new JobProcessing('sync', $job));
+
+    if ($outcome === 'failed') {
+        $job->markAsFailed();
+    }
+
+    $endEvent = new JobAttempted('sync', $job);
 
     expect(groupLookupsAround(fn () => app(Dispatcher::class)->dispatch($endEvent)))->toBe(2);
 })->with(['processed', 'failed']);

@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
@@ -339,6 +340,38 @@ final class EffectivePermissionResolver
      */
     public function isSuperAdmin(Authenticatable $user): bool
     {
+        return $this->isAccountActive($user) && $this->hasEffectiveSuperAdminAssignment($user);
+    }
+
+    /**
+     * Read activity outside the verdict caches. Product models and guards outside
+     * the directory's model boundary have no activity verdict from that directory.
+     *
+     * @internal
+     */
+    public function isAccountActive(Authenticatable $user): bool
+    {
+        $container = Container::getInstance();
+
+        if (! $user instanceof Model || ! $container->bound(ActiveUsersContract::class)) {
+            return true;
+        }
+
+        $active = $container->make(ActiveUsersContract::class)->query();
+        $account = $active->getModel();
+
+        if ($account->getTable() !== $user->getTable()
+            || $account->getKeyName() !== $user->getKeyName()
+            || $account->getConnection() !== $user->getConnection()) {
+            return true;
+        }
+
+        return $user->exists && $active->whereKey($user->getKey())->useWritePdo()->exists();
+    }
+
+    /** @internal Governance protects role assignments even on inactive accounts. */
+    public function hasEffectiveSuperAdminAssignment(Authenticatable $user): bool
+    {
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
@@ -413,11 +446,11 @@ final class EffectivePermissionResolver
      */
     public function isDirectSuperAdmin(Authenticatable $user): bool
     {
-        return in_array(
+        return $this->isSuperAdmin($user) && in_array(
             $this->roleCatalog->superAdminRoleName(),
             $this->directGlobalRoleNamesIgnoringTeamFilter($user),
             true,
-        ) && $this->isSuperAdmin($user);
+        );
     }
 
     /**
@@ -555,6 +588,10 @@ final class EffectivePermissionResolver
      */
     private function resolve(Authenticatable $user): array
     {
+        if (! $this->isAccountActive($user)) {
+            return $this->effectiveResult(false, [], [], []);
+        }
+
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
         $teamKey = $this->teamKey();
@@ -562,7 +599,7 @@ final class EffectivePermissionResolver
         $facts = $this->preloadedFacts($user);
 
         if ($facts !== null) {
-            $isSuperAdmin = $this->isSuperAdmin($user);
+            $isSuperAdmin = $this->hasEffectiveSuperAdminAssignment($user);
 
             return $this->preloadedFacts($user) === $facts
                 ? $this->effectiveResult($isSuperAdmin, $facts->assignedPermissions, $facts->roleNames, $facts->roleIds)
@@ -581,7 +618,7 @@ final class EffectivePermissionResolver
 
         // The same verdict as isSuperAdmin(), with the instance-level grant
         // added to roles without bringing in another organisation's roles (C30).
-        $isSuperAdmin = $this->isSuperAdmin($user);
+        $isSuperAdmin = $this->hasEffectiveSuperAdminAssignment($user);
         $directRoleIds = $this->pluckRoleIds($user);
         $directRoleNames = $this->pluckRoleNames($user);
         $groupRoleIds = $this->groupRoles->roleIdsFor($user);

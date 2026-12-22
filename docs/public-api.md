@@ -443,10 +443,14 @@ retires them. Source slot marks continue to block stale replays after grant
 pruning.
 
 - **`Gate::before` order**:
-  no user → abstain; a bound actor that is not the Gate user → abstain; an
+  no user → abstain; an inactive account → deny; a bound actor that is not the Gate user → abstain; an
   API actor → abstain; a Policy-backed ability → abstain;
   super-admin → grant; a vocabulary permission with **no arguments** that
-  the resolver grants → grant; otherwise abstain. It never returns `false`.
+  the resolver grants → grant; otherwise abstain.
+  Products supply their active-account query through `ActiveUsersContract`.
+  For accounts covered by that query, the resolver reads activity before using
+  cached roles or permissions. Other authenticatable types use their own
+  activity rules.
   `GateBefore` is the one registered callback; the externa compatibility
   switches were removed before 1.0, and a published config that still sets
   them to a non-default value stops the boot.
@@ -521,8 +525,10 @@ pruning.
   JSON scalars, dates in RFC 3339 UTC, and no other person's user id. Records
   that belong to the person are exported in full; records they only acted on
   for someone else (a principal they created, a membership they granted) are
-  references: public id, what they did, when. No store holds a secret. It
-  writes and logs nothing.
+  references: public id, what they did, when. The export excludes encrypted
+  step-up state. It contains short-lived verification material and internal
+  security counters. Full account erasure still removes it. Export writes
+  and logs nothing.
 - **User deletion** goes only through the product's erasure orchestrator,
   which calls `Erasure\AccessEraser`; `1.0.0` ships nothing deprecated.
 - **Boot fails closed** on a missing required binding, Spatie's
@@ -561,6 +567,7 @@ keep their names without a role suffix: see
 | `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
 | `access.step_up.enabled` | `false` | Register browser identity confirmation routes and state |
 | `access.step_up.guard` | `web` | First-party Laravel session guard for confirmation |
+| `access.step_up.oidc_mfa_acr` | empty | Exact issuer URLs mapped to non-empty lists of provider MFA assurance values |
 | `access.step_up.oidc_clock_skew` | `30` | Maximum provider exchange clock skew in seconds |
 | `access.passwords.policy` | `strong` | `PasswordPolicyEnum` value of the rule the package registers as `Password::defaults()`: `strong` (15), `medium` (12), `weak` (8, only with MFA enforced) |
 | `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
@@ -641,10 +648,12 @@ real (not dry-run) erasure commits.
 | Principals | `database/migrations/principals/2026_11_24_100000_create_principals_table.php` | `access.migrations.principals` |
 | Locks | `database/migrations/locks/2026_12_01_000000_create_access_locks_table.php` | `access.migrations.locks` |
 | Resource grants | `database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php` | `access.resource_grants.migrations` |
+| Step-up | `database/migrations/step-up/2026_12_13_000000_create_access_step_up_states_table.php` | `access.step_up.enabled` |
 
 The migration files freeze at the first RC or stable tag, whichever comes first.
 `access-migrations` publishes groups, principals and locks.
 `access-resource-migrations` publishes the optional resource grant set.
+Step-up loads its migration when enabled and has no publish tag.
 Both tags preserve migration basenames and timestamps. Apply the host's user
 and Spatie role schemas before the package migrations. Resource grants require
 the group and principal tables.
@@ -656,6 +665,9 @@ fixed. The optional set owns `resource_grants`, `resource_grant_terms`,
 `resource_grant_registry`. Products own the published Spatie tables. The
 resource grant migration adds or backfills `roles.public_id`. `Testing\AssertsRolesSchema`
 checks that public identifier and the product's role columns.
+The step-up module owns `access_step_up_states`. Its columns are
+`account_key` (the primary key), `payload` (encrypted state), and
+`expires_at` (the next expiration, if any).
 
 - **Dates.** Every date column in the package tables uses `dateTime`. Values are UTC.
 - **Soft-deleted groups free their keys:** `user_groups.deletion_key` is a

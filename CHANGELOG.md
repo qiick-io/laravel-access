@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Security: fixes GHSA-8x9w-22g5-6xwx
+
 ### Changed
 
 - The tag-push `signed-tag` job moved from `security-release.yml` into `.github/workflows/signed-tag.yml`, so a `v*` tag push reports one `signed-tag / verified` check. Release-time verification stays in `release-sbom.yml`.

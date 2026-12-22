@@ -122,7 +122,7 @@ final readonly class WriteResourceGroupAction
     {
         $connection = $group->getConnection();
         SuperAdminMutex::assertCommittedIsolation($connection);
-        $actor = $this->actors->current()->user;
+        $actor = $this->containment->roleWriter($this->actors->current(), $isProvisioning);
 
         $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt, $isProvisioning): void {
             SuperAdminMutex::acquire($connection);

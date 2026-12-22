@@ -7,7 +7,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
@@ -55,6 +57,38 @@ beforeEach(function (): void {
     app()->instance(GroupRoleSourceContract::class, $noGroups);
     app()->forgetInstance(EffectivePermissionResolver::class);
 });
+
+it('denies inactive accounts even after their role and permission facts have been cached', function (bool $isSuperAdmin): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+
+    $permission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
+    $role = Role::create(['name' => $isSuperAdmin ? 'super-admin' : 'reader', 'guard_name' => 'web']);
+    $role->givePermissionTo($permission);
+    $user = SpatieUser::query()->create();
+    $user->assignRole($role);
+    $resolver = app(EffectivePermissionResolver::class);
+    Gate::define('product-policy', static fn (): bool => true);
+
+    expect($resolver->roleNamesFor($user))->toBe([$role->name])
+        ->and($resolver->hasPermission($user, $permission->name))->toBeTrue()
+        ->and(Gate::forUser($user)->allows('product-policy'))->toBeTrue();
+
+    DB::table('users')->where('id', $user->getKey())->update(['is_active' => false]);
+
+    expect($resolver->roleNamesFor($user))->toBe([])
+        ->and($resolver->effectiveRoleIds($user))->toBe([])
+        ->and($resolver->permissionsFor($user))->toBe([])
+        ->and($resolver->hasPermission($user, $permission->name))->toBeFalse()
+        ->and($resolver->hasAssignedPermission($user, $permission->name))->toBeFalse()
+        ->and($resolver->isWithinOwnerCeiling($user, $permission->name))->toBeFalse()
+        ->and($resolver->isSuperAdmin($user))->toBeFalse()
+        ->and(Gate::forUser($user)->allows('product-policy'))->toBeFalse();
+})->with([false, true]);
 
 afterEach(function (): void {
     foreach ([

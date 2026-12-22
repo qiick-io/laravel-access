@@ -16,6 +16,19 @@ use Qiick\Access\Tests\Support\ArchiveConnectionUser;
 use Qiick\Access\Tests\Support\DefaultConnectionNameUser;
 use Qiick\Access\Tests\Support\SpatieUser;
 
+it('validates the step-up issuer assurance map at boot', function (mixed $map): void {
+    config()->set('access.step_up.oidc_mfa_acr', $map);
+
+    expect(fn () => app(AccessBootChecks::class)->assertConfigValues(app(ConfigRepository::class)))
+        ->toThrow(RuntimeException::class, 'access.step_up.oidc_mfa_acr');
+})->with([
+    'string' => ['https://issuer.example.test'],
+    'list' => [['urn:example:mfa']],
+    'non-URL key' => [['issuer' => ['urn:example:mfa']]],
+    'empty levels' => [['https://issuer.example.test' => []]],
+    'invalid level' => [['https://issuer.example.test' => ['']]],
+]);
+
 it('fails when register_permission_check_method is true', function (): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);

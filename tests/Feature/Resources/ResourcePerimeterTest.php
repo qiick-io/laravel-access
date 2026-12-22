@@ -257,9 +257,24 @@ function configurePerimeterRoleContext(?string $boundary, ?SpatieUser $actor = n
     app()->scoped(ResourceRoleWriteContextService::class);
     app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => $boundary]));
     app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
-        'current' => new ActorContextData(ActorKindEnum::WebSession, $actor),
+        'current' => new ActorContextData(ActorKindEnum::WebSession, $actor ?? SpatieUser::query()->findOrFail(1)),
     ]));
 }
+
+it('requires a bound human actor before ordinary role and membership writes', function (ActorKindEnum $kind): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $user = PerimeterRoleFixtureUser::query()->findOrFail(1);
+    $group = perimeterUserGroup();
+    app()->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+        'current' => new ActorContextData($kind, null),
+    ]));
+
+    expect(fn () => app(SyncResourceRolesAction::class)->execute($user, [], PERIMETER_ORGANISATION))
+        ->toThrow(LogicException::class, 'bound human actor')
+        ->and(fn () => app(WriteResourceGroupAction::class)->removeMember($group, $user))
+        ->toThrow(LogicException::class, 'bound human actor');
+})->with([ActorKindEnum::Unattended, ActorKindEnum::ApiKey]);
 
 function perimeterUserGroup(?string $boundary = PERIMETER_ORGANISATION, bool $isInstance = false): UserGroup
 {
@@ -1740,8 +1755,25 @@ it('keeps memoized constraints live through grant, actor, request and job change
 
     $this->app->forgetScopedInstances();
     expect(app(PerimeterEvaluatorService::class))->not->toBe($evaluator)
-        ->and(app(ResourceEpochService::class))->not->toBe($epochs);
+        ->and(app(ResourceEpochService::class))->toBe($epochs);
 });
+
+it('reuses one database freshness session throughout a long-lived worker', function (): void {
+    (new ResourceAccessServiceProvider($this->app))->register();
+    $database = DB::connection();
+    $countSessions = static fn (): int => (int) $database->scalar(match ($database->getDriverName()) {
+        'pgsql' => 'select count(*) from pg_stat_activity where datname = current_database()',
+        default => 'select count(*) from information_schema.processlist where db = database()',
+    });
+    $initialSessions = $countSessions();
+
+    for ($scope = 0; $scope < 6; $scope++) {
+        $this->app->forgetScopedInstances();
+        $database->transaction(static fn () => app(ResourceEpochService::class)
+            ->assertCurrent($database, static fn (): array => []));
+        expect($countSessions())->toBe($initialSessions + 1);
+    }
+})->skip(fn () => DB::connection()->getDriverName() === 'sqlite', 'Server database sessions only');
 
 it('treats a tagged empty allowlist and an incomplete term projection as denial', function (): void {
     createPerimeterGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => []]]);
@@ -3197,6 +3229,7 @@ it('exports and anonymizes attribution without exposing another subject or cross
     $siblingGroup = perimeterUserGroup(PERIMETER_SIBLING);
     $subject = app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
         'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 3, 'sourceRevision' => 1,
+        'metadata' => ['purpose' => 'review'],
     ]), isProvisioning: true);
     $grantForGroup = static fn (UserGroup $group): ?string => app(WriteResourceGrantAction::class)->create(proposedPerimeterGrant([
         'subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id, 'organisationId' => $group->organisation_id,
@@ -3209,6 +3242,9 @@ it('exports and anonymizes attribution without exposing another subject or cross
     DB::table('users')->insert(['id' => 2, 'name' => 'Other grantor']);
     $timezoneLessUtc = '2026-03-04 10:11:12';
     DB::table('resource_grants')->whereIn('public_id', [$created, $both, $sibling, $subject])->update(['created_by' => 1, 'created_at' => $timezoneLessUtc]);
+    DB::table('resource_grants')->where('public_id', $subject)->update([
+        'updated_at' => $timezoneLessUtc, 'revoked_at' => $timezoneLessUtc, 'revocation_reason' => 'review-complete',
+    ]);
     DB::table('resource_grants')->whereIn('public_id', [$revoked, $both])->update(['revoked_by' => 1, 'revoked_at' => $timezoneLessUtc]);
     DB::table('resource_grants')->where('public_id', $created)->update(['revoked_by' => 2, 'revoked_at' => $timezoneLessUtc]);
     DB::table('resource_grants')->whereIn('public_id', [$revoked, $unrelated])->update(['created_by' => 2]);
@@ -3219,11 +3255,15 @@ it('exports and anonymizes attribution without exposing another subject or cross
         ->and(array_column($specific, 'public_id'))->not->toContain($sibling)
         ->and($specific)->toHaveCount(5);
     $subjectRow = collect($specific)->firstWhere('public_id', $subject);
+    expect(json_decode($subjectRow['metadata'], true, flags: JSON_THROW_ON_ERROR))->toBe(['purpose' => 'review']);
     expect($subjectRow)->toBe([
         'relation' => 'subject', 'public_id' => $subject, 'organisation_id' => PERIMETER_ORGANISATION,
         'resource_type' => 'fixture.item', 'action_kind' => 'single', 'action_key' => 'read', 'action_version' => 1,
         'scope_kind' => 'boundary', 'scope_public_id' => null, 'effect' => 'allow', 'schema_version' => 1,
-        'constraints' => '{}', 'starts_at' => null, 'expires_at' => null, 'created_at' => '2026-03-04T10:11:12Z', 'revoked_at' => null,
+        'constraints' => '{}', 'metadata' => $subjectRow['metadata'],
+        'source' => 'fixture.import', 'source_public_id' => PERIMETER_PRODUCT, 'source_slot' => 3, 'source_revision' => 1,
+        'starts_at' => null, 'expires_at' => null, 'created_at' => '2026-03-04T10:11:12Z',
+        'updated_at' => '2026-03-04T10:11:12Z', 'revoked_at' => '2026-03-04T10:11:12Z', 'revocation_reason' => 'review-complete',
     ]);
     expect(collect($specific)->where('relation', 'created')->values()->all())->toEqualCanonicalizing([
         ['public_id' => $created, 'created_at' => '2026-03-04T10:11:12Z', 'relation' => 'created'],

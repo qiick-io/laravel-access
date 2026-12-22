@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Product query of users that count as "active" for super-admin governance.
+ * Product query of users that count as "active" for authorization and super-admin governance.
  *
  * Products differ (`is_active`, soft deletes); the package never hard-codes those.
  *

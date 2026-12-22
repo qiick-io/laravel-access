@@ -27,7 +27,7 @@ final class CommonPasswordRule implements ValidationRule
     /**
      * @param  Closure(string, ?string=): PotentiallyTranslatedString  $fail
      */
-    public function validate(string $attribute, mixed $value, Closure $fail): void
+    public function validate(string $attribute, #[\SensitiveParameter] mixed $value, Closure $fail): void
     {
         if (is_string($value) && isset($this->blocklist()[mb_strtolower($value, 'UTF-8')])) {
             $fail('access::passwords.common')->translate();
