@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
 use LogicException;
+use Qiick\Access\EffectivePermissionResolver;
 
 /**
  * Group membership and role relationships stay readable. Their pivot
@@ -89,7 +90,11 @@ final class UserGroupAssignmentRelation extends BelongsToMany
     {
         $this->assertWriteIsHeld();
 
-        return parent::detach($ids, $touch);
+        try {
+            return parent::detach($ids, $touch);
+        } finally {
+            EffectivePermissionResolver::flushIfResolved();
+        }
     }
 
     /**
@@ -138,9 +143,14 @@ final class UserGroupAssignmentRelation extends BelongsToMany
      */
     private function withRoleBoundaryWrite(Closure $write): mixed
     {
-        return GroupRoleBoundaryService::appliesTo($this->table)
-            ? $this->getParent()->getConnection()->transaction($write)
-            : $write();
+        try {
+            return GroupRoleBoundaryService::appliesTo($this->table)
+                ? $this->getParent()->getConnection()->transaction($write)
+                : $write();
+        } finally {
+            // Bulk pivot paths emit no Eloquent events.
+            EffectivePermissionResolver::flushIfResolved();
+        }
     }
 
     /**

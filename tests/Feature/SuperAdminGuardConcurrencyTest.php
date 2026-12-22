@@ -212,6 +212,13 @@ function countGuardRaceSuperAdmins(): int
     return (int) GuardRaceRole::query()->where('name', 'super-admin')->count();
 }
 
+it('resolves super-admins without reading Spatie team state when no grants were preloaded', function (): void {
+    createGuardRaceSchema();
+    seedTwoSuperAdmins();
+
+    expect(countEffectiveGuardRaceSuperAdmins())->toBe(2);
+});
+
 /**
  * Two concurrent demotions of different super-admins must not both commit
  * when that would leave zero. Requires real row locks (MySQL / PostgreSQL).

@@ -315,20 +315,34 @@ generated connection key, the unique index and the `granted_by` foreign key.
 `AssertsGroupTablesSchema` checks the resulting shape. `access:check`
 requires `granted_by` because erasure writes it.
 
-The resolver caches each decision for the request or job (C29). It is
-cleared between requests and jobs, by `TeamContextContract::switchTo()`, by fresh
-checks, and for one user by Spatie's role and permission attach and detach
-events on that user. After the product writes `user_group_user` or
-`user_group_role`, soft-deletes or restores a group, or changes a role's
-permissions (`Role::givePermissionTo()` fires no event on a user), it calls
-`app(EffectivePermissionResolver::class)->forget($user)` for every member it
-changed, or `flush()` for a group- or role-wide change, before it checks
-permissions again in the same request or job. Use a fresh check to observe
-a membership start or expiry during a long-running job.
+The resolver caches decisions for the request or job (C29). The package
+clears these decisions on scope changes, team switches, rollbacks, Spatie
+grant events, package group writes, and erasure. After direct SQL, bulk Eloquent
+updates or custom grant store writes, call `forget($user)` for each affected
+member or `flush()` for a group- or role-wide change. Use a fresh check to
+observe membership starts and expiries during long-running jobs.
 
 Under Octane the Gate, the Spatie event
 clears and `switchTo()` use the container of the current request, so they
 reach the resolver the request reads (#69).
+
+### Batch permission reads
+
+Load the candidate users and select their team before warming the scoped
+resolver. Run the existing policies for every candidate.
+
+```php
+$resolver = app(EffectivePermissionResolver::class);
+$resolver->preload($candidates);
+$eligible = $candidates->filter(fn (User $candidate): bool => $this->canBeAssigned($candidate, $project));
+```
+
+Batching applies to persisted Eloquent users with integer keys, native Spatie
+grant relations and integer role keys, using the package's Eloquent group
+source. Other models and group sources use their ordinary resolver path.
+Preloaded facts are discarded at the subject's next membership start or
+expiry. If a list spans multiple teams, group the checks by team and preload
+after each switch. API credential checks continue to use fresh owner permissions.
 
 Group memberships are read from the default database connection. They
 count only for a user that is exactly the group member model

@@ -271,12 +271,15 @@ it('evicts the resolver verdicts on commit even when the caller still holds a lo
 
     try {
         $eraser->erase($userId, $userPublicId, AccessEraser::DELETE);
-        expect($resolver->isSuperAdmin($user))->toBeTrue();
+        expect($resolver->isSuperAdmin($user))->toBeFalse()
+            ->and($resolver->permissionsFor($user))->toBe([]);
     } finally {
         DB::rollBack();
     }
 
-    expect($resolver->isSuperAdmin($user))->toBeTrue();
+    expect($resolver->isSuperAdmin($user))->toBeTrue()
+        ->and($resolver->permissionsFor($user))->toContain('can-show-users')
+        ->and($resolver->isSuperAdmin($otherUser))->toBeTrue();
 
     $preview = $eraser->erase($userId, $userPublicId, AccessEraser::DELETE, dryRun: true);
     expect($preview->stores['cache:resolver']['deleted'])->toBe(2)
@@ -307,6 +310,35 @@ it('can commit the fleet erasure and the product user deletion together', functi
     });
 
     expect($hasDispatched)->toBeTrue();
+});
+
+it('discards preloaded facts for the erased subject while leaving another subject warm', function (): void {
+    config()->set('permission.teams', false);
+    app(PermissionRegistrar::class)->teams = false;
+    $permissionId = DB::table('permissions')->insertGetId(['name' => 'can-show-users', 'guard_name' => 'web']);
+    $user = SpatieUser::query()->create();
+    $other = SpatieUser::query()->create();
+
+    foreach ([$user, $other] as $subject) {
+        DB::table('model_has_permissions')->insert([
+            'model_type' => $subject->getMorphClass(),
+            'model_id' => $subject->id,
+            'permission_id' => $permissionId,
+            'organisation_id' => (string) Str::uuid(),
+        ]);
+    }
+
+    $resolver = app(EffectivePermissionResolver::class);
+    $resolver->preload([$user, $other]);
+    expect($resolver->permissionsFor($user))->toBe(['can-show-users'])
+        ->and($resolver->cachedVerdictCount($user))->toBe(1);
+
+    $report = app(AccessEraser::class)->erase((string) $user->id, (string) Str::uuid(), AccessEraser::DELETE);
+    expect($report->stores['cache:resolver']['deleted'])->toBe(1)
+        ->and($resolver->cachedVerdictCount($user))->toBe(0)
+        ->and($resolver->cachedVerdictCount($other))->toBe(1)
+        ->and($resolver->permissionsFor($user))->toBe([])
+        ->and($resolver->permissionsFor($other))->toBe(['can-show-users']);
 });
 
 it('scrubs a snapshotted principal and a separate creator reference', function (): void {
