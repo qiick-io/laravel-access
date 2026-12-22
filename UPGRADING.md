@@ -8,7 +8,14 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Security update for GHSA-8x9w-22g5-6xwx
+## From 1.0.0-rc.6 to 1.0.0-rc.7
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.7
+```
+
+This update includes the fix for GHSA-8x9w-22g5-6xwx and uses the existing
+schema.
 
 1. Bind `ActiveUsersContract` to an Eloquent query that selects the accounts
    eligible for authorization. Products without the binding must still apply
@@ -30,7 +37,7 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
    the application can find existing step-up state and recognize live TOTP
    replay claims. Restart workers with the same key configuration.
 4. Clear and rebuild the configuration cache as part of deployment, then run
-   `php artisan access:check`. The update uses the published schema.
+   `php artisan access:check`.
 
 ## From 1.0.0-rc.5 to 1.0.0-rc.6
 
