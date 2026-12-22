@@ -253,7 +253,7 @@ final class EffectivePermissionResolver
 
     private function preloadedFacts(Authenticatable $user): ?PreloadedPermissionFactsData
     {
-        if ($this->isLockingReads || ! $user instanceof Model) {
+        if ($this->preloaded === [] || $this->isLockingReads || ! $user instanceof Model) {
             return null;
         }
 

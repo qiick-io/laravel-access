@@ -465,6 +465,7 @@ it('skips unsupported subjects and group sources during preload', function (): v
 
         $resolver->preload([$noModel, $user]);
         expect($resolver->cachedVerdictCount($user))->toBe(1)
+            ->and($resolver->isSuperAdmin($noModel))->toBeFalse()
             ->and(array_filter(
                 array_column(DB::getQueryLog(), 'query'),
                 static fn (string $query): bool => str_contains($query, 'role_has_permissions'),
