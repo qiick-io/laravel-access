@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `.github/workflows/signed-tag.yml` now calls the shared signed-tag check on `v*` tags.
+
 ## [1.0.0-rc.6] - 2026-12-22
 
 ### Upgrade notes
