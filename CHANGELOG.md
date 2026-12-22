@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-22
+
+### Upgrade notes
+
+- Call `EffectivePermissionResolver::preload($users)` before a list of
+  existing policy or resolver checks. Those existing calls are unchanged.
+  No schema migration is required. See
+  [UPGRADING](UPGRADING.md#from-100-rc5-to-100-rc6).
+
 ### Added
 
 - Preload effective permission facts for a batch of users in the active team
@@ -740,7 +749,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.5...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.6...HEAD
+[1.0.0-rc.6]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.2...v1.0.0-rc.3
