@@ -318,8 +318,13 @@ operation names are `create`, `provision-create`, `revoke`, `activate-registry`,
 `group-membership`, `group-member-removal`, `group-role-sync`, `group-restore`,
 `group-delete`, `group-force-delete` and `principal-activation`. The provisioning variants
 `provision-role-sync`, `provision-group-membership`, `provision-group-role-sync`,
-`provision-group-restore` and `provision-principal-activation` identify
-explicit server-side provisioning.
+`provision-group-restore`, `provision-group-member-removal`, `provision-group-delete`,
+`provision-group-force-delete` and `provision-principal-activation` identify
+explicit server-side provisioning. For organisation groups, a system job or
+an API actor with a verified credential UUID can use the removal variants
+when product governance authorizes the operation. These actors have no
+super-admin management authority. Instance-group writes require a current
+human super-admin.
 `assertDelegable()` runs for ordinary grant creation after the package
 containment check. Authorization may run even for a replay or no-op.
 
@@ -448,9 +453,11 @@ pruning.
   super-admin → grant; a vocabulary permission with **no arguments** that
   the resolver grants → grant; otherwise abstain.
   Products supply their active-account query through `ActiveUsersContract`.
-  For accounts covered by that query, the resolver reads activity before using
-  cached roles or permissions. Other authenticatable types use their own
-  activity rules.
+  The scoped resolver loads activity before granting roles or permissions and
+  includes it in batch preload. Activity is cached for the request or job and
+  invalidated on model saves and deletes. Call `forget($user)` after a raw
+  activity update in the same scope. Use fresh owner-ceiling checks for API
+  credentials. Other authenticatable types use their own activity rules.
   `GateBefore` is the one registered callback; the externa compatibility
   switches were removed before 1.0, and a published config that still sets
   them to a non-default value stops the boot.

@@ -161,6 +161,34 @@ final class ExclusiveSuperAdmin
      */
     public function write(Model|array $users, Closure $write, ?Authenticatable $actor = null): mixed
     {
+        return $this->writeWithAuthority($users, $write, $actor, canTrustUnattendedWrite: true);
+    }
+
+    /**
+     * An authorised removal by a non-human actor has no super-admin authority.
+     *
+     * @internal
+     *
+     * @template TResult
+     *
+     * @param  (Model&Authenticatable)|list<Model&Authenticatable>  $users
+     * @param  Closure(): TResult  $write
+     * @return TResult
+     */
+    public function writeWithoutSuperAdminAuthority(Model|array $users, Closure $write): mixed
+    {
+        return $this->writeWithAuthority($users, $write, null, canTrustUnattendedWrite: false);
+    }
+
+    /**
+     * @template TResult
+     *
+     * @param  (Model&Authenticatable)|list<Model&Authenticatable>  $users
+     * @param  Closure(): TResult  $write
+     * @return TResult
+     */
+    private function writeWithAuthority(Model|array $users, Closure $write, ?Authenticatable $actor, bool $canTrustUnattendedWrite): mixed
+    {
         $users = Arr::wrap($users);
         // A stable lock order, so two writes over the same users cannot deadlock.
         usort($users, fn (Model $first, Model $second): int => $first->getKey() <=> $second->getKey());
@@ -168,7 +196,7 @@ final class ExclusiveSuperAdmin
         SuperAdminMutex::assertCommittedIsolation($connection);
 
         try {
-            return $connection->transaction(function () use ($connection, $users, $write, $actor): mixed {
+            return $connection->transaction(function () use ($connection, $users, $write, $actor, $canTrustUnattendedWrite): mixed {
                 // The mutex of every super-admin write first, then every user
                 // lock: on InnoDB the first plain read fixes the snapshot.
                 SuperAdminMutex::acquire($connection);
@@ -181,7 +209,7 @@ final class ExclusiveSuperAdmin
 
                 // The actor's authority as it stands before the write: a write
                 // never grants the authority that allows it.
-                $actorMayManage = $actor === null || $this->mayManageSuperAdmins($actor);
+                $actorMayManage = $actor === null ? $canTrustUnattendedWrite : $this->mayManageSuperAdmins($actor);
                 $wasEffective = [];
 
                 foreach ($users as $index => $user) {

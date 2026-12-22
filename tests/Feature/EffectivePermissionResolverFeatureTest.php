@@ -63,13 +63,15 @@ it('denies inactive accounts even after their role and permission facts have bee
         $table->boolean('is_active')->default(true);
     });
     $activeUsers = Mockery::mock(ActiveUsersContract::class);
-    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()
+        ->where('is_active', true)->orWhere('email', 'active-exception@example.test'));
     app()->instance(ActiveUsersContract::class, $activeUsers);
 
     $permission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
     $role = Role::create(['name' => $isSuperAdmin ? 'super-admin' : 'reader', 'guard_name' => 'web']);
     $role->givePermissionTo($permission);
     $user = SpatieUser::query()->create();
+    SpatieUser::query()->create();
     $user->assignRole($role);
     $resolver = app(EffectivePermissionResolver::class);
     Gate::define('product-policy', static fn (): bool => true);
@@ -78,7 +80,7 @@ it('denies inactive accounts even after their role and permission facts have bee
         ->and($resolver->hasPermission($user, $permission->name))->toBeTrue()
         ->and(Gate::forUser($user)->allows('product-policy'))->toBeTrue();
 
-    DB::table('users')->where('id', $user->getKey())->update(['is_active' => false]);
+    $user->update(['is_active' => false]);
 
     expect($resolver->roleNamesFor($user))->toBe([])
         ->and($resolver->effectiveRoleIds($user))->toBe([])
@@ -89,6 +91,35 @@ it('denies inactive accounts even after their role and permission facts have bee
         ->and($resolver->isSuperAdmin($user))->toBeFalse()
         ->and(Gate::forUser($user)->allows('product-policy'))->toBeFalse();
 })->with([false, true]);
+
+it('reuses activity decisions for warm Gate checks and refreshes them on the next request', function (): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+
+    $permission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
+    $user = SpatieUser::query()->create();
+    $user->givePermissionTo($permission);
+    $gate = Gate::forUser($user);
+    expect($gate->allows($permission->name))->toBeTrue();
+
+    DB::enableQueryLog();
+
+    try {
+        DB::flushQueryLog();
+        expect($gate->allows($permission->name))->toBeTrue()
+            ->and(DB::getQueryLog())->toBe([]);
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    DB::table('users')->where('id', $user->getKey())->update(['is_active' => false]);
+    app()->forgetScopedInstances();
+    expect($gate->allows($permission->name))->toBeFalse();
+});
 
 afterEach(function (): void {
     foreach ([

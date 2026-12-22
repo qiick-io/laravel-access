@@ -276,6 +276,58 @@ it('requires a bound human actor before ordinary role and membership writes', fu
         ->toThrow(LogicException::class, 'bound human actor');
 })->with([ActorKindEnum::Unattended, ActorKindEnum::ApiKey]);
 
+it('requires verified API context and product approval for provisioned group removal', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    app()->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $governance = Mockery::mock(ResourceGrantGovernanceContract::class);
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-delete')
+        ->andThrow(new LogicException('Removal is outside credential scope.'));
+    app()->instance(ResourceGrantGovernanceContract::class, $governance);
+
+    foreach ([null, (string) Str::uuid()] as $credentialUuid) {
+        app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+            'current' => new ActorContextData(ActorKindEnum::ApiKey, null, $credentialUuid),
+        ]));
+        expect(fn () => app(WriteResourceGroupAction::class)->delete($group, isProvisioning: true))
+            ->toThrow(LogicException::class, $credentialUuid === null ? 'verified credential' : 'outside credential scope');
+    }
+
+    expect(UserGroup::query()->whereKey($group->getKey())->exists())->toBeTrue();
+});
+
+it('permits authorised provisioned group removals for system and verified API actors', function (ActorKindEnum $kind): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $user = SpatieUser::query()->findOrFail(1);
+    $group = perimeterUserGroup();
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once();
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $action->addMember($group, $user, isProvisioning: true);
+
+    app()->instance(ActorResolverContract::class, Mockery::mock(ActorResolverContract::class, [
+        'current' => new ActorContextData($kind, null, $kind === ActorKindEnum::ApiKey ? (string) Str::uuid() : null),
+    ]));
+    $action = app(WriteResourceGroupAction::class);
+    $governance = Mockery::mock(ResourceGrantGovernanceContract::class);
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-member-removal')->andReturnNull();
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-delete')->andReturnNull();
+    $governance->shouldReceive('authorize')->once()->with(PERIMETER_ORGANISATION, 'provision-group-force-delete')->andReturnNull();
+    $governance->shouldReceive('record')->times(3);
+    app()->instance(ResourceGrantGovernanceContract::class, $governance);
+    $action = app(WriteResourceGroupAction::class);
+
+    $action->removeMember($group, $user, isProvisioning: true);
+    expect($group->members()->exists())->toBeFalse();
+
+    $action->delete($group, isProvisioning: true);
+    expect($group->fresh()?->trashed())->toBeTrue();
+
+    $action->forceDelete($group, isProvisioning: true);
+    expect(UserGroup::withTrashed()->whereKey($group->getKey())->exists())->toBeFalse();
+})->with([ActorKindEnum::Unattended, ActorKindEnum::ApiKey]);
+
 function perimeterUserGroup(?string $boundary = PERIMETER_ORGANISATION, bool $isInstance = false): UserGroup
 {
     $group = new UserGroup(['name' => (string) Str::uuid7(), 'metadata' => ['managed' => true]]);

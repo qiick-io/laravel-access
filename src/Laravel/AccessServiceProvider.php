@@ -16,11 +16,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Hashing\HashManager;
-use Illuminate\Queue\Events\JobAttempted;
-use Illuminate\Queue\Events\JobExceptionOccurred;
-use Illuminate\Queue\Events\JobFailed;
-use Illuminate\Queue\Events\JobProcessed;
-use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -57,7 +52,6 @@ use Spatie\Permission\Events\PermissionDetachedEvent;
 use Spatie\Permission\Events\RoleAttachedEvent;
 use Spatie\Permission\Events\RoleDetachedEvent;
 use Spatie\Permission\PermissionRegistrar;
-use WeakMap;
 
 /**
  * Registers the package in a Laravel app. Auto-discovered through
@@ -398,54 +392,10 @@ final class AccessServiceProvider extends ServiceProvider
             return Container::getInstance()->make(ActorPayloadStamper::class)->stamp();
         });
 
-        $events = $this->app->make('events');
-        $stamper = fn (): ActorPayloadStamper => Container::getInstance()->make(ActorPayloadStamper::class);
-        $teamBoundary = fn (): SpatieTeamQueueBoundary => Container::getInstance()->make(SpatieTeamQueueBoundary::class);
-        $frames = new WeakMap;
-
-        $events->listen(JobProcessing::class, function (JobProcessing $event) use ($stamper, $teamBoundary, $frames): void {
-            $this->flushResolver();
-            $teamBoundary()->begin($event->connectionName);
-            $stamper()->beginJob($event->job->payload(), $event->connectionName);
-            $frames[$event->job] = true;
-        });
-
-        $endJob = function (JobAttempted|JobProcessed|JobFailed|JobExceptionOccurred $event) use ($stamper, $teamBoundary, $frames): void {
-            if (! isset($frames[$event->job])) {
-                return;
-            }
-
-            unset($frames[$event->job]);
-            $stamper()->endJob($event->connectionName);
-            $teamBoundary()->end($event->connectionName);
-            $this->flushResolver();
-        };
-
-        $events->listen(JobAttempted::class, $endJob);
-
-        // Early Laravel 12 SyncQueue has no finally event. An uncaught exception
-        // precedes its failed callback, while manual fail() can run inside handle().
-        if (! (new ReflectionClass(SyncQueue::class))->hasMethod('raiseJobAttemptedEvent')) {
-            $events->listen(JobProcessed::class, function (JobProcessed $event) use ($endJob): void {
-                if (! QueueConnectionSettings::isAsync($event->connectionName)) {
-                    $endJob($event);
-                }
-            });
-            $events->listen(JobExceptionOccurred::class, function (JobExceptionOccurred $event) use ($frames, $endJob): void {
-                if (! QueueConnectionSettings::isAsync($event->connectionName) && isset($frames[$event->job])) {
-                    if ($event->job->isDeleted()) {
-                        $endJob($event);
-                    } else {
-                        $frames[$event->job] = false;
-                    }
-                }
-            });
-            $events->listen(JobFailed::class, function (JobFailed $event) use ($frames, $endJob): void {
-                if (($frames[$event->job] ?? true) === false) {
-                    $endJob($event);
-                }
-            });
-        }
+        (new QueueActorBoundaryService)->listen(
+            $this->app->make('events'),
+            (new ReflectionClass(SyncQueue::class))->hasMethod('raiseJobAttemptedEvent'),
+        );
     }
 
     private function registerPermissionEventClears(): void
@@ -464,6 +414,14 @@ final class AccessServiceProvider extends ServiceProvider
         Event::listen(RoleDetachedEvent::class, $forget);
         Event::listen(PermissionAttachedEvent::class, $forget);
         Event::listen(PermissionDetachedEvent::class, $forget);
+        Event::listen(['eloquent.saved: *', 'eloquent.deleted: *'], static function (string $event, array $payload): void {
+            $model = $payload[0] ?? null;
+            $container = Container::getInstance();
+
+            if ($model instanceof Model && $model instanceof Authenticatable && $container->resolved(EffectivePermissionResolver::class)) {
+                $container->make(EffectivePermissionResolver::class)->forget($model);
+            }
+        });
         $this->app->booted(function (): void {
             $config = $this->app->make(ConfigRepository::class);
 

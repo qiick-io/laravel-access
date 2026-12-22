@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 use LogicException;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
@@ -67,11 +68,11 @@ final readonly class WriteResourceGroupAction
     }
 
     /** @api */
-    public function removeMember(UserGroup $group, Model&Authenticatable $member): void
+    public function removeMember(UserGroup $group, Model&Authenticatable $member, bool $isProvisioning = false): void
     {
         $this->change($group, 'group-member-removal', $member, [], static function (UserGroup $storedGroup) use ($member): void {
             $storedGroup->members()->detach($member->getKey());
-        });
+        }, isProvisioning: $isProvisioning);
     }
 
     /** @param list<int> $roleIds
@@ -93,14 +94,14 @@ final readonly class WriteResourceGroupAction
     }
 
     /** @api */
-    public function delete(UserGroup $group): void
+    public function delete(UserGroup $group, bool $isProvisioning = false): void
     {
         $this->change($group, 'group-delete', null, [], static function (UserGroup $storedGroup): void {
             $storedGroup->delete();
-        });
+        }, isProvisioning: $isProvisioning);
     }
 
-    public function forceDelete(UserGroup $group): void
+    public function forceDelete(UserGroup $group, bool $isProvisioning = false): void
     {
         $this->change($group, 'group-force-delete', null, [], function (UserGroup $storedGroup): void {
             $database = $storedGroup->getConnection();
@@ -112,7 +113,7 @@ final readonly class WriteResourceGroupAction
                 }
             });
             $storedGroup->forceDelete();
-        });
+        }, isProvisioning: $isProvisioning);
     }
 
     /** @param list<int> $roleIds
@@ -122,9 +123,20 @@ final readonly class WriteResourceGroupAction
     {
         $connection = $group->getConnection();
         SuperAdminMutex::assertCommittedIsolation($connection);
-        $actor = $this->containment->roleWriter($this->actors->current(), $isProvisioning);
+        $isEnrolment = ! in_array($operation, ['group-delete', 'group-force-delete', 'group-member-removal'], true);
+        $context = $this->actors->current();
 
-        $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt, $isProvisioning): void {
+        if (! $isEnrolment && $isProvisioning && $context->isApiActor()) {
+            if ($context->credentialUuid === null || ! Str::isUuid($context->credentialUuid)) {
+                throw new LogicException('An API group removal requires a verified credential.');
+            }
+
+            $actor = null;
+        } else {
+            $actor = $this->containment->roleWriter($context, $isProvisioning);
+        }
+
+        $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt, $isProvisioning, $isEnrolment): void {
             SuperAdminMutex::acquire($connection);
             $storedGroup = $group->newQuery()->withTrashed()->whereKey($group->getKey())->lockForUpdate()->firstOrFail();
 
@@ -132,8 +144,7 @@ final readonly class WriteResourceGroupAction
                 throw new LogicException('Resource group change is outside the authorized boundary.');
             }
 
-            $isEnrolment = ! in_array($operation, ['group-delete', 'group-force-delete', 'group-member-removal'], true);
-            $grantor = $isEnrolment
+            $grantor = $isEnrolment || $isProvisioning
                 ? $this->containment->authorize($storedGroup->organisation_id, $operation, $isProvisioning)
                 : $this->governance->authorize($storedGroup->organisation_id, $operation);
             $members = [];
@@ -181,9 +192,11 @@ final readonly class WriteResourceGroupAction
 
                 $this->governance->record($connection, $operation, $before, $after);
             };
-            $applyWithExclusivity = function () use ($members, $applyAndAudit, $actor): void {
+            $applyWithExclusivity = function () use ($members, $applyAndAudit, $actor, $isEnrolment): void {
                 if ($members === []) {
                     $applyAndAudit();
+                } elseif (! $isEnrolment && $actor === null) {
+                    $this->exclusive->writeWithoutSuperAdminAuthority($members, $applyAndAudit);
                 } else {
                     $this->exclusive->write($members, $applyAndAudit, $actor);
                 }
