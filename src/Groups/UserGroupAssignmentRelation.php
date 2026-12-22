@@ -93,7 +93,7 @@ final class UserGroupAssignmentRelation extends BelongsToMany
         try {
             return parent::detach($ids, $touch);
         } finally {
-            $this->flushPermissionFacts();
+            EffectivePermissionResolver::flushIfResolved();
         }
     }
 
@@ -148,15 +148,8 @@ final class UserGroupAssignmentRelation extends BelongsToMany
                 ? $this->getParent()->getConnection()->transaction($write)
                 : $write();
         } finally {
-            $this->flushPermissionFacts();
-        }
-    }
-
-    /** Bulk pivot paths emit no Eloquent events. */
-    private function flushPermissionFacts(): void
-    {
-        if (app()->resolved(EffectivePermissionResolver::class)) {
-            app(EffectivePermissionResolver::class)->flush();
+            // Bulk pivot paths emit no Eloquent events.
+            EffectivePermissionResolver::flushIfResolved();
         }
     }
 

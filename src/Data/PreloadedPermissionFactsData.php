@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Data;
 
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
+
 /** Request-local facts for one subject in the team where they were loaded.
  *
  * @internal
@@ -21,12 +24,12 @@ final readonly class PreloadedPermissionFactsData
         public array $roleIds,
         public bool $hasSuperAdminRole,
         public bool $hasOtherRoles,
-        public string $loadedAt,
-        public ?string $changesAt,
+        public CarbonImmutable $loadedAt,
+        public ?CarbonImmutable $changesAt,
     ) {}
 
     /** A membership can start or expire while the caller walks the list. */
-    public function isCurrentAt(string $instant): bool
+    public function isCurrentAt(DateTimeInterface $instant): bool
     {
         return $instant >= $this->loadedAt && ($this->changesAt === null || $instant < $this->changesAt);
     }

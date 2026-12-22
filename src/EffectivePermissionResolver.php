@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access;
 
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -50,7 +51,7 @@ final class EffectivePermissionResolver
     private array $preloaded = [];
 
     /** Discard an in-flight batch if a model event invalidates its reads. */
-    private int $invalidationVersion = 0;
+    private ?object $invalidationMarker = null;
 
     /**
      * Keyed by principal type, then identifier, then exact class, then team.
@@ -121,11 +122,15 @@ final class EffectivePermissionResolver
         $nativeGrantMethods = [];
 
         foreach ($users as $user) {
-            $identifier = $this->identifierKey($user);
-            $key = $user instanceof Model ? $user->getKey() : null;
+            if (! $user instanceof Model || ! $user->exists) {
+                continue;
+            }
 
-            if ($user instanceof Model && $user->exists && is_int($key)
-                && (string) $key === $identifier && ($nativeGrantMethods[$user::class] ??= $this->hasNativeGrantMethods($user))) {
+            $identifier = $this->identifierKey($user);
+            $key = $user->getKey();
+
+            if (is_int($key) && (string) $key === $identifier
+                && ($nativeGrantMethods[$user::class] ??= $this->hasNativeGrantMethods($user))) {
                 // Eloquent eager loads from the first parent's relation. Never
                 // mix different model, table, connection or morph boundaries.
                 $boundary = json_encode([$this->principalType($user), $user::class, $user->getTable()], JSON_THROW_ON_ERROR);
@@ -160,12 +165,12 @@ final class EffectivePermissionResolver
     /** @param array<int|string, Model&Authenticatable> $users */
     private function preloadChunk(EloquentGroupRoleSource $source, array $users): void
     {
-        $version = $this->invalidationVersion;
-        $instant = now('UTC')->format('Y-m-d H:i:s');
-        $groupIds = $source->batchRoleIds(array_values($users), $instant);
-        $currentNames = $this->roleNamesForIds(array_values(array_unique(array_merge(...$groupIds['current']))));
-        $instanceNames = $this->roleNamesForIds(array_values(array_unique(array_merge(...$groupIds['instance']))), isGlobalOnly: true);
-        $allNames = $this->roleNamesForIds(array_values(array_unique(array_merge(...$groupIds['all']))), shouldSearchAllTeams: true);
+        $marker = $this->invalidationMarker;
+        $instant = now('UTC')->toImmutable()->startOfSecond();
+        $groupIds = $source->batchRoleIds($users, $instant->toDateTimeString());
+        $currentNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['current'])));
+        $instanceNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['instance'])), isGlobalOnly: true);
+        $allNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['all'])), shouldSearchAllTeams: true);
         $groupPermissions = $this->preloadGroupPermissionNames($currentNames);
 
         // Use detached copies so a preload never trusts or publishes relations
@@ -175,7 +180,7 @@ final class EffectivePermissionResolver
         $everyTeamSubjects = $this->loadRolesInEveryTeam($subjects);
         $superAdminRoleName = $this->roleCatalog->superAdminRoleName();
 
-        if ($version !== $this->invalidationVersion) {
+        if ($marker !== $this->invalidationMarker) {
             return;
         }
 
@@ -189,7 +194,7 @@ final class EffectivePermissionResolver
             $effectiveGroupNames = array_intersect_key($currentNames, array_flip($effectiveGroupIds));
             $instanceGroupNames = array_intersect_key($instanceNames, array_flip($groupIds['instance'][$identifier] ?? []));
             $allGroupNames = array_intersect_key($allNames, array_flip($groupIds['all'][$identifier] ?? []));
-            $allRoleNames = $this->stringsOnly([...$directRoles->pluck('name')->all(), ...array_values($allGroupNames)]);
+            $allRoleNames = $this->stringsOnly([...$directRoles->pluck('name')->all(), ...$allGroupNames]);
             $permissions = $this->modelPermissionNames($subject);
 
             foreach (array_keys($effectiveGroupNames) as $roleId) {
@@ -199,15 +204,16 @@ final class EffectivePermissionResolver
             $effectiveDirectRoles = Collection::wrap($subject->getRelation('roles'));
             $directRoleIds = $this->roleKeys($effectiveDirectRoles);
             $principalType = $this->principalType($user);
+            $changesAt = $groupIds['transitions'][$identifier] ?? null;
             unset($this->cache[$principalType][$identifier], $this->superAdminVerdicts[$principalType][$identifier]);
             $this->preloaded[$principalType][$identifier][$this->preloadBoundary($user)] = new PreloadedPermissionFactsData(
                 $this->uniqueSortedStrings($permissions),
-                $this->stringsOnly([...$effectiveDirectRoles->pluck('name')->all(), ...array_values($effectiveGroupNames)]),
+                $this->stringsOnly([...$effectiveDirectRoles->pluck('name')->all(), ...$effectiveGroupNames]),
                 $this->uniqueSortedIds([...$directRoleIds, ...($this->registrar->teams ? array_keys($effectiveGroupNames) : $effectiveGroupIds)]),
-                in_array($superAdminRoleName, [...$directGlobalNames, ...array_values($instanceGroupNames)], true),
+                in_array($superAdminRoleName, [...$directGlobalNames, ...$instanceGroupNames], true),
                 array_diff($allRoleNames, [$superAdminRoleName]) !== [],
                 $instant,
-                $groupIds['transitions'][$identifier] ?? null,
+                $changesAt === null ? null : CarbonImmutable::parse($changesAt, 'UTC'),
             );
         }
     }
@@ -247,14 +253,14 @@ final class EffectivePermissionResolver
 
     private function preloadedFacts(Authenticatable $user): ?PreloadedPermissionFactsData
     {
-        if ($this->preloaded === [] || $this->isLockingReads || ! $user instanceof Model) {
+        if ($this->isLockingReads || ! $user instanceof Model) {
             return null;
         }
 
         $identifier = $this->identifierKey($user);
         $facts = $this->preloaded[$this->principalType($user)][$identifier][$this->preloadBoundary($user)] ?? null;
 
-        if ($facts !== null && ! $facts->isCurrentAt(now('UTC')->format('Y-m-d H:i:s'))) {
+        if ($facts !== null && ! $facts->isCurrentAt(now('UTC'))) {
             $this->forget($user);
 
             return null;
@@ -384,7 +390,6 @@ final class EffectivePermissionResolver
                 is_string($publicId) && Str::isUuid($publicId) ? $publicId : null,
             ));
         }
-
     }
 
     /**
@@ -497,7 +502,7 @@ final class EffectivePermissionResolver
             return;
         }
 
-        $this->invalidationVersion++;
+        $this->invalidationMarker = new \stdClass;
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
@@ -514,10 +519,20 @@ final class EffectivePermissionResolver
 
     public function flush(): void
     {
-        $this->invalidationVersion++;
+        $this->invalidationMarker = new \stdClass;
         $this->cache = [];
         $this->superAdminVerdicts = [];
         $this->preloaded = [];
+    }
+
+    /** @internal Model mutations clear the current unit of work without creating a resolver. */
+    public static function flushIfResolved(): void
+    {
+        $container = Container::getInstance();
+
+        if ($container->resolved(self::class)) {
+            $container->make(self::class)->flush();
+        }
     }
 
     /** @internal Counts the subject's process-local verdicts for erasure previews. */
@@ -592,7 +607,8 @@ final class EffectivePermissionResolver
         return $result;
     }
 
-    /** @param list<string> $assignedPermissions
+    /**
+     * @param  list<string>  $assignedPermissions
      * @param  list<string>  $roleNames
      * @param  list<string>  $roleIds
      * @return array{permissions: list<string>, assigned_permissions: list<string>, role_names: list<string>, role_ids: list<string>}
@@ -1138,10 +1154,14 @@ final class EffectivePermissionResolver
         $constrain = $this->groupPermissionRoles($roleNamesIndexedById);
 
         foreach ($permissionClass::query()->withWhereHas('roles', $constrain)->get() as $permission) {
-            $names = $this->permissionNamesOf([$permission]);
+            $name = $permission->getAttribute('name');
+
+            if (! is_string($name) || $name === '') {
+                continue;
+            }
 
             foreach ($this->roleKeys(Collection::wrap($permission->getRelation('roles'))) as $roleKey) {
-                $assigned[$roleKey] = [...($assigned[$roleKey] ?? []), ...$names];
+                $assigned[$roleKey][] = $name;
             }
         }
 

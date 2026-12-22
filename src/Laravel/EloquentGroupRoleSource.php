@@ -98,7 +98,7 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
      * next transition because even a different team's new grant can withhold
      * an otherwise exclusive instance super-admin bypass.
      *
-     * @param  list<Model&Authenticatable>  $users
+     * @param  array<int|string, Model&Authenticatable>  $users
      * @return array{current: array<int|string, list<int|string>>, instance: array<int|string, list<int|string>>, all: array<int|string, list<int|string>>, transitions: array<int|string, string>}
      *
      * @internal
@@ -156,10 +156,10 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
                 continue;
             }
 
-            foreach ([$transition->next_start, $transition->next_expiry] as $boundary) {
-                if (is_string($boundary) && $boundary < ($result['transitions'][$userId] ?? "\xff")) {
-                    $result['transitions'][$userId] = $boundary;
-                }
+            $boundaries = array_filter([$transition->next_start, $transition->next_expiry], is_string(...));
+
+            if ($boundaries !== []) {
+                $result['transitions'][$userId] = min($boundaries);
             }
         }
 

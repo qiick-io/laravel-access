@@ -36,8 +36,6 @@ use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\GateBefore;
-use Qiick\Access\Groups\UserGroup;
-use Qiick\Access\Groups\UserGroupAssignmentPivot;
 use Qiick\Access\Http\Middleware\EnsureTwoFactorIsEnabledMiddleware;
 use Qiick\Access\Passwords\Argon2IdHasher;
 use Qiick\Access\Passwords\LegacyPasswordRehashService;
@@ -49,7 +47,6 @@ use Qiick\Access\Principals\UserDeletionGuard;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use RuntimeException;
-use Spatie\Permission\Contracts\Permission as PermissionContract;
 use Spatie\Permission\Contracts\Role as RoleContract;
 use Spatie\Permission\Events\PermissionAttachedEvent;
 use Spatie\Permission\Events\PermissionDetachedEvent;
@@ -432,12 +429,12 @@ final class AccessServiceProvider extends ServiceProvider
         Event::listen(RoleDetachedEvent::class, $forget);
         Event::listen(PermissionAttachedEvent::class, $forget);
         Event::listen(PermissionDetachedEvent::class, $forget);
-        Event::listen(['eloquent.saved: *', 'eloquent.deleted: *'], function (string $event, array $payload): void {
-            $model = $payload[0] ?? null;
+        $this->app->booted(function (): void {
+            $config = $this->app->make(ConfigRepository::class);
 
-            if ($model instanceof RoleContract || $model instanceof PermissionContract
-                || $model instanceof UserGroup || $model instanceof UserGroupAssignmentPivot) {
-                $this->flushResolver();
+            foreach (['role', 'permission'] as $model) {
+                $modelClass = $config->string("permission.models.{$model}");
+                Event::listen(["eloquent.saved: {$modelClass}", "eloquent.deleted: {$modelClass}"], $this->flushResolver(...));
             }
         });
         // A verdict read during a write transaction cannot survive a rollback.
@@ -463,11 +460,7 @@ final class AccessServiceProvider extends ServiceProvider
     {
         // The current container: under Octane each request runs in a clone of
         // the boot container, with its own scoped resolver (#69).
-        $container = Container::getInstance();
-
-        if ($container->resolved(EffectivePermissionResolver::class)) {
-            $container->make(EffectivePermissionResolver::class)->flush();
-        }
+        EffectivePermissionResolver::flushIfResolved();
     }
 
     private function eventClassExists(string $event): bool

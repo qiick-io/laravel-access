@@ -27,6 +27,7 @@ use Qiick\Access\Resources\ResourceRoleWriteContextService;
 class UserGroup extends Model
 {
     use HasUuids;
+    use InvalidatesPermissionFactsTrait;
     use SoftDeletes;
     use StoresUtcDatesTrait;
 
