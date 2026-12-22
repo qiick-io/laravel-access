@@ -8,15 +8,29 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## From 1.0.0-rc.5 to 1.0.0
+## From 1.0.0-rc.5 to 1.0.0-rc.6
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.6
+php artisan access:check
+```
+
+Existing resolver and policy calls are unchanged. A product that never
+preloads keeps the same per-user resolution path.
 
 For lists that check permissions on multiple users in one team, call
-`EffectivePermissionResolver::preload($users)` once before the existing policy
-or resolver calls. This opt-in uses the current schema. See the
+`EffectivePermissionResolver::preload($users)` once after selecting the team
+and before those existing calls. Preload is opt-in and uses the current
+schema. It warms the request-scoped resolver for persisted Eloquent users
+with integer keys, native Spatie grant relations and the package Eloquent
+group source. Other models, custom grant sources and non-integer keys keep
+the ordinary single-subject path. See the
 [integration guide](docs/adoption.md#batch-permission-reads).
 
 The resolver now observes erasure inside the surrounding transaction as soon
 as it is applied. A rollback clears any verdicts read in that transaction.
+Package group writes, Spatie grant events and erasure also invalidate
+preloaded facts.
 
 ## From 1.0.0-rc.4 to 1.0.0-rc.5
 
