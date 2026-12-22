@@ -73,21 +73,97 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
      */
     public function roleIdsFor(Authenticatable $user): array
     {
+        return $this->pluckRoleIds($user, $this->constrainCurrentGroups(...));
+    }
+
+    private function constrainCurrentGroups(Builder $query): void
+    {
         $teamId = $this->teamContext->currentId();
 
-        return $this->pluckRoleIds($user, function (Builder $query) use ($teamId): void {
-            $query->where(function (Builder $scope) use ($teamId): void {
-                $scope->where('user_groups.is_instance', true)
-                    ->orWhere(function (Builder $legacy): void {
-                        $legacy->where('user_groups.is_instance', false)
-                            ->whereNull('user_groups.organisation_id');
-                    });
+        $query->where(function (Builder $scope) use ($teamId): void {
+            $scope->where('user_groups.is_instance', true)
+                ->orWhere(function (Builder $legacy): void {
+                    $legacy->where('user_groups.is_instance', false)
+                        ->whereNull('user_groups.organisation_id');
+                });
 
-                if ($teamId !== null) {
-                    $scope->orWhere('user_groups.organisation_id', $teamId);
-                }
-            });
+            if ($teamId !== null) {
+                $scope->orWhere('user_groups.organisation_id', $teamId);
+            }
         });
+    }
+
+    /**
+     * Shares the single-subject SQL boundaries. Include every membership's
+     * next transition because even a different team's new grant can withhold
+     * an otherwise exclusive instance super-admin bypass.
+     *
+     * @param  array<int|string, Model&Authenticatable>  $users
+     * @return array{current: array<int|string, list<int|string>>, instance: array<int|string, list<int|string>>, all: array<int|string, list<int|string>>, transitions: array<int|string, string>}
+     *
+     * @internal
+     */
+    public function batchRoleIds(array $users, string $instant): array
+    {
+        $connectionName = $this->database->getDefaultConnection();
+        $memberIds = [];
+
+        foreach ($users as $user) {
+            if ($this->isGroupMember($user, $connectionName)) {
+                $memberIds[] = $user->getAuthIdentifier();
+            }
+        }
+
+        $result = ['current' => [], 'instance' => [], 'all' => [], 'transitions' => []];
+
+        if ($memberIds === []) {
+            return $result;
+        }
+
+        $query = $this->roleQuery($connectionName)?->whereIn('user_group_user.user_id', $memberIds);
+
+        if ($query === null) {
+            return $result;
+        }
+
+        self::constrainEffectiveWindow($query, $instant);
+
+        foreach ([
+            'current' => $this->constrainCurrentGroups(...),
+            'instance' => self::whereInstanceGroup(...),
+            'all' => static function (Builder $query): void {},
+        ] as $boundary => $constrain) {
+            $roles = (clone $query)->tap($constrain)->distinct()->get(['user_group_user.user_id', 'user_group_role.role_id']);
+
+            foreach ($roles as $role) {
+                if ((is_int($role->user_id) || is_string($role->user_id)) && (is_int($role->role_id) || is_string($role->role_id))) {
+                    $result[$boundary][$role->user_id][] = $role->role_id;
+                }
+            }
+        }
+
+        $transitions = $this->database->connection($connectionName)->table('user_group_user')
+            ->whereIn('user_id', $memberIds)->groupBy('user_id')
+            ->select('user_id')
+            ->selectRaw('min(case when starts_at > ? then starts_at end) as next_start', [$instant])
+            ->selectRaw('min(case when expires_at > ? then expires_at end) as next_expiry', [$instant])
+            ->get();
+
+        foreach ($transitions as $transition) {
+            $userId = $transition->user_id;
+
+            if (! is_int($userId) && ! is_string($userId)) {
+                continue;
+            }
+
+            $boundaries = array_filter([$transition->next_start, $transition->next_expiry], is_string(...));
+
+            if ($boundaries !== []) {
+                $result['transitions'][$userId] = min($boundaries);
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -136,14 +212,17 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
      */
     public static function whereEffectiveMembership(Builder $query): void
     {
-        $now = now('UTC');
+        self::constrainEffectiveWindow($query, now('UTC'));
+    }
 
-        $query->where(function (Builder $starts) use ($now): void {
+    private static function constrainEffectiveWindow(Builder $query, \DateTimeInterface|string $instant): void
+    {
+        $query->where(function (Builder $starts) use ($instant): void {
             $starts->whereNull('user_group_user.starts_at')
-                ->orWhere('user_group_user.starts_at', '<=', $now);
-        })->where(function (Builder $expires) use ($now): void {
+                ->orWhere('user_group_user.starts_at', '<=', $instant);
+        })->where(function (Builder $expires) use ($instant): void {
             $expires->whereNull('user_group_user.expires_at')
-                ->orWhere('user_group_user.expires_at', '>', $now);
+                ->orWhere('user_group_user.expires_at', '>', $instant);
         });
     }
 
@@ -200,38 +279,15 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
             return [];
         }
 
-        $query = $this->database->connection($groupConnectionName)
-            ->table('user_group_user')
-            ->join(
-                'user_groups',
-                'user_groups.id',
-                '=',
-                'user_group_user.user_group_id',
-            )
-            ->join(
-                'user_group_role',
-                'user_group_role.user_group_id',
-                '=',
-                'user_groups.id',
-            )
-            ->where('user_group_user.user_id', $user->getAuthIdentifier())
-            ->whereNull('user_groups.deleted_at')
-            ->tap($constrainMembership ?? self::whereEffectiveMembership(...));
+        $query = $this->roleQuery($groupConnectionName);
 
-        $constrainGroups($query);
-
-        if ($this->config->get('permission.teams') === true) {
-            $roleClass = $this->config->get('permission.models.role');
-            $teamColumn = $this->config->get('permission.column_names.team_foreign_key', 'team_id');
-
-            if (! is_string($roleClass) || ! is_a($roleClass, Model::class, true) || ! is_string($teamColumn)) {
-                return [];
-            }
-
-            $role = new $roleClass;
-            $query->join($role->getTable(), $role->getQualifiedKeyName(), '=', 'user_group_role.role_id');
-            GroupRoleBoundaryService::restrict($query, $role->qualifyColumn($teamColumn));
+        if ($query === null) {
+            return [];
         }
+
+        $query->where('user_group_user.user_id', $user->getAuthIdentifier())
+            ->tap($constrainMembership ?? self::whereEffectiveMembership(...));
+        $constrainGroups($query);
 
         // PostgreSQL refuses FOR UPDATE with DISTINCT; the locking caller only
         // looks names up by these ids, where a duplicate changes nothing.
@@ -249,6 +305,40 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
         }
 
         return $normalized;
+    }
+
+    private function roleQuery(string $connectionName): ?Builder
+    {
+        $query = $this->database->connection($connectionName)
+            ->table('user_group_user')
+            ->join(
+                'user_groups',
+                'user_groups.id',
+                '=',
+                'user_group_user.user_group_id',
+            )
+            ->join(
+                'user_group_role',
+                'user_group_role.user_group_id',
+                '=',
+                'user_groups.id',
+            )
+            ->whereNull('user_groups.deleted_at');
+
+        if ($this->config->get('permission.teams') === true) {
+            $roleClass = $this->config->get('permission.models.role');
+            $teamColumn = $this->config->get('permission.column_names.team_foreign_key', 'team_id');
+
+            if (! is_string($roleClass) || ! is_a($roleClass, Model::class, true) || ! is_string($teamColumn)) {
+                return null;
+            }
+
+            $role = new $roleClass;
+            $query->join($role->getTable(), $role->getQualifiedKeyName(), '=', 'user_group_role.role_id');
+            GroupRoleBoundaryService::restrict($query, $role->qualifyColumn($teamColumn));
+        }
+
+        return $query;
     }
 
     /**

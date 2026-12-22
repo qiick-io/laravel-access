@@ -492,6 +492,11 @@ it('never reads the default connection memberships for a user of another databas
     expect($source->instanceRoleIdsFor($tenantUser))->toBe([])
         ->and($source->roleIdsFor($tenantUser))->toBe([]);
 
+    // A rerouted instance also needs its configured model to belong to this dataset.
+    $tenantUser->setConnection($connection->getName());
+    expect($source->instanceRoleIdsFor($tenantUser))->toBe([])
+        ->and($source->roleIdsFor($tenantUser))->toBe([]);
+
     DB::purge('tenant');
     unlink($tenantDatabase);
     config()->set('access.group_member_model', null);

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\Access;
 
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as ModelCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
@@ -21,9 +23,13 @@ use Qiick\Access\Contracts\ListsAllGroupRolesContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
+use Qiick\Access\Data\PreloadedPermissionFactsData;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
+use ReflectionMethod;
 use Spatie\Permission\PermissionRegistrar;
+use Spatie\Permission\Traits\HasPermissions;
+use Spatie\Permission\Traits\HasRoles;
 
 /**
  * Resolves effective roles and permissions from direct Spatie assignments and
@@ -38,6 +44,15 @@ use Spatie\Permission\PermissionRegistrar;
  */
 final class EffectivePermissionResolver
 {
+    /** Bound the subject-ID bindings even on engines with small parameter limits. */
+    private const int PRELOAD_CHUNK_SIZE = 200;
+
+    /** @var array<string, array<int|string, array<string, PreloadedPermissionFactsData>>> */
+    private array $preloaded = [];
+
+    /** Discard an in-flight batch if a model event invalidates its reads. */
+    private ?object $invalidationMarker = null;
+
     /**
      * Keyed by principal type, then identifier, then exact class, then team.
      * The type is part of the key: two Authenticatable models (a web user and
@@ -81,6 +96,197 @@ final class EffectivePermissionResolver
         private readonly TeamContextContract $teamContext,
         private readonly PermissionRegistrar $registrar,
     ) {}
+
+    /**
+     * Warm the ordinary resolver for a list of subjects under the current team.
+     * The batch path uses integer user and role keys. For other keys, the
+     * single-subject path lets the database match each key under its collation.
+     *
+     * @param  iterable<Authenticatable>  $users
+     *
+     * @api
+     */
+    public function preload(iterable $users): void
+    {
+        if ($this->isLockingReads || ! $this->groupRoles instanceof EloquentGroupRoleSource) {
+            return;
+        }
+
+        $roleClass = $this->registrar->getRoleClass();
+
+        if (! is_a($roleClass, Model::class, true) || (new $roleClass)->getKeyType() !== 'int') {
+            return;
+        }
+
+        $batches = [];
+        $nativeGrantMethods = [];
+
+        foreach ($users as $user) {
+            if (! $user instanceof Model || ! $user->exists) {
+                continue;
+            }
+
+            $identifier = $this->identifierKey($user);
+            $key = $user->getKey();
+
+            if (is_int($key) && (string) $key === $identifier
+                && ($nativeGrantMethods[$user::class] ??= $this->hasNativeGrantMethods($user))) {
+                // Eloquent eager loads from the first parent's relation. Never
+                // mix different model, table, connection or morph boundaries.
+                $boundary = json_encode([$this->principalType($user), $user::class, $user->getTable()], JSON_THROW_ON_ERROR);
+                $batches[$boundary][$identifier] = $user;
+            }
+        }
+
+        foreach ($batches as $batch) {
+            foreach (array_chunk($batch, self::PRELOAD_CHUNK_SIZE, preserve_keys: true) as $chunk) {
+                $this->preloadChunk($this->groupRoles, $chunk);
+            }
+        }
+    }
+
+    /** Custom relation constraints may depend on the individual parent model. */
+    private function hasNativeGrantMethods(Model $user): bool
+    {
+        foreach ([
+            'roles' => HasRoles::class,
+            'getRoleNames' => HasRoles::class,
+            'permissions' => HasPermissions::class,
+        ] as $method => $trait) {
+            if (! method_exists($user, $method)
+                || (new ReflectionMethod($user, $method))->getFileName() !== (new ReflectionMethod($trait, $method))->getFileName()) {
+                return false;
+            }
+        }
+
+        return method_exists($user, 'getAllPermissions');
+    }
+
+    /** @param array<int|string, Model&Authenticatable> $users */
+    private function preloadChunk(EloquentGroupRoleSource $source, array $users): void
+    {
+        $marker = $this->invalidationMarker;
+        $instant = now('UTC')->toImmutable()->startOfSecond();
+        $groupIds = $source->batchRoleIds($users, $instant->toDateTimeString());
+        $currentNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['current'])));
+        $instanceNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['instance'])), isGlobalOnly: true);
+        $allNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['all'])), shouldSearchAllTeams: true);
+        $groupPermissions = $this->preloadGroupPermissionNames($currentNames);
+
+        // Use detached copies so a preload never trusts or publishes relations
+        // on the models that product code passes to its policies.
+        $subjects = new ModelCollection(array_map(static fn (Model&Authenticatable $user): Model&Authenticatable => $user->withoutRelations(), $users));
+        $subjects->load(['roles.permissions', 'permissions']);
+        $everyTeamSubjects = $this->loadRolesInEveryTeam($subjects);
+        $superAdminRoleName = $this->roleCatalog->superAdminRoleName();
+
+        if ($marker !== $this->invalidationMarker) {
+            return;
+        }
+
+        foreach ($users as $identifier => $user) {
+            $subject = $subjects[$identifier];
+            $directRoles = Collection::wrap($everyTeamSubjects[$identifier]->getRelation('roles'));
+            $directGlobalNames = $this->registrar->teams
+                ? $directRoles->filter(fn (mixed $role): bool => $role instanceof Model && $role->getRawOriginal($this->registrar->teamsKey) === null)->pluck('name')->all()
+                : $directRoles->pluck('name')->all();
+            $effectiveGroupIds = $groupIds['current'][$identifier] ?? [];
+            $effectiveGroupNames = array_intersect_key($currentNames, array_flip($effectiveGroupIds));
+            $instanceGroupNames = array_intersect_key($instanceNames, array_flip($groupIds['instance'][$identifier] ?? []));
+            $allGroupNames = array_intersect_key($allNames, array_flip($groupIds['all'][$identifier] ?? []));
+            $allRoleNames = $this->stringsOnly([...$directRoles->pluck('name')->all(), ...$allGroupNames]);
+            $permissions = $this->modelPermissionNames($subject);
+
+            foreach (array_keys($effectiveGroupNames) as $roleId) {
+                $permissions = [...$permissions, ...($groupPermissions[$roleId] ?? [])];
+            }
+
+            $effectiveDirectRoles = Collection::wrap($subject->getRelation('roles'));
+            $directRoleIds = $this->roleKeys($effectiveDirectRoles);
+            $principalType = $this->principalType($user);
+            $changesAt = $groupIds['transitions'][$identifier] ?? null;
+            unset($this->cache[$principalType][$identifier], $this->superAdminVerdicts[$principalType][$identifier]);
+            $this->preloaded[$principalType][$identifier][$this->preloadBoundary($user)] = new PreloadedPermissionFactsData(
+                $this->uniqueSortedStrings($permissions),
+                $this->stringsOnly([...$effectiveDirectRoles->pluck('name')->all(), ...$effectiveGroupNames]),
+                $this->uniqueSortedIds([...$directRoleIds, ...($this->registrar->teams ? array_keys($effectiveGroupNames) : $effectiveGroupIds)]),
+                in_array($superAdminRoleName, [...$directGlobalNames, ...$instanceGroupNames], true),
+                array_diff($allRoleNames, [$superAdminRoleName]) !== [],
+                $instant,
+                $changesAt === null ? null : CarbonImmutable::parse($changesAt, 'UTC'),
+            );
+        }
+    }
+
+    /**
+     * @template TModel of Model&Authenticatable
+     *
+     * @param  ModelCollection<int|string, TModel>  $subjects
+     * @return ModelCollection<int|string, TModel>
+     */
+    private function loadRolesInEveryTeam(ModelCollection $subjects): ModelCollection
+    {
+        if (! $this->registrar->teams) {
+            return $subjects;
+        }
+
+        $unfiltered = $subjects->map(static fn (Model&Authenticatable $user): Model&Authenticatable => $user->withoutRelations());
+        $relation = Relation::noConstraints(fn (): mixed => $this->rolesRelationInEveryTeam($unfiltered->firstOrFail()));
+
+        if (! $relation instanceof BelongsToMany) {
+            throw new \LogicException('The native Spatie roles relation must be many-to-many.');
+        }
+
+        // The global switches are restored before the eager query runs.
+        $models = $unfiltered->values()->all();
+        $relation->addEagerConstraints($models);
+        $relation->initRelation($models, 'roles');
+        $relation->match($models, $relation->getEager(), 'roles');
+
+        return $unfiltered;
+    }
+
+    private function preloadBoundary(Model $user): string
+    {
+        return json_encode([$user::class, $user->getTable(), $this->teamKey(), $this->registrar->getPermissionsTeamId()], JSON_THROW_ON_ERROR);
+    }
+
+    private function preloadedFacts(Authenticatable $user): ?PreloadedPermissionFactsData
+    {
+        if ($this->preloaded === [] || $this->isLockingReads || ! $user instanceof Model) {
+            return null;
+        }
+
+        $identifier = $this->identifierKey($user);
+        $facts = $this->preloaded[$this->principalType($user)][$identifier][$this->preloadBoundary($user)] ?? null;
+
+        if ($facts !== null && ! $facts->isCurrentAt(now('UTC'))) {
+            $this->forget($user);
+
+            return null;
+        }
+
+        return $facts;
+    }
+
+    /**
+     * @param  Collection<array-key, mixed>  $roles
+     * @return list<int|string>
+     */
+    private function roleKeys(Collection $roles): array
+    {
+        $keys = [];
+
+        foreach ($roles as $role) {
+            $key = $role instanceof Model ? $role->getKey() : null;
+
+            if (is_int($key) || is_string($key)) {
+                $keys[] = $key;
+            }
+        }
+
+        return $keys;
+    }
 
     /**
      * @return list<string>
@@ -140,6 +346,21 @@ final class EffectivePermissionResolver
             return false;
         }
 
+        $facts = $this->preloadedFacts($user);
+
+        if ($facts !== null) {
+            $isWithheld = $facts->hasSuperAdminRole && $facts->hasOtherRoles;
+
+            if ($isWithheld) {
+                $this->reportWithheldBypass($user, $principalType, $identifier);
+            }
+
+            // A listener can revoke a grant while handling the notification.
+            return $this->preloadedFacts($user) === $facts
+                ? $facts->hasSuperAdminRole && ! $isWithheld
+                : $this->isSuperAdmin($user);
+        }
+
         if (isset($this->superAdminVerdicts[$principalType][$identifier][$user::class])) {
             return $this->superAdminVerdicts[$principalType][$identifier][$user::class];
         }
@@ -150,7 +371,16 @@ final class EffectivePermissionResolver
         // reads the verdict instead of dispatching once more.
         $this->superAdminVerdicts[$principalType][$identifier][$user::class] = $holdsRole && ! $isWithheld;
 
-        if ($isWithheld && ! ($this->withheldReported[$principalType][$identifier][$user::class] ?? false)) {
+        if ($isWithheld) {
+            $this->reportWithheldBypass($user, $principalType, $identifier);
+        }
+
+        return $holdsRole && ! $isWithheld;
+    }
+
+    private function reportWithheldBypass(Authenticatable $user, string $principalType, string $identifier): void
+    {
+        if (! ($this->withheldReported[$principalType][$identifier][$user::class] ?? false)) {
             $this->withheldReported[$principalType][$identifier][$user::class] = true;
             // No user id in the log line; access:check lists them.
             Container::getInstance()->make('log')->warning('qiick/laravel-access: a super-admin also holds other roles, so the super-admin bypass is withheld; run access:check.');
@@ -160,8 +390,6 @@ final class EffectivePermissionResolver
                 is_string($publicId) && Str::isUuid($publicId) ? $publicId : null,
             ));
         }
-
-        return $holdsRole && ! $isWithheld;
     }
 
     /**
@@ -274,6 +502,7 @@ final class EffectivePermissionResolver
             return;
         }
 
+        $this->invalidationMarker = new \stdClass;
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
@@ -281,6 +510,7 @@ final class EffectivePermissionResolver
             unset(
                 $this->cache[$principalType][$identifier],
                 $this->superAdminVerdicts[$principalType][$identifier],
+                $this->preloaded[$principalType][$identifier],
             );
         }
 
@@ -289,8 +519,20 @@ final class EffectivePermissionResolver
 
     public function flush(): void
     {
+        $this->invalidationMarker = new \stdClass;
         $this->cache = [];
         $this->superAdminVerdicts = [];
+        $this->preloaded = [];
+    }
+
+    /** @internal Model mutations clear the current unit of work without creating a resolver. */
+    public static function flushIfResolved(): void
+    {
+        $container = Container::getInstance();
+
+        if ($container->resolved(self::class)) {
+            $container->make(self::class)->flush();
+        }
     }
 
     /** @internal Counts the subject's process-local verdicts for erasure previews. */
@@ -304,7 +546,8 @@ final class EffectivePermissionResolver
         }
 
         return array_sum(array_map(count(...), $this->cache[$principalType][$identifier] ?? []))
-            + count($this->superAdminVerdicts[$principalType][$identifier] ?? []);
+            + count($this->superAdminVerdicts[$principalType][$identifier] ?? [])
+            + count($this->preloaded[$principalType][$identifier] ?? []);
     }
 
     /**
@@ -315,6 +558,16 @@ final class EffectivePermissionResolver
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
         $teamKey = $this->teamKey();
+
+        $facts = $this->preloadedFacts($user);
+
+        if ($facts !== null) {
+            $isSuperAdmin = $this->isSuperAdmin($user);
+
+            return $this->preloadedFacts($user) === $facts
+                ? $this->effectiveResult($isSuperAdmin, $facts->assignedPermissions, $facts->roleNames, $facts->roleIds)
+                : $this->resolve($user);
+        }
 
         if ($identifier !== null && isset($this->cache[$principalType][$identifier][$user::class][$teamKey])) {
             return $this->cache[$principalType][$identifier][$user::class][$teamKey];
@@ -345,22 +598,33 @@ final class EffectivePermissionResolver
         ]);
         $roleNames = [...$directRoleNames, ...$this->stringsOnly($groupRoleNamesIndexedById)];
 
-        if ($isSuperAdmin) {
-            $roleNames[] = $this->roleCatalog->superAdminRoleName();
-        }
-
-        $result = [
-            'permissions' => $isSuperAdmin ? $this->vocabulary->all() : $assignedPermissions,
-            'assigned_permissions' => $assignedPermissions,
-            'role_names' => $this->uniqueSortedStrings($roleNames),
-            'role_ids' => $roleIds,
-        ];
+        $result = $this->effectiveResult($isSuperAdmin, $assignedPermissions, $roleNames, $roleIds);
 
         if ($identifier !== null) {
             $this->cache[$principalType][$identifier][$user::class][$teamKey] = $result;
         }
 
         return $result;
+    }
+
+    /**
+     * @param  list<string>  $assignedPermissions
+     * @param  list<string>  $roleNames
+     * @param  list<string>  $roleIds
+     * @return array{permissions: list<string>, assigned_permissions: list<string>, role_names: list<string>, role_ids: list<string>}
+     */
+    private function effectiveResult(bool $isSuperAdmin, array $assignedPermissions, array $roleNames, array $roleIds): array
+    {
+        if ($isSuperAdmin) {
+            $roleNames[] = $this->roleCatalog->superAdminRoleName();
+        }
+
+        return [
+            'permissions' => $isSuperAdmin ? $this->vocabulary->all() : $assignedPermissions,
+            'assigned_permissions' => $assignedPermissions,
+            'role_names' => $this->uniqueSortedStrings($roleNames),
+            'role_ids' => $roleIds,
+        ];
     }
 
     /**
@@ -770,7 +1034,13 @@ final class EffectivePermissionResolver
             return $this->permissionNamesOf(Collection::wrap($user->getAllPermissions())->all());
         }
 
-        // Spatie's direct permissions are the `permissions` relation loaded above.
+        return $this->modelPermissionNames($user);
+    }
+
+    /** @return list<string> */
+    private function modelPermissionNames(Model $user): array
+    {
+        // Spatie's direct permissions are the `permissions` relation.
         $permissions = Collection::wrap($user->getRelationValue('permissions'))->all();
 
         foreach (Collection::wrap($user->getRelationValue('roles'))->all() as $role) {
@@ -850,24 +1120,11 @@ final class EffectivePermissionResolver
             return [];
         }
 
-        // The super-admin role's own permissions never count. Compared
-        // in PHP, exactly like direct roles: a SQL `!=` would follow the
-        // column collation and also drop look-alikes such as `Super-Admin`
-        // on case-insensitive MySQL / MariaDB.
-        $superAdminRoleName = $this->roleCatalog->superAdminRoleName();
-        $roleIdsExceptSuperAdmin = array_keys(array_filter(
-            $roleNamesIndexedById,
-            static fn (mixed $roleName): bool => $roleName !== $superAdminRoleName,
-        ));
-
         $names = [];
 
         foreach (
             $permissionClass::query()
-                ->whereHas('roles', function ($query) use ($roleIdsExceptSuperAdmin): void {
-                    $query->whereIn($query->getModel()->getQualifiedKeyName(), $roleIdsExceptSuperAdmin);
-                    $this->restrictRoleBoundary($query);
-                })
+                ->whereHas('roles', $this->groupPermissionRoles($roleNamesIndexedById))
                 ->pluck('name') as $permissionName
         ) {
             if (is_string($permissionName)) {
@@ -876,6 +1133,61 @@ final class EffectivePermissionResolver
         }
 
         return $names;
+    }
+
+    /**
+     * Use the same inverse permission relation as single-subject resolution.
+     * Role::permissions() can differ on a product's configured models.
+     *
+     * @param  array<int|string, mixed>  $roleNamesIndexedById
+     * @return array<int|string, list<string>>
+     */
+    private function preloadGroupPermissionNames(array $roleNamesIndexedById): array
+    {
+        $permissionClass = $this->registrar->getPermissionClass();
+
+        if ($roleNamesIndexedById === [] || ! is_a($permissionClass, Model::class, true)) {
+            return [];
+        }
+
+        $assigned = [];
+        $constrain = $this->groupPermissionRoles($roleNamesIndexedById);
+
+        foreach ($permissionClass::query()->withWhereHas('roles', $constrain)->get() as $permission) {
+            $name = $permission->getAttribute('name');
+
+            if (! is_string($name) || $name === '') {
+                continue;
+            }
+
+            foreach ($this->roleKeys(Collection::wrap($permission->getRelation('roles'))) as $roleKey) {
+                $assigned[$roleKey][] = $name;
+            }
+        }
+
+        return $assigned;
+    }
+
+    /**
+     * Exact PHP comparison keeps `Super-Admin` distinct even on a
+     * case-insensitive database collation.
+     *
+     * @param  array<int|string, mixed>  $roleNamesIndexedById
+     * @return Closure(Builder<Model>|Relation<*, *, *>): void
+     */
+    private function groupPermissionRoles(array $roleNamesIndexedById): Closure
+    {
+        $superAdminRoleName = $this->roleCatalog->superAdminRoleName();
+        $roleIds = array_keys(array_filter(
+            $roleNamesIndexedById,
+            static fn (mixed $roleName): bool => $roleName !== $superAdminRoleName,
+        ));
+
+        return function (Builder|Relation $query) use ($roleIds): void {
+            $builder = $query instanceof Relation ? $query->getQuery() : $query;
+            $builder->whereIn($builder->getModel()->getQualifiedKeyName(), $roleIds);
+            $this->restrictRoleBoundary($builder);
+        };
     }
 
     /**

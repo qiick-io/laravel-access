@@ -14,6 +14,7 @@ use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -46,6 +47,7 @@ use Qiick\Access\Principals\UserDeletionGuard;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use RuntimeException;
+use Spatie\Permission\Contracts\Role as RoleContract;
 use Spatie\Permission\Events\PermissionAttachedEvent;
 use Spatie\Permission\Events\PermissionDetachedEvent;
 use Spatie\Permission\Events\RoleAttachedEvent;
@@ -418,6 +420,8 @@ final class AccessServiceProvider extends ServiceProvider
 
             if ($model instanceof Authenticatable) {
                 Container::getInstance()->make(EffectivePermissionResolver::class)->forget($model);
+            } elseif ($model instanceof RoleContract) {
+                $this->flushResolver();
             }
         };
 
@@ -425,6 +429,16 @@ final class AccessServiceProvider extends ServiceProvider
         Event::listen(RoleDetachedEvent::class, $forget);
         Event::listen(PermissionAttachedEvent::class, $forget);
         Event::listen(PermissionDetachedEvent::class, $forget);
+        $this->app->booted(function (): void {
+            $config = $this->app->make(ConfigRepository::class);
+
+            foreach (['role', 'permission'] as $model) {
+                $modelClass = $config->string("permission.models.{$model}");
+                Event::listen(["eloquent.saved: {$modelClass}", "eloquent.deleted: {$modelClass}"], $this->flushResolver(...));
+            }
+        });
+        // A verdict read during a write transaction cannot survive a rollback.
+        Event::listen(TransactionRolledBack::class, $this->flushResolver(...));
     }
 
     private function registerReservedRoleNameGuard(): void
@@ -446,11 +460,7 @@ final class AccessServiceProvider extends ServiceProvider
     {
         // The current container: under Octane each request runs in a clone of
         // the boot container, with its own scoped resolver (#69).
-        $container = Container::getInstance();
-
-        if ($container->bound(EffectivePermissionResolver::class)) {
-            $container->make(EffectivePermissionResolver::class)->flush();
-        }
+        EffectivePermissionResolver::flushIfResolved();
     }
 
     private function eventClassExists(string $event): bool

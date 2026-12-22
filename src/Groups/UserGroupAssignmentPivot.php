@@ -14,6 +14,7 @@ use Qiick\Access\Laravel\StoresUtcDatesTrait;
  */
 final class UserGroupAssignmentPivot extends Pivot
 {
+    use InvalidatesPermissionFactsTrait;
     use StoresUtcDatesTrait;
 
     /** Keep the public pivot attributes as database strings while normalizing writes. */
