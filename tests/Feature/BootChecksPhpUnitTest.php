@@ -25,9 +25,24 @@ it('validates the step-up issuer assurance map at boot', function (mixed $map): 
     'string' => ['https://issuer.example.test'],
     'list' => [['urn:example:mfa']],
     'non-URL key' => [['issuer' => ['urn:example:mfa']]],
+    'malformed host' => [['https://invalid host.example.test' => ['urn:example:mfa']]],
+    'unsupported scheme' => [['ftp://issuer.example.test' => ['urn:example:mfa']]],
     'empty levels' => [['https://issuer.example.test' => []]],
+    'scalar levels' => [['https://issuer.example.test' => 'urn:example:mfa']],
+    'non-list levels' => [['https://issuer.example.test' => ['mfa' => 'urn:example:mfa']]],
     'invalid level' => [['https://issuer.example.test' => ['']]],
+    'blank level' => [['https://issuer.example.test' => [' ']]],
 ]);
+
+it('accepts a step-up issuer assurance map with browser issuer URLs', function (): void {
+    config()->set('access.step_up.oidc_mfa_acr', [
+        'https://issuer.example.test/oidc' => ['urn:example:mfa', 'urn:example:hardware'],
+        'http://localhost:9000' => ['urn:example:mfa'],
+    ]);
+
+    expect(fn () => app(AccessBootChecks::class)->assertConfigValues(app(ConfigRepository::class)))
+        ->not->toThrow(RuntimeException::class);
+});
 
 it('fails when register_permission_check_method is true', function (): void {
     $checks = app(AccessBootChecks::class);
