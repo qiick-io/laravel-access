@@ -121,6 +121,50 @@ it('reuses activity decisions for warm Gate checks and refreshes them on the nex
     expect($gate->allows($permission->name))->toBeFalse();
 });
 
+it('confines the activity directory to its own account table, primary key and connection', function (): void {
+    $account = SpatieUser::query()->create();
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query());
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+    config()->set('database.connections.activity_other', config('database.connections.'.DB::getDefaultConnection()));
+
+    $unsaved = new SpatieUser(['id' => $account->getKey()]);
+    $otherTable = (new SpatieUser)->setTable('other_users');
+    $otherKey = (new SpatieUser)->setKeyName('other_id');
+    $otherConnection = (new SpatieUser)->setConnection('activity_other');
+    $resolver = app(EffectivePermissionResolver::class);
+
+    expect($resolver->isAccountActive(new FakeAuthenticatable))->toBeTrue()
+        ->and($resolver->isAccountActive($unsaved))->toBeFalse();
+
+    foreach ([$otherTable, $otherKey, $otherConnection] as $unrelated) {
+        expect($resolver->isAccountActive($unrelated))->toBeTrue();
+        $unrelated->setRawAttributes([$unrelated->getKeyName() => $account->getKey()]);
+        $unrelated->exists = true;
+        expect($resolver->isAccountActive($unrelated))->toBeTrue()
+            ->and($resolver->withLockingReads(fn () => $resolver->isAccountActive($unrelated)))->toBeTrue();
+    }
+
+    DB::purge('activity_other');
+});
+
+it('uses current activity during a locking read after the ordinary verdict is cached', function (): void {
+    Schema::table('users', static function (Blueprint $table): void {
+        $table->boolean('is_active')->default(true);
+    });
+    $activeUsers = Mockery::mock(ActiveUsersContract::class);
+    $activeUsers->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query()->where('is_active', true));
+    app()->instance(ActiveUsersContract::class, $activeUsers);
+    $account = SpatieUser::query()->create();
+    $resolver = app(EffectivePermissionResolver::class);
+    expect($resolver->isAccountActive($account))->toBeTrue();
+
+    DB::transaction(function () use ($account, $resolver): void {
+        DB::table('users')->where('id', $account->getKey())->update(['is_active' => false]);
+        expect($resolver->withLockingReads(fn () => $resolver->isAccountActive($account)))->toBeFalse();
+    });
+});
+
 afterEach(function (): void {
     foreach ([
         'model_has_permissions',
