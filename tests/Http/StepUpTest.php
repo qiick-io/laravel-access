@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
@@ -430,6 +431,20 @@ describe('step-up browser endpoints', function (): void {
         $row = DB::table(StepUpStoreService::TABLE)->first();
         expect($row->expires_at)->toBe(gmdate('Y-m-d H:i:s', $now + 3))
             ->and(array_keys(Crypt::decrypt($row->payload)))->toBe(['late', 'factor:password']);
+    });
+
+    test('step-up pruning continues past expired state encrypted with a retired key', function (): void {
+        $this->freezeTime();
+        $expiredAt = now()->subSecond()->format('Y-m-d H:i:s');
+        $retired = new Encrypter(random_bytes(32), 'aes-256-cbc');
+        DB::table(StepUpStoreService::TABLE)->insert([
+            ['account_key' => str_repeat('0', 64), 'payload' => $retired->encrypt([]), 'expires_at' => $expiredAt],
+            ['account_key' => str_repeat('a', 64), 'payload' => Crypt::encrypt([]), 'expires_at' => $expiredAt],
+        ]);
+
+        $this->artisan('access:prune-step-up')->assertSuccessful();
+
+        expect(DB::table(StepUpStoreService::TABLE)->count())->toBe(0);
     });
 
     test('recovered sign-in cannot create a step-up attempt', function (): void {

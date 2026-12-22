@@ -79,10 +79,19 @@ final class StepUpCredentialService
         if ($factors->totpGeneration === null || $expires === null || $expires <= now()->getTimestamp()) {
             return null;
         }
-        $key = 'otp:'.hash_hmac('sha256', $factors->totpGeneration.':'.$code, Crypt::getKey());
+        $claim = $factors->totpGeneration.':'.$code;
+        $key = 'otp:'.hash_hmac('sha256', $claim, Crypt::getKey());
 
         if ($state->get($key) === true) {
             return false;
+        }
+
+        // The claim belongs to the validated code's replay window, including
+        // when its encrypted account state has moved to a newer app key.
+        foreach (Crypt::getPreviousKeys() as $previous) {
+            if (is_string($previous) && $state->get('otp:'.hash_hmac('sha256', $claim, $previous)) === true) {
+                return false;
+            }
         }
 
         $state->put($key, true, $expires);

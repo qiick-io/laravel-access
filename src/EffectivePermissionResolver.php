@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\GroupRoleWriteSourceContract;
@@ -49,6 +50,9 @@ final class EffectivePermissionResolver
 
     /** @var array<string, array<int|string, array<string, PreloadedPermissionFactsData>>> */
     private array $preloaded = [];
+
+    /** @var array<string, array<int|string, bool>> Activity by account table and primary key. */
+    private array $accountActivity = [];
 
     /** Discard an in-flight batch if a model event invalidates its reads. */
     private ?object $invalidationMarker = null;
@@ -162,10 +166,15 @@ final class EffectivePermissionResolver
         return method_exists($user, 'getAllPermissions');
     }
 
-    /** @param array<int|string, Model&Authenticatable> $users */
+    /** @param non-empty-array<int|string, Model&Authenticatable> $users */
     private function preloadChunk(EloquentGroupRoleSource $source, array $users): void
     {
         $marker = $this->invalidationMarker;
+        $account = reset($users);
+        $activity = $this->activeAccounts($account);
+        $accountIds = array_keys($users);
+        $activeIds = $activity?->whereKey($accountIds)->pluck($account->getQualifiedKeyName())->all();
+
         $instant = now('UTC')->toImmutable()->startOfSecond();
         $groupIds = $source->batchRoleIds($users, $instant->toDateTimeString());
         $currentNames = $this->roleNamesForIds($this->uniqueSortedIds(array_merge(...$groupIds['current'])));
@@ -182,6 +191,15 @@ final class EffectivePermissionResolver
 
         if ($marker !== $this->invalidationMarker) {
             return;
+        }
+
+        if ($activeIds !== null) {
+            $active = array_fill_keys(array_filter($activeIds, static fn (mixed $id): bool => is_int($id) || is_string($id)), true);
+            $boundary = $this->accountBoundary($account);
+
+            foreach ($accountIds as $id) {
+                $this->accountActivity[$boundary][$id] = isset($active[$id]);
+            }
         }
 
         foreach ($users as $identifier => $user) {
@@ -339,6 +357,66 @@ final class EffectivePermissionResolver
      */
     public function isSuperAdmin(Authenticatable $user): bool
     {
+        return $this->isAccountActive($user) && $this->hasEffectiveSuperAdminAssignment($user);
+    }
+
+    /**
+     * Cache activity only inside the current resolver scope. Product models outside
+     * the directory's model boundary have no activity verdict from that directory.
+     *
+     * @internal
+     */
+    public function isAccountActive(Authenticatable $user): bool
+    {
+        if (! $user instanceof Model || ! Container::getInstance()->bound(ActiveUsersContract::class)) {
+            return true;
+        }
+
+        $key = $user->getKey();
+
+        if ($user->exists && (is_int($key) || is_string($key))) {
+            if ($this->isLockingReads) {
+                return $this->activeAccounts($user)?->whereKey($key)->lockForUpdate()->exists() ?? true;
+            }
+
+            return $this->accountActivity[$this->accountBoundary($user)][$key]
+                ??= $this->activeAccounts($user)?->whereKey($key)->exists() ?? true;
+        }
+
+        return $this->activeAccounts($user) === null;
+    }
+
+    /** @return Builder<Model>|null */
+    private function activeAccounts(Model $user): ?Builder
+    {
+        $container = Container::getInstance();
+
+        if (! $container->bound(ActiveUsersContract::class)) {
+            return null;
+        }
+
+        $active = $container->make(ActiveUsersContract::class)->query();
+        $account = $active->getModel();
+
+        if ($this->accountBoundary($account) !== $this->accountBoundary($user)) {
+            return null;
+        }
+
+        // Keep any OR predicates from the product wholly inside the account set.
+        return $user->newModelQuery()->useWritePdo()->whereIn(
+            $user->getQualifiedKeyName(),
+            $active->select($account->getQualifiedKeyName())->toBase(),
+        );
+    }
+
+    private function accountBoundary(Model $user): string
+    {
+        return json_encode([spl_object_id($user->getConnection()), $user->getTable(), $user->getKeyName()], JSON_THROW_ON_ERROR);
+    }
+
+    /** @internal Governance protects role assignments even on inactive accounts. */
+    public function hasEffectiveSuperAdminAssignment(Authenticatable $user): bool
+    {
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
@@ -413,11 +491,11 @@ final class EffectivePermissionResolver
      */
     public function isDirectSuperAdmin(Authenticatable $user): bool
     {
-        return in_array(
+        return $this->isSuperAdmin($user) && in_array(
             $this->roleCatalog->superAdminRoleName(),
             $this->directGlobalRoleNamesIgnoringTeamFilter($user),
             true,
-        ) && $this->isSuperAdmin($user);
+        );
     }
 
     /**
@@ -503,6 +581,15 @@ final class EffectivePermissionResolver
         }
 
         $this->invalidationMarker = new \stdClass;
+
+        if ($user instanceof Model) {
+            $key = $user->getKey();
+
+            if (is_int($key) || is_string($key)) {
+                unset($this->accountActivity[$this->accountBoundary($user)][$key]);
+            }
+        }
+
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
 
@@ -523,6 +610,7 @@ final class EffectivePermissionResolver
         $this->cache = [];
         $this->superAdminVerdicts = [];
         $this->preloaded = [];
+        $this->accountActivity = [];
     }
 
     /** @internal Model mutations clear the current unit of work without creating a resolver. */
@@ -535,7 +623,7 @@ final class EffectivePermissionResolver
         }
     }
 
-    /** @internal Counts the subject's process-local verdicts for erasure previews. */
+    /** @internal Counts the subject's process-local grant verdicts for erasure previews. */
     public function cachedVerdictCount(Authenticatable $user): int
     {
         $principalType = $this->principalType($user);
@@ -555,6 +643,10 @@ final class EffectivePermissionResolver
      */
     private function resolve(Authenticatable $user): array
     {
+        if (! $this->isAccountActive($user)) {
+            return $this->effectiveResult(false, [], [], []);
+        }
+
         $principalType = $this->principalType($user);
         $identifier = $this->identifierKey($user);
         $teamKey = $this->teamKey();
@@ -562,7 +654,7 @@ final class EffectivePermissionResolver
         $facts = $this->preloadedFacts($user);
 
         if ($facts !== null) {
-            $isSuperAdmin = $this->isSuperAdmin($user);
+            $isSuperAdmin = $this->hasEffectiveSuperAdminAssignment($user);
 
             return $this->preloadedFacts($user) === $facts
                 ? $this->effectiveResult($isSuperAdmin, $facts->assignedPermissions, $facts->roleNames, $facts->roleIds)
@@ -581,7 +673,7 @@ final class EffectivePermissionResolver
 
         // The same verdict as isSuperAdmin(), with the instance-level grant
         // added to roles without bringing in another organisation's roles (C30).
-        $isSuperAdmin = $this->isSuperAdmin($user);
+        $isSuperAdmin = $this->hasEffectiveSuperAdminAssignment($user);
         $directRoleIds = $this->pluckRoleIds($user);
         $directRoleNames = $this->pluckRoleNames($user);
         $groupRoleIds = $this->groupRoles->roleIdsFor($user);

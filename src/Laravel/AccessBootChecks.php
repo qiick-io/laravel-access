@@ -117,6 +117,26 @@ final class AccessBootChecks
         $this->assertOptionalStringSettings($config);
         $this->assertClassSettings($config);
         $this->assertPasswordPolicy($config);
+        $this->assertStepUpIssuerAssurance($config);
+    }
+
+    private function assertStepUpIssuerAssurance(ConfigRepository $config): void
+    {
+        $issuers = $config->get('access.step_up.oidc_mfa_acr');
+        $message = 'access.step_up.oidc_mfa_acr must map issuer URLs to non-empty lists of non-empty strings.';
+
+        if (! is_array($issuers)) {
+            throw new RuntimeException($message);
+        }
+
+        foreach ($issuers as $issuer => $levels) {
+            if (! is_string($issuer) || filter_var($issuer, FILTER_VALIDATE_URL) === false
+                || ! in_array(parse_url($issuer, PHP_URL_SCHEME), ['http', 'https'], true)
+                || ! is_array($levels) || $levels === [] || ! array_is_list($levels)
+                || array_filter($levels, static fn (mixed $level): bool => is_string($level) && trim($level) !== '') !== $levels) {
+                throw new RuntimeException($message);
+            }
+        }
     }
 
     /**

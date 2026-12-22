@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Support\Facades\Crypt;
 use Qiick\Access\Data\StepUpActionData;
 use Qiick\Access\Data\StepUpAttemptData;
@@ -92,3 +93,26 @@ test('step-up never calls the OIDC exchange without both binding and a code', fu
     [null, 'example-code'],
     [['issuer' => 'https://idp.example.test', 'subject' => 'linked', 'nonce' => 'nonce', 'verifier' => 'verifier', 'redirect_uri' => '/callback'], ''],
 ]);
+
+test('a live step-up claim survives app-key rotation for the rest of its replay window', function (): void {
+    $this->freezeTime();
+    $fixture = new FakeStepUpProductService;
+    $fixture->totpReplayExpiresAt = now()->getTimestamp() + 30;
+    $service = new StepUpCredentialService($fixture);
+    $user = new FakeAuthenticatable;
+    $factors = new StepUpFactorsData('generation', false, hasTotp: true, totpGeneration: 'totp-first');
+    $state = new StepUpStateService([]);
+    $encrypter = Crypt::getFacadeRoot();
+
+    try {
+        expect($service->totp($state, $user, $factors, '123456'))->toBeTrue();
+        Crypt::swap((new Encrypter(random_bytes(32), 'aes-256-cbc'))->previousKeys([Crypt::getKey()]));
+        expect($service->totp($state, $user, $factors, '123456'))->toBeFalse();
+
+        $this->travel(30)->seconds();
+        $fixture->totpReplayExpiresAt = now()->getTimestamp() + 30;
+        expect($service->totp(new StepUpStateService($state->entries), $user, $factors, '123456'))->toBeTrue();
+    } finally {
+        Crypt::swap($encrypter);
+    }
+});

@@ -217,7 +217,9 @@ it('names the user in the exception', function (): void {
 
 function bindActiveUsers(): void
 {
-    app()->instance(ActiveUsersContract::class, Mockery::mock(ActiveUsersContract::class));
+    $users = Mockery::mock(ActiveUsersContract::class);
+    $users->shouldReceive('query')->andReturnUsing(static fn () => SpatieUser::query());
+    app()->instance(ActiveUsersContract::class, $users);
     app()->forgetScopedInstances();
 }
 

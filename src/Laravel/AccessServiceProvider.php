@@ -16,9 +16,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Hashing\HashManager;
-use Illuminate\Queue\Events\JobFailed;
-use Illuminate\Queue\Events\JobProcessed;
-use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Queue\SyncQueue;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
@@ -46,6 +44,7 @@ use Qiick\Access\Principals\NoPrincipalNarrowingService;
 use Qiick\Access\Principals\UserDeletionGuard;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
+use ReflectionClass;
 use RuntimeException;
 use Spatie\Permission\Contracts\Role as RoleContract;
 use Spatie\Permission\Events\PermissionAttachedEvent;
@@ -393,24 +392,10 @@ final class AccessServiceProvider extends ServiceProvider
             return Container::getInstance()->make(ActorPayloadStamper::class)->stamp();
         });
 
-        $events = $this->app->make('events');
-        $stamper = fn (): ActorPayloadStamper => Container::getInstance()->make(ActorPayloadStamper::class);
-        $teamBoundary = fn (): SpatieTeamQueueBoundary => Container::getInstance()->make(SpatieTeamQueueBoundary::class);
-
-        $events->listen(JobProcessing::class, function (JobProcessing $event) use ($stamper, $teamBoundary): void {
-            $this->flushResolver();
-            $teamBoundary()->begin($event->connectionName);
-            $stamper()->beginJob($event->job->payload(), $event->connectionName);
-        });
-
-        $endJob = function (JobProcessed|JobFailed $event) use ($stamper, $teamBoundary): void {
-            $stamper()->endJob($event->connectionName);
-            $teamBoundary()->end($event->connectionName);
-            $this->flushResolver();
-        };
-
-        $events->listen(JobProcessed::class, $endJob);
-        $events->listen(JobFailed::class, $endJob);
+        (new QueueActorBoundaryService)->listen(
+            $this->app->make('events'),
+            (new ReflectionClass(SyncQueue::class))->hasMethod('raiseJobAttemptedEvent'),
+        );
     }
 
     private function registerPermissionEventClears(): void
@@ -429,6 +414,14 @@ final class AccessServiceProvider extends ServiceProvider
         Event::listen(RoleDetachedEvent::class, $forget);
         Event::listen(PermissionAttachedEvent::class, $forget);
         Event::listen(PermissionDetachedEvent::class, $forget);
+        Event::listen(['eloquent.saved: *', 'eloquent.deleted: *'], static function (string $event, array $payload): void {
+            $model = $payload[0] ?? null;
+            $container = Container::getInstance();
+
+            if ($model instanceof Model && $model instanceof Authenticatable && $container->resolved(EffectivePermissionResolver::class)) {
+                $container->make(EffectivePermissionResolver::class)->forget($model);
+            }
+        });
         $this->app->booted(function (): void {
             $config = $this->app->make(ConfigRepository::class);
 

@@ -8,6 +8,37 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.6 to 1.0.0-rc.7
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.7
+```
+
+This update includes the fix for GHSA-8x9w-22g5-6xwx and uses the existing
+schema.
+
+1. Bind `ActiveUsersContract` to an Eloquent query that selects the accounts
+   eligible for authorization. Products without the binding must still apply
+   their own activity rule. Activity is cached per request or job. If activity
+   changes through raw or bulk writes inside the same scope, call
+   `EffectivePermissionResolver::forget($user)` for that account or `flush()`
+   for a bulk change. Keep API owner-ceiling checks fresh.
+2. Bind authenticated browser users with `AccessContext::enter()` before
+   calling role or group write actions. For unattended or credential-driven
+   removal in an organisation group, pass `isProvisioning: true` from trusted
+   code and explicitly authorize `provision-group-member-removal`,
+   `provision-group-delete` or `provision-group-force-delete` in
+   `ResourceGrantGovernanceContract::authorize()`. Bind the verified credential
+   UUID for an API actor and check its live scopes and owner permissions in
+   governance. Instance-group writes still require a human super-admin.
+3. Check `access.step_up.oidc_mfa_acr` before deployment. An empty map is valid.
+   Each configured issuer URL needs a non-empty list of non-empty assurance
+   strings. Retain the old app keys in `APP_PREVIOUS_KEYS` during rotation so
+   the application can find existing step-up state and recognize live TOTP
+   replay claims. Restart workers with the same key configuration.
+4. Clear and rebuild the configuration cache as part of deployment, then run
+   `php artisan access:check`.
+
 ## From 1.0.0-rc.5 to 1.0.0-rc.6
 
 ```bash

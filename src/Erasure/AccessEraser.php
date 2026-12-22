@@ -172,7 +172,7 @@ final class AccessEraser
         }
 
         if ($schema->hasTable(StepUpStoreService::TABLE)) {
-            $records = $connection->table(StepUpStoreService::TABLE)->where('account_key', StepUpStoreService::accountKey((string) $userId));
+            $records = $connection->table(StepUpStoreService::TABLE)->whereIn('account_key', StepUpStoreService::accountKeys((string) $userId));
             $stores[StepUpStoreService::TABLE] = $organisationId === null
                 ? $this->counts(deleted: $isDryRun ? $records->count() : $records->delete())
                 : $this->counts(kept: $records->count(), reason: 'outside_organisation_scope');

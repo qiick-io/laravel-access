@@ -70,7 +70,7 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
     /**
      * @param  Closure(string, ?string=): PotentiallyTranslatedString  $fail
      */
-    public function validate(string $attribute, mixed $value, Closure $fail): void
+    public function validate(string $attribute, #[\SensitiveParameter] mixed $value, Closure $fail): void
     {
         // An overlong value already fails the length rule; skipping it bounds the work.
         if (! is_string($value) || mb_strlen($value, 'UTF-8') > $this->maxPasswordLength()) {

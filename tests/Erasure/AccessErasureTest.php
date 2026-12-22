@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
@@ -25,6 +27,7 @@ use Spatie\Permission\PermissionRegistrar;
 
 it('erases only the selected account step-up state and honours dry runs and organisation scope', function (): void {
     (require dirname(__DIR__, 2).'/database/migrations/step-up/2026_12_13_000000_create_access_step_up_states_table.php')->up();
+    $encrypter = Crypt::getFacadeRoot();
 
     try {
         $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
@@ -34,6 +37,9 @@ it('erases only the selected account step-up state and honours dry runs and orga
         foreach ([$user, $other] as $account) {
             $store->write((string) $account->getKey(), static fn (StepUpStateService $state) => $state->put('factor:password', 100));
         }
+
+        Crypt::swap((new Encrypter(random_bytes(32), 'aes-256-cbc'))->previousKeys([Crypt::getKey()]));
+        expect($store->write((string) $other->getKey(), static fn (StepUpStateService $state) => $state->get('factor:password')))->toBe(100);
 
         $eraser = app(AccessEraser::class);
         $userId = (string) $user->getKey();
@@ -45,6 +51,7 @@ it('erases only the selected account step-up state and honours dry runs and orga
             ->and($eraser->erase($userId, $publicId, AccessEraser::ANONYMISE)->stores[StepUpStoreService::TABLE]['deleted'])->toBe(1)
             ->and(DB::table(StepUpStoreService::TABLE)->value('account_key'))->toBe(StepUpStoreService::accountKey((string) $other->getKey()));
     } finally {
+        Crypt::swap($encrypter);
         Schema::dropIfExists(StepUpStoreService::TABLE);
     }
 });

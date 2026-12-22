@@ -38,7 +38,7 @@ final readonly class SyncResourceRolesAction
             throw new LogicException('Resource role assignment requires a persisted guarded subject in the exact team.');
         }
 
-        $actor = $this->actors->current();
+        $actor = $this->containment->roleWriter($this->actors->current(), $isProvisioning);
         $this->superAdmins->write($subject, function () use ($subject, $roleIds, $organisationId, $isProvisioning): void {
             $grantor = $this->containment->authorize($organisationId, 'role-sync', $isProvisioning);
             $relations = $this->roleRelation($subject);
@@ -67,7 +67,7 @@ final readonly class SyncResourceRolesAction
                 [...$subjectContext, 'role_public_ids' => $before],
                 [...$subjectContext, 'role_public_ids' => $after],
             );
-        }, $actor->user);
+        }, $actor);
     }
 
     /** @template SubjectType of Model
