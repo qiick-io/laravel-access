@@ -77,15 +77,15 @@ final readonly class CarriesActorContext
     }
 
     /**
-     * Build middleware from the currently bound context when it is an API actor.
+     * Build middleware from the current API actor, entered or signalled by its guard.
      *
      * @return list<self>
      */
     public static function forCurrentApiActor(): array
     {
-        $context = AccessContext::current();
+        $context = AccessContext::currentApiActor();
 
-        if ($context === null || ! $context->isApiActor()) {
+        if ($context === null) {
             return [];
         }
 

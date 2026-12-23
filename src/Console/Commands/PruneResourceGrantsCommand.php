@@ -21,10 +21,13 @@ final class PruneResourceGrantsCommand extends Command
 
     protected $description = 'Prune expired or revoked resource grants after their retained audit window';
 
+    /** One hundred years. Past the range of a date, a longer retention would wrap around and delete live grants. */
+    private const int MAXIMUM_RETENTION_DAYS = 36500;
+
     public function handle(DatabaseManager $database, ResourceGrantGovernanceContract $governance): int
     {
         $connection = $database->connection();
-        $cutoff = now('UTC')->subDays(config()->integer('access.resource_grants.prune_days'))->format('Y-m-d H:i:s');
+        $cutoff = now('UTC')->subDays(min(config()->integer('access.resource_grants.prune_days'), self::MAXIMUM_RETENTION_DAYS))->format('Y-m-d H:i:s');
         $candidates = $connection->table('resource_grants')->useWritePdo()->where(function (Builder $eligible) use ($cutoff): void {
             $eligible->where('revoked_at', '<=', $cutoff)->orWhere(function (Builder $expired) use ($cutoff): void {
                 $expired->whereNull('revoked_at')->where('expires_at', '<=', $cutoff);

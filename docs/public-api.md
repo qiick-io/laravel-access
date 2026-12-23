@@ -570,7 +570,7 @@ keep their names without a role suffix: see
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
 | `access.resource_grants.enabled` | `false` | Enable the resource grant and perimeter integration |
 | `access.resource_grants.migrations` | `true` | Run the resource grant migrations when the integration is enabled |
-| `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365 |
+| `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365. More than 36500 (one hundred years) counts as 36500 |
 | `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
 | `access.step_up.enabled` | `false` | Register browser identity confirmation routes and state |
 | `access.step_up.guard` | `web` | First-party Laravel session guard for confirmation |
