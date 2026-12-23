@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -102,9 +103,15 @@ it('refuses integer team columns in access:check until they are converted', func
         config()->set('permission.teams', true);
     }
 
+    $cacheKey = config()->string('permission.cache.key');
+    app(PermissionRegistrar::class)->getPermissions();
+    expect(Cache::has($cacheKey))->toBeTrue();
+
     AccessSchema::convertTeamKeysToUuid('organisations');
 
-    expect(DB::table('roles')->orderBy('id')->pluck('organisation_id')->all())->toBe([null, $first, $second])
+    // Spatie's cached roles still carried the integer teams.
+    expect(Cache::has($cacheKey))->toBeFalse()
+        ->and(DB::table('roles')->orderBy('id')->pluck('organisation_id')->all())->toBe([null, $first, $second])
         ->and(DB::table('model_has_roles')->orderBy('role_id')->pluck('organisation_id')->all())->toBe([$first, $second])
         ->and(DB::table('model_has_permissions')->pluck('organisation_id')->all())->toBe([$first])
         ->and(app(AccessSchemaService::class)->teamKeyProblems(Schema::getFacadeRoot()))->toBe([]);

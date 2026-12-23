@@ -110,16 +110,16 @@ final class AccessSchema
             $teamsByTable[$table] = [];
 
             foreach ($connection->table($table)->useWritePdo()->whereNotNull($teamKey)->distinct()->pluck($teamKey)->all() as $team) {
-                $team = is_int($team) || is_string($team) ? (string) $team : '';
-
                 if (Str::isUuid($team)) {
                     continue;
                 }
 
-                $uuid = $uuids[$team] ?? null;
+                $uuid = is_int($team) || is_string($team) ? ($uuids[$team] ?? null) : null;
 
-                if (! is_string($uuid) || ! Str::isUuid($uuid) || count(array_keys($uuids, $uuid, true)) !== 1) {
-                    throw new RuntimeException("Team [{$team}] in [{$table}.{$teamKey}] has no row with its own UUID in [{$organisationsTable}.{$uuidColumn}]; no team column was changed.");
+                if (! is_string($uuid) || ! Str::isUuid($uuid) || count(array_keys($uuids, $uuid)) !== 1) {
+                    $shownTeam = json_encode($team);
+
+                    throw new RuntimeException("Team [{$shownTeam}] in [{$table}.{$teamKey}] has no row with its own UUID in [{$organisationsTable}.{$uuidColumn}]; no team column was changed.");
                 }
 
                 $teamsByTable[$table][$team] = $uuid;
@@ -139,7 +139,7 @@ final class AccessSchema
     {
         $schema = $connection->getSchemaBuilder();
         $driver = $connection->getDriverName();
-        $isNullable = array_column($schema->getColumns($table), 'nullable', 'name')[$teamKey] ?? false;
+        $isNullable = array_any($schema->getColumns($table), static fn (array $column): bool => $column['name'] === $teamKey && $column['nullable']);
 
         // SQLite stores text in an integer column as it is. Changing the column
         // would rebuild the table, and dropping the old one cascades to its pivots.
