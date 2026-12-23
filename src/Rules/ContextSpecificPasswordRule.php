@@ -15,8 +15,8 @@ use Normalizer;
  * Rejects a password that is a context-specific word in disguise (NIST SP
  * 800-63B-4 §3.1.1.2: verifiers SHALL compare the entire password against
  * "context-specific words, such as the name of the service, the username, and
- * derivatives thereof"): the product's words, and the account's email local
- * part, name and username.
+ * derivatives thereof"): the product's words, and the account's email (whole
+ * and its local part), name and username.
  *
  * The whole password is compared, never a substring: it matches a word when,
  * after Unicode NFKC normalisation and case folding, its letters spell exactly
@@ -181,6 +181,12 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
 
                 if (! is_string($value) || strlen($value) > $this->maxAccountValueBytes()) {
                     continue;
+                }
+
+                if ($field === 'email') {
+                    // The whole address is as well known as its local part, and longer than the
+                    // policy minimum. Its length is already bounded by the raw value.
+                    $words[] = self::letters($value);
                 }
 
                 // Only the local part: the domain is shared by every account at that provider.
