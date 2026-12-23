@@ -9,6 +9,7 @@
 # qiick/laravel-access
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-access/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-access)
+[![Packagist](https://img.shields.io/packagist/v/qiick/laravel-access?include_prereleases)](https://packagist.org/packages/qiick/laravel-access)
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
@@ -27,9 +28,10 @@ Part of the qiick fleet.
 
 ## Status
 
-`1.0.0-rc.7` is the seventh 1.0 release candidate. The `1.0.0-rc.1` tag
-froze the [public API](./docs/public-api.md) and the published package
-migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
+The `1.0.0-rc.1` tag froze the [public API](./docs/public-api.md) and the
+published package migrations. This package is a 1.0 release candidate.
+See [CHANGELOG.md](./CHANGELOG.md) and [UPGRADING.md](./UPGRADING.md)
+before updating.
 
 ## Requirements
 
@@ -43,7 +45,7 @@ migrations. See [UPGRADING.md](./UPGRADING.md) before updating.
 ## Install
 
 ```bash
-composer require qiick/laravel-access:1.0.0-rc.7
+composer require qiick/laravel-access:^1.0@rc
 php artisan vendor:publish --tag=access-config
 ```
 
