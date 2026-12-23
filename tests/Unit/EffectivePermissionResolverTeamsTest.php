@@ -77,6 +77,7 @@ it('agrees permissionsFor with isSuperAdmin for an instance super-admin under te
 
     $registrar = Mockery::mock(PermissionRegistrar::class);
     $registrar->teams = true;
+    $registrar->shouldReceive('getPermissionsTeamId')->andReturn('org-A');
     app()->instance(PermissionRegistrar::class, $registrar);
 
     $resolver = new EffectivePermissionResolver(
