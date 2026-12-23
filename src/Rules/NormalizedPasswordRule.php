@@ -58,6 +58,9 @@ final class NormalizedPasswordRule extends Password
         // A nonempty string stays nonempty after NFKC, and lengths cannot be negative.
         $contentRule->min = 0; // @pest-mutate-ignore:DecrementInteger,IncrementInteger
         $contentRule->max = 0;
+        // Whitespace alone is no password. NFKC has turned no-break and wide
+        // spaces into plain ones, which the form's own `required` did not see.
+        $contentRule->required = true;
         $isValid = $contentRule->passesNormalized($attribute, $value);
         $this->messages = $contentRule->messages;
 

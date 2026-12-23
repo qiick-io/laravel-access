@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\Grammars\MySqlGrammar;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -115,6 +115,10 @@ it('commits a valid write', function (): void {
 });
 
 it('refuses to write while the connection reads uncommitted changes, as the guard does', function (): void {
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('The pragma is SQLite only; the engine group covers the other isolation levels.');
+    }
+
     $user = exclusiveUser('reader');
     $hasWriteRun = false;
     DB::statement('pragma read_uncommitted = 1');
@@ -484,14 +488,18 @@ it('locks the assignments it searches for a recount, and not for a role write', 
     usePackageGroupsForExclusiveWrites();
     exclusiveUser('super-admin');
     $connection = DB::connection();
-    // SQLite has no FOR UPDATE; MySQL's grammar shows it. Backticks are valid in SQLite.
-    $connection->setQueryGrammar(new class($connection) extends MySqlGrammar
-    {
-        protected function compileLock(Builder $query, $value): string
+
+    // SQLite compiles no lock clause, so its grammar marks the request instead.
+    if ($connection->getDriverName() === 'sqlite') {
+        $connection->setQueryGrammar(new class($connection) extends SQLiteGrammar
         {
-            return $value === true ? '/* for update */' : '';
-        }
-    });
+            protected function compileLock(Builder $query, $value): string
+            {
+                return $value === true ? '/* for update */' : '';
+            }
+        });
+    }
+
     $locked = static function (bool ...$shouldLock) use ($connection): array {
         $connection->flushQueryLog();
         $connection->enableQueryLog();

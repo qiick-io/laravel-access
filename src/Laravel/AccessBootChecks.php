@@ -178,7 +178,7 @@ final class AccessBootChecks
     }
 
     /**
-     * @throws RuntimeException when a guard, route or type list is not a list of strings
+     * @throws RuntimeException when a guard, route or type list is not a list of strings, or an exemption covers every route
      */
     private function assertStringListSettings(ConfigRepository $config): void
     {
@@ -194,6 +194,10 @@ final class AccessBootChecks
             if (! $isListOfStrings) {
                 throw new RuntimeException("access.{$key} must be a list of strings.");
             }
+        }
+
+        if (preg_grep('/^\*+$/', $config->array('access.two_factor.exempt_route_names')) !== []) {
+            throw new RuntimeException('access.two_factor.exempt_route_names must not contain a bare *: it exempts every named route from two-factor authentication.');
         }
     }
 

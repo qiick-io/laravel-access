@@ -580,7 +580,7 @@ keep their names without a role suffix: see
 | `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
 | `access.passwords.mfa_required` | `false` | The product requires a second factor at every password sign-in; `medium` and `weak` need it |
 | `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be a disguised form of, next to `app.name` and the account's email local part, name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
-| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
+| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Boot refuses a bare `*`. Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
 Set guard classifications and the permission enum in the product's
 `config/access.php`.
