@@ -163,7 +163,9 @@ jobs:
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
-        options: ${{ matrix.database.options }}
+        # The tests drop and create tables, which MySQL and MariaDB write to disk one by one.
+        # In memory that wait is gone. PostgreSQL ignores the mount.
+        options: ${{ matrix.database.options }} --tmpfs /var/lib/mysql
     steps:
       - name: Checkout
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'
@@ -215,7 +217,7 @@ jobs:
           MARIADB_DATABASE: qiick_package
         ports:
           - 3306:3306
-        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20 --tmpfs /var/lib/mysql
     steps:
       - name: Checkout
         if: needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true'

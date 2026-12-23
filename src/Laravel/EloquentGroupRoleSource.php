@@ -88,7 +88,7 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
                 });
 
             if ($teamId !== null) {
-                $scope->orWhere('user_groups.organisation_id', $teamId);
+                GroupRoleBoundaryService::orWhereOrganisation($scope, 'user_groups.organisation_id', $teamId);
             }
         });
     }

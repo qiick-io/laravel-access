@@ -13,6 +13,7 @@ use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\AuthorizationResponderContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Enums\PasswordPolicyEnum;
@@ -96,6 +97,26 @@ final class AccessBootChecks
         if ($memberTable !== MigrationSettings::usersTable()) {
             throw new RuntimeException(
                 "{$key} [{$memberModel}] uses the table [{$memberTable}], but user_group_user.user_id points at [".MigrationSettings::usersTable().']; set access.users_table or the member model to the same table (see docs/adoption.md).',
+            );
+        }
+    }
+
+    /**
+     * With Spatie teams on, the default NoTeamContext never knows the current
+     * organisation: its switchTo() changes nothing, so an owner ceiling or a
+     * queued job would read whichever team Spatie last had. The package
+     * provider runs it once the application has booted, when every product
+     * provider has set its bindings and config; access:check repeats it.
+     *
+     * @throws RuntimeException when permission.teams is on and no team context is bound
+     */
+    public function assertTeamContextTracksSpatieTeams(ConfigRepository $config): void
+    {
+        // Spatie reads any truthy value as on. The alias stays only while
+        // nothing rebinds the contract.
+        if ($config->get('permission.teams') && $this->app->isAlias(TeamContextContract::class)) {
+            throw new RuntimeException(
+                'permission.teams is on, but TeamContextContract is still the default NoTeamContext, which cannot keep organisations apart; bind it to SpatieTeamContext (see docs/adoption.md).',
             );
         }
     }
