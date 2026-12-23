@@ -70,6 +70,7 @@ use Qiick\Access\Groups\UserGroup;
 use Qiick\Access\Groups\UserGroupAssignmentPivot;
 use Qiick\Access\Groups\UserGroupPolicy;
 use Qiick\Access\Groups\WriteResourceGroupAction;
+use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\ResourceAccessServiceProvider;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\Resources\ActivateResourcePolicyAction;
@@ -1159,6 +1160,28 @@ it('names each missing required resource binding even when other bindings exist'
     ResourceRegistryService::class, PerimeterActorResolverContract::class, ActiveUsersContract::class,
     ResourceGrantGovernanceContract::class, ResourceRoleDelegationContract::class,
 ]);
+
+it('keeps live and retained grants when the retention is the largest integer', function (): void {
+    $live = createPerimeterGrant();
+    $revoked = createPerimeterGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    app(WriteResourceGrantAction::class)->revoke($revoked, PERIMETER_ORGANISATION, 'fixture-explicit-revocation');
+    // An active grant that expires in twelve hours.
+    DB::table('resource_grants')->where('public_id', $live)->update(['expires_at' => now('UTC')->addHours(12)->format('Y-m-d H:i:s')]);
+    config()->set('access.resource_grants.prune_days', PHP_INT_MAX);
+    app(AccessBootChecks::class)->assertConfigValues(config());
+    Artisan::registerCommand(app(PruneResourceGrantsCommand::class));
+
+    expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
+        ->and(DB::table('resource_grants')->whereIn('public_id', [$live, $revoked])->count())->toBe(2);
+
+    // The longest retention is one hundred years, to the day.
+    $this->travelTo(now('UTC')->startOfSecond());
+    DB::table('resource_grants')->where('public_id', $live)->update(['expires_at' => now('UTC')->subDays(36500)->addSecond()->format('Y-m-d H:i:s')]);
+    DB::table('resource_grants')->where('public_id', $revoked)->update(['revoked_at' => now('UTC')->subDays(36500)->format('Y-m-d H:i:s')]);
+
+    expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
+        ->and(DB::table('resource_grants')->whereIn('public_id', [$live, $revoked])->pluck('public_id')->all())->toBe([$live]);
+});
 
 it('registers resource migrations and the single-server daily prune only when configured', function (bool $enabled): void {
     config()->set('auth.providers.users.model', PerimeterRoleFixtureUser::class);
