@@ -115,6 +115,10 @@ it('commits a valid write', function (): void {
 });
 
 it('refuses to write while the connection reads uncommitted changes, as the guard does', function (): void {
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('The pragma is SQLite only; the engine group covers the other isolation levels.');
+    }
+
     $user = exclusiveUser('reader');
     $hasWriteRun = false;
     DB::statement('pragma read_uncommitted = 1');

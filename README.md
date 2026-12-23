@@ -129,6 +129,7 @@ password hash, so no product keeps its own copy.
 - **Rule.** The provider registers `Password::defaults()` with
   `PasswordPolicyService::rule()`: a minimum length only (15 characters by
   default, counted in characters), a maximum of 128, no composition rules,
+  no password of whitespace alone,
   the shipped blocklist of common and breached passwords
   (`CommonPasswordRule`, no network) and the context-specific words
   (`ContextSpecificPasswordRule`). There is no forced rotation.
@@ -138,7 +139,7 @@ password hash, so no product keeps its own copy.
   account's email local part, name or username (whole, or one of its first
   four parts) is refused. The whole password is compared: after NFKC
   normalisation and case folding, its letters must spell exactly the word,
-  and every other character must be a separator, digit or symbol anywhere,
+  once or repeated, and every other character must be a separator, digit or symbol anywhere,
   or a substitution for the next letter (`4`/`@` for a, `3` for e,
   `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). So
   `5U-p3r9@DM!n#2026` matches `superadmin`, but `Willow-copper-orbit` does
