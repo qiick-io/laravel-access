@@ -147,18 +147,16 @@ final readonly class WriteResourceGroupAction
             $grantor = $isEnrolment || $isProvisioning
                 ? $this->containment->authorize($storedGroup->organisation_id, $operation, $isProvisioning)
                 : $this->governance->authorize($storedGroup->organisation_id, $operation);
-            $members = [];
+            // A membership change moves the roles of that one user only. A role
+            // sync, deletion or restore moves those of every member.
+            $members = $newMember === null ? [] : [$newMember];
 
-            foreach ($storedGroup->members()->get() as $member) {
+            foreach ($newMember === null ? $storedGroup->members()->get() : [] as $member) {
                 if (! $member instanceof Authenticatable) {
                     throw new LogicException('A resource group has an unrecognized member model.');
                 }
 
                 $members[] = $member;
-            }
-
-            if ($newMember !== null) {
-                $members[] = $newMember;
             }
 
             $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning): void {

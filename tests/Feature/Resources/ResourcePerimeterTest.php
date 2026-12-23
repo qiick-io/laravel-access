@@ -3749,3 +3749,38 @@ it('keeps an attribute-bearing perimeter within the SQLite 3.45 parser stack und
     DB::table('resource_grant_terms')->where('constraint_name', 'fixture.area')->update(['operand_type' => 'uuid']);
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest(), [1, 2, 3]))->toBe([2]);
 });
+
+it('adds one member without rechecking every existing member of a large group', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange');
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $countQueries = static function (Closure $work): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $work();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $newUser = static fn (int $number): SpatieUser => SpatieUser::query()->forceCreate(['id' => 1000 + $number, 'name' => "member{$number}"]);
+
+    $first = $countQueries(fn () => $action->addMember($group, $newUser(0), isProvisioning: true));
+    $now = now('UTC')->format('Y-m-d H:i:s');
+
+    for ($number = 1; $number <= 200; $number++) {
+        DB::table('user_group_user')->insert(['user_group_id' => $group->getKey(), 'user_id' => $newUser($number)->getKey(), 'created_at' => $now, 'updated_at' => $now]);
+    }
+
+    $later = $countQueries(fn () => $action->addMember($group, $newUser(201), isProvisioning: true));
+
+    $removal = $countQueries(fn () => $action->removeMember($group, $newUser(202), isProvisioning: true));
+    // A role sync still covers every member, in set queries.
+    $sync = $countQueries(fn () => $action->syncRoles($group, [], isProvisioning: true));
+
+    expect($later)->toBe($first)
+        ->and($removal)->toBeLessThanOrEqual($first)
+        ->and($sync)->toBeLessThan($first * 2);
+});

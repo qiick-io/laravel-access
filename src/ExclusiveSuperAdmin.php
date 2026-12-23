@@ -189,9 +189,7 @@ final class ExclusiveSuperAdmin
      */
     private function writeWithAuthority(Model|array $users, Closure $write, ?Authenticatable $actor, bool $canTrustUnattendedWrite): mixed
     {
-        $users = Arr::wrap($users);
-        // A stable lock order, so two writes over the same users cannot deadlock.
-        usort($users, fn (Model $first, Model $second): int => $first->getKey() <=> $second->getKey());
+        $users = array_values(Arr::wrap($users));
         $connection = $this->connectionOf($users);
         SuperAdminMutex::assertCommittedIsolation($connection);
 
@@ -201,37 +199,41 @@ final class ExclusiveSuperAdmin
                 // lock: on InnoDB the first plain read fixes the snapshot.
                 SuperAdminMutex::acquire($connection);
 
-                foreach ($users as $user) {
-                    if ($user->newQueryWithoutScopes()->whereKey($user->getKey())->lockForUpdate()->first() === null) {
-                        throw new LogicException('ExclusiveSuperAdmin::write() needs every user row to exist.');
-                    }
-                }
+                $this->lockRows($users);
 
                 // The actor's authority as it stands before the write: a write
                 // never grants the authority that allows it.
                 $actorMayManage = $actor === null ? $canTrustUnattendedWrite : $this->mayManageSuperAdmins($actor);
                 $wasEffective = [];
 
-                foreach ($users as $index => $user) {
+                // Only a holder of super-admin can break the rule, so a large
+                // group costs a few set queries, not a check of every member.
+                foreach ($users as $user) {
+                    $this->resolver->forget($user);
+                }
+
+                foreach ($this->resolver->possibleSuperAdmins($users) as $index => $user) {
                     if (! $actorMayManage && $this->resolver->hasScheduledSuperAdminRole($user)) {
                         throw ExclusiveSuperAdminException::scheduledChangeBy($user);
                     }
 
-                    $this->resolver->forget($user);
                     $wasEffective[$index] = $this->resolver->hasEffectiveSuperAdminAssignment($user);
                 }
 
                 $result = $write();
 
-                foreach ($users as $index => $user) {
-                    $this->assertHeldAlone($user);
+                foreach ($users as $user) {
                     // The write may have skipped Spatie's events (a raw pivot).
                     $this->resolver->forget($user);
+                }
+
+                foreach ($this->resolver->possibleSuperAdmins($users) as $index => $user) {
+                    $this->assertHeldAlone($user);
 
                     // Check pending first so a grant that starts between reads is still caught.
                     if (! $actorMayManage
                         && ($this->resolver->hasScheduledSuperAdminRole($user)
-                            || (! $wasEffective[$index] && $this->resolver->hasEffectiveSuperAdminAssignment($user)))
+                            || (! ($wasEffective[$index] ?? false) && $this->resolver->hasEffectiveSuperAdminAssignment($user)))
                     ) {
                         throw ExclusiveSuperAdminException::promotionBy($user);
                     }
@@ -244,6 +246,25 @@ final class ExclusiveSuperAdmin
             foreach ($users as $user) {
                 // forget() also drops the loaded roles relation.
                 $this->resolver->forget($user);
+            }
+        }
+    }
+
+    /**
+     * Locks every user row in key order, so two writes over the same users
+     * cannot deadlock.
+     *
+     * @param  list<Model&Authenticatable>  $users
+     *
+     * @throws LogicException when a row is missing
+     */
+    private function lockRows(array $users): void
+    {
+        foreach (EffectivePermissionResolver::userKeyChunks($users) as [$user, $keys]) {
+            $locked = $user->newQueryWithoutScopes()->whereKey($keys)->orderBy($user->getQualifiedKeyName())->lockForUpdate()->pluck($user->getQualifiedKeyName());
+
+            if ($locked->count() !== count($keys)) {
+                throw new LogicException('ExclusiveSuperAdmin::write() needs every user row to exist.');
             }
         }
     }

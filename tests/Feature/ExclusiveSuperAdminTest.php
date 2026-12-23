@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -448,13 +449,56 @@ it('locks the users in key order', function (): void {
 
     app(ExclusiveSuperAdmin::class)->write([$second, $first], fn (): null => null);
 
-    $lockedIds = collect(DB::getQueryLog())
-        ->filter(fn (array $query): bool => str_starts_with($query['query'], 'select * from "users"'))
-        ->map(fn (array $query): mixed => $query['bindings'][0])
-        ->values()
-        ->all();
+    // One statement locks every row, so the database takes them in this order.
+    $locks = collect(DB::getQueryLog())->pluck('query')
+        ->filter(fn (string $query): bool => str_starts_with($query, 'select "users"."id" from "users"') && str_contains($query, 'order by'))
+        ->values()->all();
 
-    expect($lockedIds)->toBe([$first->id, $second->id]);
+    expect($locks)->toBe(["select \"users\".\"id\" from \"users\" where \"users\".\"id\" in ({$first->id}, {$second->id}) order by \"users\".\"id\" asc"]);
+});
+
+it('checks a large group in set queries, and still finds its one super-admin', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $users = array_map(static fn (): SpatieUser => exclusiveUser(), range(1, 250));
+    $count = static function (array $users): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(ExclusiveSuperAdmin::class)->write($users, fn (): null => null);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+
+    // Two IN lists of at most 200 users instead of one.
+    expect($count($users))->toBeLessThan($count([$users[0]]) * 2);
+
+    // The holder is in the second list, listed twice, and gains a second role in the write.
+    $holder = $users[249];
+    $holder->roles()->attach(Role::findByName('super-admin'));
+
+    expect(fn () => app(ExclusiveSuperAdmin::class)->write([...$users, $holder], fn () => $holder->roles()->attach(Role::findByName('reader'))))
+        ->toThrow(ExclusiveSuperAdminException::class, "User [{$holder->id}]");
+});
+
+it('checks a user whose model reports roles in its own way', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $user = (new class extends SpatieUser
+    {
+        protected $table = 'users';
+
+        public function getRoleNames(): Collection
+        {
+            return collect(['super-admin']);
+        }
+    })->forceFill(['id' => exclusiveUser()->id]);
+
+    expect(app(EffectivePermissionResolver::class)->possibleSuperAdmins([$user]))->toBe([$user])
+        ->and(app(EffectivePermissionResolver::class)->possibleSuperAdmins([exclusiveUser()]))->toBe([]);
+});
+
+it('refuses to write for a user that was never saved', function (): void {
+    expect(fn () => app(ExclusiveSuperAdmin::class)->write(new SpatieUser, fn (): null => null))
+        ->toThrow(LogicException::class, 'needs persisted users');
 });
 
 it('reads the effective super-admin state fresh before the write', function (): void {
