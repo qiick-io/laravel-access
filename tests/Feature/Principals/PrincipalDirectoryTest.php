@@ -241,7 +241,7 @@ it('returns the instance principal another worker created concurrently (P3)', fu
  * connection, all released at the same instant, and returns what each one
  * returned (or the exception it threw) with the microtime it started and
  * finished, so the caller can prove the runs overlapped. Real processes, not a
- * second connection in one process: checklist item 5.
+ * second connection in one process.
  *
  * @param  Closure(int): array<string, string>  $work
  * @return list<array<string, mixed>>

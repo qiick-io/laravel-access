@@ -8,7 +8,7 @@ use LogicException;
 
 /**
  * A user who still has principals cannot be deleted: principals.user_id is
- * ON DELETE RESTRICT (decision 2026-11-24, erasure is a job). Products route
+ * ON DELETE RESTRICT (erasure is a job, never a cascade). Products route
  * user deletion (for example Fortify's DeleteUser) through their erasure
  * orchestrator, which runs Erasure\AccessEraser before the user row goes.
  *
