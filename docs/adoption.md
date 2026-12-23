@@ -57,7 +57,7 @@ Each product:
 
 1. Binds `ActorContextData` after credential verification (`AccessContext::enter`).
 2. Binds `PermissionVocabularyContract`, `RoleCatalogContract`, `GroupRoleSourceContract` (default
-   Eloquent), `TeamContextContract` (`NoTeamContext` today), the 2FA policy and
+   Eloquent), `TeamContextContract` (`SpatieTeamContext` with Spatie teams, else the default `NoTeamContext`), the 2FA policy and
    responder, and the authorization responder.
 3. Sets `permission.register_permission_check_method` to `false` and
    `permission.events_enabled` to `true`.
@@ -455,7 +455,8 @@ only for models on the table and connection of `access.group_member_model`
 same id, a subclass with its own table included, inherits no group roles. With
 teams, bind `TeamContextContract` to `SpatieTeamContext` through the container
 (`singleton(TeamContextContract::class, SpatieTeamContext::class)`): that binding wires
-the resolver flush its constructor requires. `isDirectSuperAdmin()` is the same filter-off check for a **direct**
+the resolver flush its constructor requires. Boot and `access:check` refuse
+`permission.teams` with the default `NoTeamContext`. `isDirectSuperAdmin()` is the same filter-off check for a **direct**
 role only — products use it with `TwoFactorPolicyContract::hasUsableFactor()` for
 break-glass; the OIDC break-glass seam stays outside this package.
 

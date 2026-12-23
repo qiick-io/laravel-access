@@ -26,6 +26,7 @@ use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Data\PreloadedPermissionFactsData;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
+use Qiick\Access\Groups\GroupRoleBoundaryService;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use ReflectionMethod;
 use Spatie\Permission\PermissionRegistrar;
@@ -266,7 +267,7 @@ final class EffectivePermissionResolver
 
     private function preloadBoundary(Model $user): string
     {
-        return json_encode([$user::class, $user->getTable(), $this->teamKey(), $this->registrar->getPermissionsTeamId()], JSON_THROW_ON_ERROR);
+        return json_encode([$user::class, $user->getTable(), $this->teamKey()], JSON_THROW_ON_ERROR);
     }
 
     private function preloadedFacts(Authenticatable $user): ?PreloadedPermissionFactsData
@@ -998,9 +999,17 @@ final class EffectivePermissionResolver
         }
     }
 
+    /**
+     * Both ids that shape a result: group roles follow the team context, direct
+     * roles follow Spatie's own team id. A context that does not track Spatie's
+     * id must never let one organisation's entry answer for another (C29).
+     */
     private function teamKey(): string
     {
-        return var_export($this->teamContext->currentId(), true);
+        return var_export([
+            $this->teamContext->currentId(),
+            $this->registrar->teams ? $this->registrar->getPermissionsTeamId() : null,
+        ], true);
     }
 
     /**
@@ -1305,7 +1314,8 @@ final class EffectivePermissionResolver
         }
 
         $query->where(static function (Builder $boundary) use ($teamColumn, $teamId): void {
-            $boundary->whereNull($teamColumn)->orWhere($teamColumn, $teamId);
+            $boundary->whereNull($teamColumn);
+            GroupRoleBoundaryService::orWhereOrganisation($boundary->getQuery(), $teamColumn, $teamId);
         });
     }
 
