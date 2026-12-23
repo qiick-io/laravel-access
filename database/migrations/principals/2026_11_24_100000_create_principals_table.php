@@ -10,7 +10,7 @@ use Qiick\Access\Laravel\AccessSchema;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /*
- * Package-owned principals table. The table name is
+ * Package-owned principals table (design §15.2 / §15.3). The table name is
  * fixed. user_id and created_by reference access.users_table or the auth users
  * provider model table (default "users"). organisation_id has no foreign key
  * here: the product adds it to its own organisations table, restrict on
@@ -18,7 +18,7 @@ use Qiick\Access\Laravel\MigrationSettings;
  * stored generated column), then calls AccessSchema::ensureConstraints().
  * Products generate ids as UUID v7 in the model.
  *
- * user_id is ON DELETE RESTRICT: erasure is a job,
+ * user_id is ON DELETE RESTRICT (decision 2026-11-24): erasure is a job,
  * never a cascade, and PrincipalDirectory::eraseUser() unlinks the
  * principals before the user row goes. It also lets MySQL and MariaDB accept
  * user_id in the generated column and the CHECK below, which they refuse
@@ -38,7 +38,7 @@ use Qiick\Access\Laravel\MigrationSettings;
  * connection. A null connection uses the source's default slot.
  *
  * Every date column is DATETIME, not TIMESTAMP: MySQL's TIMESTAMP ends on
- * 2038-01-19.
+ * 2038-01-19 (pre-freeze decision 2026-11-30).
  *
  * When access.principals.organisation_required is true, AccessSchema adds the
  * organisation rule (a CHECK, triggers on SQLite). The config is read when

@@ -10,7 +10,7 @@ use Qiick\Access\Laravel\AccessSchema;
 use Qiick\Access\Laravel\MigrationSettings;
 
 /*
- * Package-owned group tables.
+ * Package-owned group tables (standards A12 / decision 2026-11-22, Q5).
  * Names are fixed: user_groups, user_group_user, user_group_role — never
  * configurable. Spatie's tables stay Spatie's; this migration never creates
  * or alters them. role_id references permission.table_names.roles
@@ -49,7 +49,7 @@ use Qiick\Access\Laravel\MigrationSettings;
  * managed MySQL (sql_require_primary_key) refuses a table without one.
  *
  * Every date column is DATETIME, not TIMESTAMP: MySQL's TIMESTAMP ends on
- * 2038-01-19, and these tables are frozen at 1.0.
+ * 2038-01-19, and these tables are frozen at 1.0 (pre-freeze decision 2026-11-30).
  */
 return new class extends Migration
 {
