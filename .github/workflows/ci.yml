@@ -331,15 +331,19 @@ jobs:
 
   # Per-class mutation at >= 95% (checklist item 3): every file in src/ on
   # push and nightly, the classes a pull request changes otherwise.
+  # Five shards reached 54.8 of 60 minutes on the nightly run. AccessBootChecks
+  # alone takes 20 to 26 minutes depending on the runner, and with ten shards
+  # its bucket still reached 41. Sixteen keep the heaviest near 26 to 33
+  # minutes; 45 leaves headroom for runner variance.
   mutation-shards:
-    name: Mutation (shard ${{ matrix.shard }}/5)
+    name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: package-matrix
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
       # Not only mutate-classes: the shared plan leaves src/Testing/ out, and
       # the script adds the changed test helpers itself.
@@ -372,7 +376,7 @@ jobs:
           MUTATE_SCOPE: ${{ needs.package-matrix.outputs.mutate-scope }}
           MUTATE_CLASSES: ${{ needs.package-matrix.outputs.mutate-classes }}
           MUTATE_SHARD: ${{ matrix.shard }}
-          MUTATE_SHARDS: 5
+          MUTATE_SHARDS: ${{ strategy.job-total }}
           MUTATE_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/mutate-per-class.sh
 
@@ -389,7 +393,7 @@ jobs:
         run: test "${SHARDS_RESULT}" = success
 
   standards:
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@94a9bb9d3948f8f07d472854e0a58002745d18cd # app-ui develop after #503
     with:
       standards: true
       registry: false
