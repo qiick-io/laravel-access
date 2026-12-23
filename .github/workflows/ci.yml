@@ -332,8 +332,9 @@ jobs:
   # Per-class mutation at >= 95% (checklist item 3): every file in src/ on
   # push and nightly, the classes a pull request changes otherwise.
   # Five shards reached 54.8 of 60 minutes on the nightly run. AccessBootChecks
-  # alone takes about 20 minutes, so ten shards keep the heaviest bucket near
-  # 33 minutes; 45 leaves headroom for runner variance.
+  # alone takes 20 to 26 minutes depending on the runner, and with ten shards
+  # its bucket still reached 41. Sixteen keep the heaviest near 26 to 33
+  # minutes; 45 leaves headroom for runner variance.
   mutation-shards:
     name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: package-matrix
@@ -342,7 +343,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
       # Not only mutate-classes: the shared plan leaves src/Testing/ out, and
       # the script adds the changed test helpers itself.
