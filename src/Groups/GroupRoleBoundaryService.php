@@ -6,6 +6,8 @@ namespace Qiick\Access\Groups;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\MySqlGrammar;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use LogicException;
 
 /**
@@ -18,9 +20,46 @@ final class GroupRoleBoundaryService
     public static function restrict(Builder $query, string $roleOrganisationColumn): void
     {
         $query->where(static function (Builder $boundary) use ($roleOrganisationColumn): void {
-            $boundary->whereNull($roleOrganisationColumn)
-                ->orWhereColumn($roleOrganisationColumn, 'user_groups.organisation_id');
+            $boundary->whereNull($roleOrganisationColumn);
+            self::orWhereText($boundary, self::organisationText($boundary, $roleOrganisationColumn).' = '.self::organisationText($boundary, 'user_groups.organisation_id'));
         });
+    }
+
+    /**
+     * Adds the rows of exactly this organisation. The caller has already
+     * narrowed the query by user or role id, so the comparison needs no index.
+     */
+    public static function orWhereOrganisation(Builder $query, string $column, string|int $organisationId): void
+    {
+        $value = $query->getGrammar() instanceof PostgresGrammar ? strtolower((string) $organisationId) : (string) $organisationId;
+
+        self::orWhereText($query, self::organisationText($query, $column).' = ?', [$value]);
+    }
+
+    /**
+     * Organisation ids compare as text. Spatie's stock team column is a bigint:
+     * MySQL would read a UUID as its leading digits and match team 195 to
+     * organisation "195a4567-…", and PostgreSQL refuses the comparison.
+     */
+    private static function organisationText(Builder $query, string $column): string
+    {
+        $grammar = $query->getGrammar();
+        $wrapped = $grammar->wrap($column);
+
+        return match (true) {
+            // MariaDB's grammar extends MySQL's.
+            $grammar instanceof MySqlGrammar => "CAST({$wrapped} AS CHAR(36))",
+            // PostgreSQL prints a uuid in lower case, whatever case it was given in.
+            $grammar instanceof PostgresGrammar => "lower(CAST({$wrapped} AS text))",
+            default => "CAST({$wrapped} AS text)",
+        };
+    }
+
+    /** @param  list<string>  $bindings */
+    private static function orWhereText(Builder $query, string $comparison, array $bindings = []): void
+    {
+        // @phpstan-ignore argument.type (only grammar-wrapped column names, never a value)
+        $query->orWhereRaw($comparison, $bindings);
     }
 
     public static function appliesTo(string $pivotTable): bool
