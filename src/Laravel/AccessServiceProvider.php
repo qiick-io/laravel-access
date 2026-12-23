@@ -116,7 +116,10 @@ final class AccessServiceProvider extends ServiceProvider
      */
     private function registerTeamsAndGroups(): void
     {
-        $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
+        // An alias, so the boot checks can tell this default from a product
+        // binding without building the product's (binding drops it).
+        $this->app->singleton(NoTeamContext::class);
+        $this->app->alias(NoTeamContext::class, TeamContextContract::class);
 
         // Products enabling teams bind TeamContextContract to SpatieTeamContext; this
         // binding is what wires the resolver flush into switchTo() (C29).
@@ -274,7 +277,10 @@ final class AccessServiceProvider extends ServiceProvider
 
         $this->app->make(AccessBootChecks::class)->assert();
         $this->app->booted(function (): void {
-            $this->app->make(AccessBootChecks::class)->assertGroupMemberModelOnTheGroupConnection($this->app->make(ConfigRepository::class));
+            $checks = $this->app->make(AccessBootChecks::class);
+            $config = $this->app->make(ConfigRepository::class);
+            $checks->assertTeamContextTracksSpatieTeams($config);
+            $checks->assertGroupMemberModelOnTheGroupConnection($config);
         });
 
         foreach (['groups', 'principals', 'locks'] as $migrationSet) {

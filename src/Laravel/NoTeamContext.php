@@ -7,8 +7,9 @@ namespace Qiick\Access\Laravel;
 use Qiick\Access\Contracts\TeamContextContract;
 
 /**
- * Default TeamContextContract when Spatie teams are off (all four products today).
- * switchTo is a no-op: there is no organisation id to track.
+ * Default TeamContextContract when Spatie teams are off.
+ * switchTo is a no-op: there is no organisation id to track. With
+ * permission.teams on, boot refuses this default: bind SpatieTeamContext.
  *
  * @api
  */
