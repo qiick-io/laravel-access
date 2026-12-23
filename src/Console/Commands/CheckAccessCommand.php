@@ -49,6 +49,7 @@ final class CheckAccessCommand extends Command
 
         try {
             $checks->assert();
+            $checks->assertTeamContextTracksSpatieTeams($config);
             $this->getLaravel()->make(EffectivePermissionResolver::class);
         } catch (Throwable $exception) {
             $problems[] = $exception->getMessage();
