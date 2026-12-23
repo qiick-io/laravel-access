@@ -244,7 +244,7 @@ final class EloquentGroupRoleSource implements GroupRoleWriteSourceContract
      *
      * @internal
      */
-    public function possibleInstanceHolders(Authenticatable $user, array $roleIds, bool $shouldLock = true): array
+    public function possibleInstanceHolders(Authenticatable $user, array $roleIds, bool $shouldLock): array
     {
         $connectionName = $this->database->getDefaultConnection();
 

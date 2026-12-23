@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\MySqlGrammar;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -476,6 +478,36 @@ it('checks a large group in set queries, and still finds its one super-admin', f
 
     expect(fn () => app(ExclusiveSuperAdmin::class)->write([...$users, $holder], fn () => $holder->roles()->attach(Role::findByName('reader'))))
         ->toThrow(ExclusiveSuperAdminException::class, "User [{$holder->id}]");
+});
+
+it('locks the assignments it searches for a recount, and not for a role write', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    exclusiveUser('super-admin');
+    $connection = DB::connection();
+    // SQLite has no FOR UPDATE; MySQL's grammar shows it. Backticks are valid in SQLite.
+    $connection->setQueryGrammar(new class($connection) extends MySqlGrammar
+    {
+        protected function compileLock(Builder $query, $value): string
+        {
+            return $value === true ? '/* for update */' : '';
+        }
+    });
+    $locked = static function (bool ...$shouldLock) use ($connection): array {
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+        app(EffectivePermissionResolver::class)->superAdminCandidates(SpatieUser::query(), ...$shouldLock);
+        $connection->disableQueryLog();
+
+        return array_map(static fn (array $query): bool => str_contains($query['query'], 'for update'), $connection->getQueryLog());
+    };
+
+    try {
+        // The role, its direct holders, and the members of its instance groups.
+        expect($locked())->toBe([true, true, true])
+            ->and($locked(false))->toBe([false, false, false]);
+    } finally {
+        $connection->useDefaultQueryGrammar();
+    }
 });
 
 it('checks a user whose model reports roles in its own way', function (): void {
