@@ -44,22 +44,64 @@ before updating.
 
 ## Install
 
-```bash
-composer require qiick/laravel-access:^1.0@rc
-php artisan vendor:publish --tag=access-config
-```
+The package refuses to boot until its settings and bindings are in place, and
+no Artisan command runs before that. Follow this order.
 
-Products must bind `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorResponderContract` and
-`AuthorizationResponderContract`, set `permission.register_permission_check_method` to
-`false`, and call `AccessContext::enter()` after verifying a credential. See
-[docs/adoption.md](./docs/adoption.md) and
-[docs/reference-contracts.md](./docs/reference-contracts.md).
+1. Install without the Composer scripts, which would boot the application, and
+   copy both config files by hand:
+
+   ```bash
+   composer require qiick/laravel-access:^1.0@rc --no-scripts
+   cp vendor/spatie/laravel-permission/config/permission.php config/permission.php
+   cp vendor/qiick/laravel-access/config/access.php config/access.php
+   ```
+
+2. In `config/permission.php`, set `register_permission_check_method` to `false`
+   and `events_enabled` to `true`. In `config/access.php`, set `permission_enum`
+   to your permission enum, a string-backed enum with one case per permission.
+3. Write one class for each of the four contracts below and bind them in the
+   `register()` method of a service provider. Their duties are in
+   [docs/reference-contracts.md](./docs/reference-contracts.md).
+
+   ```php
+   $this->app->bind(RoleCatalogContract::class, RoleCatalogService::class);
+   $this->app->bind(TwoFactorPolicyContract::class, TwoFactorPolicyService::class);
+   $this->app->bind(TwoFactorResponderContract::class, TwoFactorResponderService::class);
+   $this->app->bind(AuthorizationResponderContract::class, AuthorizationResponderService::class);
+   ```
+
+4. Add Spatie's `HasRoles` trait to the user model.
+5. Discover the package, and publish Spatie's migration with the package's tag:
+
+   ```bash
+   php artisan package:discover
+   php artisan vendor:publish --tag=access-permission-migrations
+   ```
+
+   Spatie's own tag dates the file today. It would then run after the group
+   tables, which need the roles table, and `migrate` would stop on MySQL,
+   MariaDB and PostgreSQL.
+6. Create the tables and check the installation:
+
+   ```bash
+   php artisan migrate
+   php artisan access:check
+   ```
+
+For Spatie teams (organisations), also do this between steps 5 and 6: set
+`teams` to `true` and `column_names.team_foreign_key` to `organisation_id` in
+`config/permission.php`, bind `TeamContextContract` to `SpatieTeamContext`, and
+change the three `unsignedBigInteger` team columns in the published migration
+to `uuid`.
+
+Call `AccessContext::enter()` after verifying a credential. See
+[docs/adoption.md](./docs/adoption.md).
 
 Products can replace the default principal directory by binding
 `Qiick\Access\Contracts\PrincipalDirectoryContract` in the container.
 
-After binding the contracts and running the required migrations, run
-`php artisan access:check` before serving traffic. Use it as a deploy gate.
+Run `php artisan access:check` after every migration and before serving
+traffic. Use it as a deploy gate.
 
 In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
 
