@@ -249,6 +249,7 @@ final class CheckAccessCommand extends Command
                     'For a disposable beta database, run php artisan migrate:fresh --seed. See UPGRADING.md#upgrading-from-a-beta.'];
             }
 
+            $problems = [...$problems, ...$schemaChecks->teamKeyProblems($schema)];
             $hasResourceGrants = $config->get('access.resource_grants.enabled') === true;
 
             if ($hasResourceGrants && $schemaProblems === []) {
