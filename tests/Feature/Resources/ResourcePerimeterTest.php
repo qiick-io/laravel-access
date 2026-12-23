@@ -3763,4 +3763,12 @@ it('keeps live and retained grants when the retention is the largest integer', f
 
     expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
         ->and(DB::table('resource_grants')->whereIn('public_id', [$live, $revoked])->count())->toBe(2);
+
+    // The longest retention is one hundred years, to the day.
+    $this->travelTo(now('UTC')->startOfSecond());
+    DB::table('resource_grants')->where('public_id', $live)->update(['expires_at' => now('UTC')->subDays(36500)->addSecond()->format('Y-m-d H:i:s')]);
+    DB::table('resource_grants')->where('public_id', $revoked)->update(['revoked_at' => now('UTC')->subDays(36500)->format('Y-m-d H:i:s')]);
+
+    expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
+        ->and(DB::table('resource_grants')->whereIn('public_id', [$live, $revoked])->pluck('public_id')->all())->toBe([$live]);
 });
