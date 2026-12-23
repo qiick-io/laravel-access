@@ -450,11 +450,9 @@ it('locks the users in key order', function (): void {
     app(ExclusiveSuperAdmin::class)->write([$second, $first], fn (): null => null);
 
     // One statement locks every row, so the database takes them in this order.
-    $locks = collect(DB::getQueryLog())->pluck('query')
-        ->filter(fn (string $query): bool => str_starts_with($query, 'select "users"."id" from "users"') && str_contains($query, 'order by'))
-        ->values()->all();
+    $lock = DB::getQueryGrammar()->compileSelect(DB::table('users')->select('users.id')->whereIntegerInRaw('users.id', [$first->id, $second->id])->orderBy('users.id')->lockForUpdate());
 
-    expect($locks)->toBe(["select \"users\".\"id\" from \"users\" where \"users\".\"id\" in ({$first->id}, {$second->id}) order by \"users\".\"id\" asc"]);
+    expect(array_column(DB::getQueryLog(), 'query'))->toContain($lock);
 });
 
 it('checks a large group in set queries, and still finds its one super-admin', function (): void {
