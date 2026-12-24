@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With `permission.teams` on, bind the team context in a service provider before you upgrade, or the application does not boot: `$this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);`
 
+- Run `php artisan migrate`, then `php artisan access:check`. See [UPGRADING](UPGRADING.md#from-100-rc7-to-100-rc8).
+
 ## [1.0.0-rc.7] - 2026-12-22
 
 ### Upgrade notes
