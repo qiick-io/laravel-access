@@ -122,6 +122,8 @@ position=0
 failed=0
 summary_rows=()
 
+bash scripts/pest-mutate.sh --baseline --exclude-group=resource-scale
+
 while IFS= read -r file; do
   # The pull request plan lists deleted paths too; only surviving files are mutated.
   if [[ -z "$file" || ! -f "$file" ]]; then
@@ -144,7 +146,7 @@ while IFS= read -r file; do
   done
 
   # The million-row benchmark runs on each engine, independent of mutation.
-  vendor/bin/pest --mutate --min="${minimum}" --path="${file}" "${zero_mutations_flag[@]+"${zero_mutations_flag[@]}"}" --exclude-group=resource-scale --parallel | tee "${output}"
+  bash scripts/pest-mutate.sh --mutate --min="${minimum}" --path="${file}" "${zero_mutations_flag[@]+"${zero_mutations_flag[@]}"}" --exclude-group=resource-scale --parallel | tee "${output}"
   status=${PIPESTATUS[0]}
   set -e
   echo "::endgroup::"

@@ -108,7 +108,7 @@ final class GroupMemberConnectionBootPhpUnitTest extends PackageTestCase
             $this->fail('Boot accepted a member model on another table than user_group_user.user_id.');
         } catch (RuntimeException $exception) {
             HandleExceptions::flushState($this);
-            $this->assertStringContainsString('uses the table [admins]', $exception->getMessage());
+            $this->assertStringContainsString(OtherTableUser::class.'] uses the table [admins], but user_group_user.user_id points at [users]; set access.users_table or the member model to the same table (see docs/adoption.md).', $exception->getMessage());
         }
     }
 }
