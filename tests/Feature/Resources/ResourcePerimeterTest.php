@@ -682,8 +682,13 @@ it('keeps raw Spatie role pivots outside guarded transaction ownership', functio
 
     // With events disabled Spatie detaches before invoking assignRole.
     config()->set('permission.events_enabled', false);
+    // Spatie 8.6.7 rolls that detach back, so the pivots alone cannot prove the refusal came first.
+    DB::flushQueryLog();
+    DB::enableQueryLog();
     expect(fn () => $user->syncRoles([]))->toThrow(LogicException::class, 'Use the guarded Access role action')
+        ->and(DB::getQueryLog())->toBe([])
         ->and(DB::table('model_has_roles')->pluck('role_id')->all())->toBe([$original]);
+    DB::disableQueryLog();
     config()->set('permission.events_enabled', true);
 
     expect(fn () => $guard->run($user, static fn () => null))->toThrow(LogicException::class, 'Role mutation needs its guarded transaction.');
