@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **Numeric passwords.** A password without any letter is no longer refused as built from the account's name. Random digits could match a short name such as "Lisa" by chance.
+- **Numeric passwords.** Random digits are no longer refused because they contain the look-alikes of a short name such as "Lisa" (1, 1, 5, 4) somewhere in that order. The name written in digits, such as `1154-2026-2027`, is still refused.
 - **Resource grant constraints.** A constraint with a `value` must now name its `operator` and no other key. With an empty `values` list next to the value, it skipped the type and size checks. The grant gave no access, but its stored constraints did not match what it enforced.
 
 ### Security

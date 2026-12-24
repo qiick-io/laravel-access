@@ -212,7 +212,18 @@ it('counts invisible characters towards the maximum, which bounds the request', 
 it('accepts a random numeric password whose digits resemble a short name', function (string $password): void {
     expect(passesWithData($password, ['email' => 'lisa.rossi@example.test', 'name' => 'Lisa Rossi']))->toBeTrue()
         ->and(passesWithData('L1sa-2026-2027-!!', ['name' => 'Lisa Rossi']))->toBeFalse();
-})->with(['48291147561925384756', '9482-1715-0463-8274-11']);
+})->with(['48291147561925384756', '9482-1715-0463-8274-11', '48291915427362850937']);
+
+it('rejects an account name spelled only with digits and symbols', function (string $password, string $name): void {
+    expect(passesWithData($password, ['name' => $name]))->toBeFalse();
+})->with([
+    'repeated and broken off' => ['115411541154115', 'Lisa Rossi'],
+    'with a year' => ['1154-2026-2027-!!', 'Lisa Rossi'],
+    'digits before and after' => ['2026202711542026', 'Lisa Rossi'],
+    'separators inside the word' => ['1-1-5-4-1-1-5-4', 'Lisa Rossi'],
+    'symbols as letters' => ['!!$@-2026-2027-', 'Lisa Rossi'],
+    'another name' => ['0770077007700770', 'Otto'],
+]);
 
 it('accepts a passphrase with spaces around and between its words', function (): void {
     expect(passesPasswordRule(' lantern meadows river '))->toBeTrue();

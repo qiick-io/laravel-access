@@ -143,8 +143,9 @@ password hash, so no product keeps its own copy.
   normalisation and case folding, its letters must spell exactly the word,
   once or repeated, and every other character must be a separator, digit or symbol anywhere,
   or a substitution for the next letter (`4`/`@` for a, `3` for e,
-  `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). A password without
-  any letter is never compared. So
+  `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). In a
+  password without any letter, a digit inside the word is no decoration, so
+  random digits do not match a short name by chance. So
   `5U-p3r9@DM!n#2026` matches `superadmin`, but `Willow-copper-orbit` does
   not match `will`. Words under four letters are skipped. An account word
   over 64 letters is skipped (never cut), a raw account value over 255 bytes

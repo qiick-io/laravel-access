@@ -22,7 +22,10 @@ use Normalizer;
  * after Unicode NFKC normalisation and case folding, its letters spell exactly
  * that word, in order, and every other character is a separator, digit or
  * symbol placed anywhere, or one of the substitutions below standing for the
- * next letter of the word. A password without any letter is never a word. The word may repeat ("qiick-qiick-qiick"). So "Qiick-2026!", "q.i.i.c.k" and "Q1!ck_2026" match
+ * next letter of the word. In a password without any letter, a digit inside
+ * the word is no decoration: "1154-2026" matches "lisa", but random digits that
+ * only contain 1, 1, 5 and 4 in that order do not. The word may repeat
+ * ("qiick-qiick-qiick"). So "Qiick-2026!", "q.i.i.c.k" and "Q1!ck_2026" match
  * "qiick", while "Willow-copper-orbit" does not match "will". Words shorter
  * than minimumWordLength() letters are skipped.
  *
@@ -77,15 +80,7 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
             return;
         }
 
-        $folded = self::fold($value);
-
-        // Digits alone spell no word: with substitutions, random digits would match a short name by chance.
-        // Malformed UTF-8 gives false and is still compared.
-        if (preg_match('/\p{L}/u', $folded) === 0) {
-            return;
-        }
-
-        $password = mb_str_split($folded, 1, 'UTF-8');
+        $password = mb_str_split(self::fold($value), 1, 'UTF-8');
 
         foreach ($this->contextWords() as $word) {
             if (self::spells($password, mb_str_split($word, 1, 'UTF-8'))) {
@@ -149,13 +144,19 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
         // 1 and ! stand for both i and l, the two letters they resemble.
         $substitutions = ['4' => 'a', '@' => 'a', '3' => 'e', '1' => 'il', '!' => 'il', '0' => 'o', '5' => 's', '$' => 's', '7' => 't'];
         $positions = [0];
+        // Without a letter, skipping digits inside the word would match about one in eight random
+        // 20-digit passwords against a four-letter name. Malformed UTF-8 gives false: digits stay decoration.
+        $isWithoutLetters = preg_match('/\p{L}/u', implode('', $password)) === 0;
 
         foreach ($password as $character) {
             $isLetter = preg_match('/^\p{L}$/u', $character) === 1;
+            $isDigitWithoutLetters = $isWithoutLetters && preg_match('/^\p{N}$/u', $character) === 1;
             $next = [];
 
             foreach ($positions as $position) {
-                if (! $isLetter) {
+                $isInsideWord = $position > 0 && $position < count($word);
+
+                if (! $isLetter && ! ($isDigitWithoutLetters && $isInsideWord)) {
                     $next[$position] = $position;
                 }
 
