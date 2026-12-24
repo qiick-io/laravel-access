@@ -8,9 +8,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.8] - 2026-12-24
+
+### Added
+
+- **Permission migration tag.** `php artisan vendor:publish --tag=access-permission-migrations` publishes Spatie's permission migration with a date before the package's group tables.
+
+- **Convert integer team columns.** `AccessSchema::convertTeamKeysToUuid()` changes Spatie's three team columns from integers to the UUIDs of your organisations, from a migration in your product. It keeps every role and assignment, and stops before the first change when a team has no matching organisation. See [docs/adoption.md](docs/adoption.md#convert-integer-team-columns).
+
 ### Changed
 
 - README and install docs no longer pin the current release candidate. Install with `qiick/laravel-access:^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases.
+
+- **Contributing:** a pull request now records its changes in its own file in `changelog.d/` instead of `CHANGELOG.md`. The release pull request folds the files into the new version section. CI fails when a pull request adds lines under `[Unreleased]`.
+
+- **Group membership writes.** `WriteResourceGroupAction::addMember()` and `removeMember()` check only the user whose membership changes, so their cost no longer grows with the size of the group. Role syncs, deletions and restores, and `ExclusiveSuperAdmin::write()` over many users, now find possible super-admins with a few set queries instead of about six queries per user. The super-admin rules are unchanged. All other role and group writes wait on the same lock, so they wait less.
+
+### Fixed
+
+- **Fresh install on MySQL, MariaDB and PostgreSQL.** Spatie's migration, published with its own tag, runs after the group tables that reference its roles table, and `migrate` failed with a foreign key error. On MySQL it also left half-created tables. A new first group migration now stops before anything is created and names the fix. Installations that already have the group tables only record it.
+- **Install steps.** The README now lists the steps in an order that boots: the previous `composer require` and `vendor:publish` commands both failed before the config and bindings existed.
+
+- **`access:check` and integer team columns.** With Spatie teams on, the command now fails when a team column is an integer while organisations are UUIDs. PostgreSQL cannot compare the two, and MySQL can match the wrong organisation.
+
+- **Grant retention.** A very large `access.resource_grants.prune_days`, such as `PHP_INT_MAX`, moved the cutoff into the future, and `access:prune-resource-grants` deleted live and just revoked grants. Values above 36500 days now count as 36500.
+- **Erasure and deadlocks.** `AccessEraser::erase()` reports a deadlock or serialization failure as a `DeadlockException`, so `DB::transaction($callback, $attempts)` retries. Other database errors name their SQLSTATE. No message contains the subject's identifiers, including a deadlock inside a product transaction, which exposed them before.
+
+### Security
+
+- **Password policy.** An account can no longer use its own email address as its password, also with digits or symbols added. Only the part before the `@` was compared.
+
+- **Password policy.** A password of nothing but whitespace, and one that only repeats a context-specific word such as `qiick-qiick-qiick`, are now refused.
+- **Two-factor exemptions.** Boot and `access:check` refuse a bare `*` in `access.two_factor.exempt_route_names`, which turned two-factor authentication off for every named route.
+
+- **Queued jobs of API actors.** A job dispatched by an API actor that only its guard identifies (`access.api_guards`, without `AccessContext::enter()`) now carries that actor to the worker. Before, the job ran as unattended, without the limits of an API actor.
+
+- **Organisation isolation.** With Spatie teams on and `TeamContextContract` left at the default `NoTeamContext`, a permission check could return the answer of the organisation checked earlier in the same request or job. The resolver cache now also follows Spatie's own team id, an owner ceiling is empty when the team context cannot reach the principal's organisation, and boot and `access:check` refuse this setup. Products that bind `SpatieTeamContext` were not affected.
+- **Integer team columns.** Group role checks compare organisation ids as text. On MySQL, a UUID organisation could match an integer team that equals its leading digits; on PostgreSQL the check failed with a database error.
+
+### Upgrade notes
+
+- Replace a bare `*` in `access.two_factor.exempt_route_names` with the names of the routes that must stay open, or the application does not boot.
+
+- With `permission.teams` on, bind the team context in a service provider before you upgrade, or the application does not boot: `$this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);`
+
+- Run `php artisan migrate`, then `php artisan access:check`. See [UPGRADING](UPGRADING.md#from-100-rc7-to-100-rc8).
 
 ## [1.0.0-rc.7] - 2026-12-22
 
@@ -769,7 +811,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.7...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.8...HEAD
+[1.0.0-rc.8]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.4...v1.0.0-rc.5
