@@ -176,6 +176,44 @@ it('refuses a password of nothing but whitespace', function (string $password): 
     'ideographic spaces' => [str_repeat("\u{3000}", 15)],
 ]);
 
+it('does not count invisible characters towards the minimum', function (string $character): void {
+    $tooShort = 'The password field must be at least 15 characters.';
+
+    expect(passwordRuleErrors(str_repeat($character, 15)))->toBe([$tooShort])
+        ->and(passwordRuleErrors('lantern'.$character.'-meadow'))->toBe([$tooShort])
+        // Allowed inside a password that is long enough without them.
+        ->and(passesPasswordRule('lantern'.$character.'-meadows'))->toBeTrue()
+        // They do not hide a password of spaces either.
+        ->and(passwordRuleErrors(str_repeat(' ', 15).$character))->toBe(['The password field is required.']);
+})->with([
+    'control character' => ["\u{0007}"],
+    'soft hyphen' => ["\u{00AD}"],
+    'combining grapheme joiner' => ["\u{034F}"],
+    'hangul choseong filler' => ["\u{115F}"],
+    'hangul jungseong filler' => ["\u{1160}"],
+    'khmer inherent vowels' => ["\u{17B4}\u{17B5}"],
+    'mongolian variation selectors' => ["\u{180B}\u{180F}"],
+    'zero width space' => ["\u{200B}"],
+    'zero width non-joiner' => ["\u{200C}"],
+    'word joiner' => ["\u{2060}"],
+    'braille blank' => ["\u{2800}"],
+    'hangul filler' => ["\u{3164}"],
+    'variation selectors' => ["\u{FE00}\u{FE0F}"],
+    'byte order mark' => ["\u{FEFF}"],
+    'half-width hangul filler' => ["\u{FFA0}"],
+    'supplementary variation selectors' => ["\u{E0100}\u{E01EF}"],
+]);
+
+it('counts invisible characters towards the maximum, which bounds the request', function (): void {
+    expect(passesPasswordRule('lantern-meadows'.str_repeat("\u{200B}", 113)))->toBeTrue()
+        ->and(passwordRuleErrors('lantern-meadows'.str_repeat("\u{200B}", 114)))->toBe(['The password field must not be greater than 128 characters.']);
+});
+
+it('accepts a random numeric password whose digits resemble a short name', function (string $password): void {
+    expect(passesWithData($password, ['email' => 'lisa.rossi@example.test', 'name' => 'Lisa Rossi']))->toBeTrue()
+        ->and(passesWithData('L1sa-2026-2027-!!', ['name' => 'Lisa Rossi']))->toBeFalse();
+})->with(['48291147561925384756', '9482-1715-0463-8274-11']);
+
 it('accepts a passphrase with spaces around and between its words', function (): void {
     expect(passesPasswordRule(' lantern meadows river '))->toBeTrue();
 });

@@ -22,7 +22,7 @@ use Normalizer;
  * after Unicode NFKC normalisation and case folding, its letters spell exactly
  * that word, in order, and every other character is a separator, digit or
  * symbol placed anywhere, or one of the substitutions below standing for the
- * next letter of the word. The word may repeat ("qiick-qiick-qiick"). So "Qiick-2026!", "q.i.i.c.k" and "Q1!ck_2026" match
+ * next letter of the word. A password without any letter is never a word. The word may repeat ("qiick-qiick-qiick"). So "Qiick-2026!", "q.i.i.c.k" and "Q1!ck_2026" match
  * "qiick", while "Willow-copper-orbit" does not match "will". Words shorter
  * than minimumWordLength() letters are skipped.
  *
@@ -77,7 +77,15 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
             return;
         }
 
-        $password = mb_str_split(self::fold($value), 1, 'UTF-8');
+        $folded = self::fold($value);
+
+        // Digits alone spell no word: with substitutions, random digits would match a short name by chance.
+        // Malformed UTF-8 gives false and is still compared.
+        if (preg_match('/\p{L}/u', $folded) === 0) {
+            return;
+        }
+
+        $password = mb_str_split($folded, 1, 'UTF-8');
 
         foreach ($this->contextWords() as $word) {
             if (self::spells($password, mb_str_split($word, 1, 'UTF-8'))) {

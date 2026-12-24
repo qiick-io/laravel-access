@@ -105,7 +105,7 @@ final class ResourceGrantTermsService
             } elseif (! $isRoleBinding && in_array($operator, ['empty', 'not_empty'], true) && count($payload) === 2) {
                 $operands = [null];
                 $canonical[$name] = ['version' => $attribute->version, 'operator' => $operator];
-            } elseif (! $isRoleBinding && count($payload) === 3 && array_key_exists('value', $payload)
+            } elseif (! $isRoleBinding && count($payload) === 3 && array_key_exists('value', $payload) && array_key_exists('operator', $payload)
                 && ! in_array($operator, ['at_most', 'at_least', 'empty', 'not_empty'], true)) {
                 $operands = [$payload['value']];
                 $canonical[$name] = ['version' => $attribute->version, 'operator' => $operator, 'value' => $payload['value']];
