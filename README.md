@@ -136,7 +136,7 @@ password hash, so no product keeps its own copy.
 - **Context-specific words.** A password that is a disguised `app.name`, a
   word in `access.passwords.context_words` (`['qiick']` by default; the
   product sets its own names and role words there, no env var), or the
-  account's email local part, name or username (whole, or one of its first
+  account's email address, its local part, name or username (whole, or one of its first
   four parts) is refused. The whole password is compared: after NFKC
   normalisation and case folding, its letters must spell exactly the word,
   once or repeated, and every other character must be a separator, digit or symbol anywhere,

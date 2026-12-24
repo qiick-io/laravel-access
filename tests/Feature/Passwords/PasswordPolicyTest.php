@@ -377,6 +377,8 @@ it('rejects the account email local part, name and username', function (array $d
         ->and(passesWithData('lantern-meadows-river', $data))->toBeTrue();
 })->with([
     'email local part' => [['email' => 'ada.lovelace@example.test'], 'Ada.Lovelace-2026!'],
+    'whole email' => [['email' => 'ada.lovelace@example.test'], 'ada.lovelace@example.test'],
+    'whole email with digits' => [['email' => 'nobody@none.test'], 'Nobody@none.test1'],
     'one part of the email' => [['email' => 'ada.lovelace@example.test'], 'lovelace-2026-2027'],
     'full name' => [['name' => 'Ada Lovelace'], 'AdaLovelace-2026'],
     'one part of the name, 1 for l' => [['name' => 'Ada Lovelace'], '1ove!ace-2026-2027'],
