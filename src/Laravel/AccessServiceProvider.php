@@ -52,6 +52,7 @@ use Spatie\Permission\Events\PermissionDetachedEvent;
 use Spatie\Permission\Events\RoleAttachedEvent;
 use Spatie\Permission\Events\RoleDetachedEvent;
 use Spatie\Permission\PermissionRegistrar;
+use Spatie\Permission\PermissionServiceProvider;
 
 /**
  * Registers the package in a Laravel app. Auto-discovered through
@@ -115,7 +116,10 @@ final class AccessServiceProvider extends ServiceProvider
      */
     private function registerTeamsAndGroups(): void
     {
-        $this->app->singleton(TeamContextContract::class, NoTeamContext::class);
+        // An alias, so the boot checks can tell this default from a product
+        // binding without building the product's (binding drops it).
+        $this->app->singleton(NoTeamContext::class);
+        $this->app->alias(NoTeamContext::class, TeamContextContract::class);
 
         // Products enabling teams bind TeamContextContract to SpatieTeamContext; this
         // binding is what wires the resolver flush into switchTo() (C29).
@@ -273,7 +277,10 @@ final class AccessServiceProvider extends ServiceProvider
 
         $this->app->make(AccessBootChecks::class)->assert();
         $this->app->booted(function (): void {
-            $this->app->make(AccessBootChecks::class)->assertGroupMemberModelOnTheGroupConnection($this->app->make(ConfigRepository::class));
+            $checks = $this->app->make(AccessBootChecks::class);
+            $config = $this->app->make(ConfigRepository::class);
+            $checks->assertTeamContextTracksSpatieTeams($config);
+            $checks->assertGroupMemberModelOnTheGroupConnection($config);
         });
 
         foreach (['groups', 'principals', 'locks'] as $migrationSet) {
@@ -293,6 +300,13 @@ final class AccessServiceProvider extends ServiceProvider
                 __DIR__.'/../../database/migrations/principals' => database_path('migrations'),
                 __DIR__.'/../../database/migrations/locks' => database_path('migrations'),
             ], 'access-migrations');
+
+            // Spatie's own file, dated before the group migration that needs
+            // its roles table. Spatie's tag would date it today.
+            $this->publishes([
+                dirname((string) (new ReflectionClass(PermissionServiceProvider::class))->getFileName(), 2)
+                    .'/database/migrations/create_permission_tables.php.stub' => $this->permissionMigrationPath(),
+            ], 'access-permission-migrations');
 
             $this->commands([CheckAccessCommand::class]);
         }
@@ -319,6 +333,19 @@ final class AccessServiceProvider extends ServiceProvider
                 AccessSchema::ensureConstraints();
             }
         });
+    }
+
+    /**
+     * A permission migration the product already has is kept, under its name:
+     * a second copy would create the same tables twice.
+     */
+    private function permissionMigrationPath(): string
+    {
+        $existing = glob(database_path('migrations/*_create_permission_tables.php'));
+
+        return is_array($existing) && $existing !== []
+            ? $existing[0]
+            : database_path('migrations/2026_11_22_000000_create_permission_tables.php');
     }
 
     /**

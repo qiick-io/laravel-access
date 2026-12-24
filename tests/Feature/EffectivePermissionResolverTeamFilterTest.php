@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -16,6 +15,7 @@ use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\SpatieTeamContext;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 use Qiick\Access\Tests\Support\SpatieUser;
+use Qiick\Access\Tests\Support\UuidTeamPermissionMigration;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -28,6 +28,11 @@ use Spatie\Permission\PermissionRegistrar;
  * instance super-admin: a team-local role named super-admin does not. A team
  * switch drops the resolver cache (C29).
  */
+
+pest()->group('engines');
+
+const TEAM_ONE = '0199a4d2-5c1e-7a10-8b2f-3d5e6f708192';
+const TEAM_TWO = '0199a4d2-5c1e-7a10-8b2f-3d5e6f708193';
 
 beforeEach(function (): void {
     config()->set('permission.teams', true);
@@ -43,10 +48,7 @@ beforeEach(function (): void {
         $table->string('email')->nullable();
     });
 
-    // Package-root vendor path: Testbench base_path() points at its sandbox app.
-    /** @var Migration $migration */
-    $migration = require dirname(__DIR__, 2).'/vendor/spatie/laravel-permission/database/migrations/create_permission_tables.php.stub';
-    $migration->up();
+    UuidTeamPermissionMigration::make()->up();
 
     // Eloquent caches each model's table columns for mass assignment in a
     // static; a roles table created earlier without organisation_id would make
@@ -81,16 +83,16 @@ afterEach(function (): void {
 function userWithOrganisationOneEditorRoleCheckedInOrganisationTwo(): SpatieUser
 {
     $registrar = app(PermissionRegistrar::class);
-    $registrar->setPermissionsTeamId('org-1');
+    $registrar->setPermissionsTeamId(TEAM_ONE);
 
     $showUsersPermission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
-    $organisationEditorRole = Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => 'org-1']);
+    $organisationEditorRole = Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => TEAM_ONE]);
     $organisationEditorRole->givePermissionTo($showUsersPermission);
 
     $user = SpatieUser::query()->create(['email' => 'editor@example.com']);
     $user->assignRole($organisationEditorRole);
 
-    $registrar->setPermissionsTeamId('org-2');
+    $registrar->setPermissionsTeamId(TEAM_TWO);
 
     return SpatieUser::query()->findOrFail($user->id);
 }
@@ -125,14 +127,14 @@ it('does not leak another organisation\'s roles after the direct super-admin che
 
 it('finds an instance super-admin even when a team-filtered roles relation is already loaded', function (): void {
     $registrar = app(PermissionRegistrar::class);
-    $registrar->setPermissionsTeamId('org-1');
+    $registrar->setPermissionsTeamId(TEAM_ONE);
     // A global role: organisation_id null, assigned while org-1 is current.
     $superAdminRole = Role::create(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => null]);
 
     $user = SpatieUser::query()->create(['email' => 'admin@example.com']);
     $user->assignRole($superAdminRole);
 
-    $registrar->setPermissionsTeamId('org-2');
+    $registrar->setPermissionsTeamId(TEAM_TWO);
     $checkedUser = SpatieUser::query()->findOrFail($user->id);
     expect($checkedUser->getRoleNames()->all())->toBe([]);
 
@@ -153,30 +155,30 @@ it('drops the resolver cache on a team switch so a revoked permission is not ser
     $teamContext = app(TeamContextContract::class);
     $resolver = app(EffectivePermissionResolver::class);
 
-    $teamContext->switchTo('org-1');
+    $teamContext->switchTo(TEAM_ONE);
     expect($resolver->hasPermission($user, FakePermissionEnum::CanShowUsers->value))->toBeTrue();
 
-    $teamContext->switchTo('org-2');
+    $teamContext->switchTo(TEAM_TWO);
     // A revocation that fires no Spatie event, so only the switch can clear it.
     DB::table('role_has_permissions')->delete();
-    $teamContext->switchTo('org-1');
+    $teamContext->switchTo(TEAM_ONE);
 
     expect($resolver->hasPermission($user, FakePermissionEnum::CanShowUsers->value))->toBeFalse();
 });
 
 it('ignores roles and permissions relations loaded under another team', function (): void {
     $registrar = app(PermissionRegistrar::class);
-    $registrar->setPermissionsTeamId('org-1');
+    $registrar->setPermissionsTeamId(TEAM_ONE);
 
     $showUsersPermission = Permission::create(['name' => FakePermissionEnum::CanShowUsers->value, 'guard_name' => 'web']);
-    $organisationEditorRole = Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => 'org-1']);
+    $organisationEditorRole = Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => TEAM_ONE]);
 
     $user = SpatieUser::query()->create(['email' => 'direct@example.com']);
     $user->givePermissionTo($showUsersPermission);
     $user->assignRole($organisationEditorRole);
     $user->load(['roles', 'permissions']);
 
-    $registrar->setPermissionsTeamId('org-2');
+    $registrar->setPermissionsTeamId(TEAM_TWO);
     $resolver = app(EffectivePermissionResolver::class);
 
     expect($resolver->permissionsFor($user))->toBe([])
@@ -191,14 +193,14 @@ it('does not mint an instance super-admin from a team-local role named super-adm
     $teamLocalRoleId = DB::table('roles')->insertGetId([
         'name' => 'super-admin',
         'guard_name' => 'web',
-        'organisation_id' => 'org-1',
+        'organisation_id' => TEAM_ONE,
     ]);
 
     $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
     $this->app->forgetInstance(EffectivePermissionResolver::class);
     $teamContext = app(TeamContextContract::class);
 
-    $teamContext->switchTo('org-1');
+    $teamContext->switchTo(TEAM_ONE);
     $user = SpatieUser::query()->create(['email' => 'org-admin@example.com']);
     $user->assignRole(Role::findById($teamLocalRoleId));
 
@@ -208,7 +210,7 @@ it('does not mint an instance super-admin from a team-local role named super-adm
         ->and($resolver->isDirectSuperAdmin($user))->toBeFalse()
         ->and($resolver->hasPermission($user, FakePermissionEnum::CanEditUsers->value))->toBeFalse();
 
-    $teamContext->switchTo('org-2');
+    $teamContext->switchTo(TEAM_TWO);
 
     expect($resolver->isSuperAdmin($user))->toBeFalse()
         ->and($resolver->hasPermission($user, FakePermissionEnum::CanEditUsers->value))->toBeFalse()
@@ -216,7 +218,7 @@ it('does not mint an instance super-admin from a team-local role named super-adm
 });
 
 it('refuses to save a team-local role with the reserved super-admin name', function (): void {
-    app(PermissionRegistrar::class)->setPermissionsTeamId('org-1');
+    app(PermissionRegistrar::class)->setPermissionsTeamId(TEAM_ONE);
 
     expect(fn () => Role::create(['name' => 'super-admin', 'guard_name' => 'web']))
         ->toThrow(RuntimeException::class, 'super-admin');
@@ -231,13 +233,13 @@ it('refuses to save a team-local role with the reserved super-admin name', funct
 // a schema without team columns: the C30 read now filters on roles.organisation_id.
 it('detects super-admin when the global role arrives only through an instance group', function (): void {
     $registrar = app(PermissionRegistrar::class);
-    $registrar->setPermissionsTeamId('org-1');
-    app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => 'org-1']));
+    $registrar->setPermissionsTeamId(TEAM_ONE);
+    app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => TEAM_ONE]));
     $superAdminRole = Role::create(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => null]);
     // A team-local role of the current organisation, through an organisation group.
-    $organisationGroupRole = Role::create(['name' => 'org-viewer', 'guard_name' => 'web', 'organisation_id' => 'org-1']);
+    $organisationGroupRole = Role::create(['name' => 'org-viewer', 'guard_name' => 'web', 'organisation_id' => TEAM_ONE]);
     $user = SpatieUser::query()->create(['email' => 'group-admin@example.com']);
-    $user->assignRole(Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => 'org-1']));
+    $user->assignRole(Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => TEAM_ONE]));
 
     $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);
     // Every group of the user: here the current-team and instance ones.
@@ -258,12 +260,12 @@ it('detects super-admin when the global role arrives only through an instance gr
 });
 
 it('ignores a team-local role named super-admin that arrives through an instance group', function (): void {
-    app(PermissionRegistrar::class)->setPermissionsTeamId('org-1');
-    app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => 'org-1']));
+    app(PermissionRegistrar::class)->setPermissionsTeamId(TEAM_ONE);
+    app()->instance(TeamContextContract::class, Mockery::mock(TeamContextContract::class, ['currentId' => TEAM_ONE]));
     $teamLocalRoleId = DB::table('roles')->insertGetId([
         'name' => 'super-admin',
         'guard_name' => 'web',
-        'organisation_id' => 'org-1',
+        'organisation_id' => TEAM_ONE,
     ]);
     $user = SpatieUser::query()->create(['email' => 'group-org-admin@example.com']);
 
@@ -284,11 +286,11 @@ it('ignores a team-local role named super-admin that arrives through an instance
 it('ignores the team filter for a global super-admin assigned in no current team (C30)', function (): void {
     $registrar = app(PermissionRegistrar::class);
     Role::create(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => null]);
-    $registrar->setPermissionsTeamId('org-1');
+    $registrar->setPermissionsTeamId(TEAM_ONE);
     $user = SpatieUser::query()->create(['email' => 'admin@example.com']);
     $user->assignRole('super-admin');
 
-    $registrar->setPermissionsTeamId('org-that-has-no-roles');
+    $registrar->setPermissionsTeamId(TEAM_TWO);
     $resolver = app(EffectivePermissionResolver::class);
 
     expect($resolver->isSuperAdmin($user))->toBeTrue()
@@ -298,10 +300,10 @@ it('ignores the team filter for a global super-admin assigned in no current team
 
 it('withholds the bypass for a direct role in another organisation than the current one (C31)', function (): void {
     $registrar = app(PermissionRegistrar::class);
-    $registrar->setPermissionsTeamId('org-2');
+    $registrar->setPermissionsTeamId(TEAM_TWO);
     $user = SpatieUser::query()->create(['email' => 'mixed@example.com']);
-    $user->assignRole(Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => 'org-2']));
-    $registrar->setPermissionsTeamId('org-1');
+    $user->assignRole(Role::create(['name' => 'org-editor', 'guard_name' => 'web', 'organisation_id' => TEAM_TWO]));
+    $registrar->setPermissionsTeamId(TEAM_ONE);
     $user->assignRole(Role::create(['name' => 'super-admin', 'guard_name' => 'web', 'organisation_id' => null]));
 
     $groupRoles = Mockery::mock(GroupRoleSourceContract::class, ListsAllGroupRolesContract::class);

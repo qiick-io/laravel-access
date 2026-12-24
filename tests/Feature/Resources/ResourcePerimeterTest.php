@@ -70,6 +70,7 @@ use Qiick\Access\Groups\UserGroup;
 use Qiick\Access\Groups\UserGroupAssignmentPivot;
 use Qiick\Access\Groups\UserGroupPolicy;
 use Qiick\Access\Groups\WriteResourceGroupAction;
+use Qiick\Access\Laravel\AccessBootChecks;
 use Qiick\Access\Laravel\ResourceAccessServiceProvider;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\Resources\ActivateResourcePolicyAction;
@@ -1159,6 +1160,28 @@ it('names each missing required resource binding even when other bindings exist'
     ResourceRegistryService::class, PerimeterActorResolverContract::class, ActiveUsersContract::class,
     ResourceGrantGovernanceContract::class, ResourceRoleDelegationContract::class,
 ]);
+
+it('keeps live and retained grants when the retention is the largest integer', function (): void {
+    $live = createPerimeterGrant();
+    $revoked = createPerimeterGrant(['fixture.area' => ['version' => 1, 'mode' => 'allowlist', 'values' => ['support']]]);
+    app(WriteResourceGrantAction::class)->revoke($revoked, PERIMETER_ORGANISATION, 'fixture-explicit-revocation');
+    // An active grant that expires in twelve hours.
+    DB::table('resource_grants')->where('public_id', $live)->update(['expires_at' => now('UTC')->addHours(12)->format('Y-m-d H:i:s')]);
+    config()->set('access.resource_grants.prune_days', PHP_INT_MAX);
+    app(AccessBootChecks::class)->assertConfigValues(config());
+    Artisan::registerCommand(app(PruneResourceGrantsCommand::class));
+
+    expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
+        ->and(DB::table('resource_grants')->whereIn('public_id', [$live, $revoked])->count())->toBe(2);
+
+    // The longest retention is one hundred years, to the day.
+    $this->travelTo(now('UTC')->startOfSecond());
+    DB::table('resource_grants')->where('public_id', $live)->update(['expires_at' => now('UTC')->subDays(36500)->addSecond()->format('Y-m-d H:i:s')]);
+    DB::table('resource_grants')->where('public_id', $revoked)->update(['revoked_at' => now('UTC')->subDays(36500)->format('Y-m-d H:i:s')]);
+
+    expect(Artisan::call('access:prune-resource-grants'))->toBe(0)
+        ->and(DB::table('resource_grants')->whereIn('public_id', [$live, $revoked])->pluck('public_id')->all())->toBe([$live]);
+});
 
 it('registers resource migrations and the single-server daily prune only when configured', function (bool $enabled): void {
     config()->set('auth.providers.users.model', PerimeterRoleFixtureUser::class);
@@ -3748,4 +3771,39 @@ it('keeps an attribute-bearing perimeter within the SQLite 3.45 parser stack und
     // A single-operator attribute still checks the stored operand type.
     DB::table('resource_grant_terms')->where('constraint_name', 'fixture.area')->update(['operand_type' => 'uuid']);
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest(), [1, 2, 3]))->toBe([2]);
+});
+
+it('adds one member without rechecking every existing member of a large group', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    $group = perimeterUserGroup();
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange');
+    app()->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $countQueries = static function (Closure $work): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $work();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $newUser = static fn (int $number): SpatieUser => SpatieUser::query()->forceCreate(['id' => 1000 + $number, 'name' => "member{$number}"]);
+
+    $first = $countQueries(fn () => $action->addMember($group, $newUser(0), isProvisioning: true));
+    $now = now('UTC')->format('Y-m-d H:i:s');
+
+    for ($number = 1; $number <= 200; $number++) {
+        DB::table('user_group_user')->insert(['user_group_id' => $group->getKey(), 'user_id' => $newUser($number)->getKey(), 'created_at' => $now, 'updated_at' => $now]);
+    }
+
+    $later = $countQueries(fn () => $action->addMember($group, $newUser(201), isProvisioning: true));
+
+    $removal = $countQueries(fn () => $action->removeMember($group, $newUser(202), isProvisioning: true));
+    // A role sync still covers every member, in set queries.
+    $sync = $countQueries(fn () => $action->syncRoles($group, [], isProvisioning: true));
+
+    expect($later)->toBe($first)
+        ->and($removal)->toBeLessThanOrEqual($first)
+        ->and($sync)->toBeLessThan($first * 2);
 });

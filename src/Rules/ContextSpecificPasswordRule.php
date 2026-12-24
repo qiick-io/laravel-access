@@ -22,7 +22,7 @@ use Normalizer;
  * after Unicode NFKC normalisation and case folding, its letters spell exactly
  * that word, in order, and every other character is a separator, digit or
  * symbol placed anywhere, or one of the substitutions below standing for the
- * next letter of the word. So "Qiick-2026!", "q.i.i.c.k" and "Q1!ck_2026" match
+ * next letter of the word. The word may repeat ("qiick-qiick-qiick"). So "Qiick-2026!", "q.i.i.c.k" and "Q1!ck_2026" match
  * "qiick", while "Willow-copper-orbit" does not match "will". Words shorter
  * than minimumWordLength() letters are skipped.
  *
@@ -108,6 +108,7 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
      * The longest account word compared, in letters, like an email local part
      * (64 octets, RFC 5321). A longer whole value or part is skipped, never cut,
      * so no prefix becomes a word of its own.
+     * The whole email address is the exception: only maxAccountValueBytes() limits it.
      */
     public function maxAccountValueLength(): int
     {
@@ -156,6 +157,11 @@ final class ContextSpecificPasswordRule implements DataAwareRule, ValidationRule
                 if ($expected !== null && ($character === $expected || str_contains($substitutions[$character] ?? '', $expected))) { // @pest-mutate-ignore:EmptyStringToNotEmpty
                     $next[$position + 1] = $position + 1;
                 }
+            }
+
+            // A complete word may start again: repeating it adds length, not strength.
+            if (isset($next[count($word)])) {
+                $next[0] = 0;
             }
 
             $positions = $next;
