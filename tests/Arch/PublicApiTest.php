@@ -4,7 +4,7 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
 
 /*
- * Checklist item 14 and F12: the public API is frozen at 1.0, so every class,
+ * F12: the public API is frozen at 1.0, so every class,
  * interface, enum and trait in src/ says in its own docblock whether it is
  * part of it, and docs/public-api.md lists every @api one under its
  * namespace with its kind.

@@ -68,5 +68,6 @@ If an Instituta MCP server is configured, start every task with `instituta_conte
 This authorization package uses PHP 8.4–8.5, Laravel 12–13, Spatie Permission, Testbench and Pest. The stricter repository rules in the linked page apply.
 
 - Use the maintainer's configured Git author identity. Keep `composer.lock` out of git. Agents never create tags or publish to Packagist.
+- For a user-visible change, add a fragment `changelog.d/<pr-or-branch-slug>.md` (see [`changelog.d/README.md`](changelog.d/README.md)). Never add entries to `CHANGELOG.md`.
 - Run focused tests with `composer test -- --filter=<name>`. The local gate is `composer validate --strict --no-check-lock`, `composer lint`, `composer analyse`, `composer test` and the mutation gate in the linked page.
 - Read [docs/agents/laravel-access.md](docs/agents/laravel-access.md) before changing package integration, public API, authorization, security checks or mutation tests.

@@ -10,9 +10,10 @@ use Qiick\Access\Contracts\PrincipalDirectoryContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Laravel\MigrationSettings;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
- * The owner ceiling behind an API credential (decision 2026-11-24): a key owned by a principal can never exceed what the person
+ * The owner ceiling behind an API credential: a key owned by a principal can never exceed what the person
  * behind it holds right now. Products call allows() from their key
  * authorizer, after the credential's own scopes.
  *
@@ -34,7 +35,10 @@ use Qiick\Access\Laravel\MigrationSettings;
  * all along the chain and the check runs with no team.
  *
  * The team context is switched to the principal's organisation for the check
- * and always restored, also when the check throws. Dependencies are resolved
+ * and always restored, also when the check throws. With Spatie teams on, a team
+ * context that does not reach that organisation gives an empty ceiling: the
+ * check would otherwise read the permissions of whichever team is current.
+ * Dependencies are resolved
  * per call, so a long-lived instance never pins a scoped resolver.
  *
  * @api
@@ -55,10 +59,15 @@ final class PrincipalCeiling
 
         [$user, $organisationId] = $owningUser;
         $teams = $this->app->make(TeamContextContract::class);
+        $registrar = $this->app->make(PermissionRegistrar::class);
         $previousTeamId = $teams->currentId();
         $teams->switchTo($organisationId);
 
         try {
+            if ($registrar->teams && ($teams->currentId() !== $organisationId || $registrar->getPermissionsTeamId() !== $organisationId)) {
+                return false;
+            }
+
             return $this->app->make(EffectivePermissionResolver::class)->isWithinOwnerCeiling($user, $permission, true);
         } finally {
             $teams->switchTo($previousTeamId);

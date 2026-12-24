@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Per-class mutation gate (1.0 checklist item 3): every class in src/ scores
+# Per-class mutation gate: every class in src/ scores
 # at least 95% on its own, so a weak class cannot hide behind a high overall
 # score. No --covered-only, never `|| true`.
 #

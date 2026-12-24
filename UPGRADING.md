@@ -8,6 +8,57 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.7 to 1.0.0-rc.8
+
+Do steps 1 and 2 first: the application does not boot with the new version
+until they are right.
+
+1. With `permission.teams` on, bind the team context in a service provider.
+   The default `NoTeamContext` is refused:
+
+   ```php
+   $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
+   ```
+
+2. Replace a bare `*` in `access.two_factor.exempt_route_names` with the names
+   of the routes that must stay open.
+3. Update the package and run the migrations:
+
+   ```bash
+   composer require qiick/laravel-access:1.0.0-rc.8
+   php artisan migrate
+   php artisan access:check
+   ```
+
+   One new group migration checks that Spatie's roles table exists. It changes
+   no schema, so an existing installation only records it. For a new
+   installation, publish Spatie's migration with
+   `php artisan vendor:publish --tag=access-permission-migrations`.
+4. If `access:check` reports an integer team column next to UUID organisations,
+   convert it with `AccessSchema::convertTeamKeysToUuid()` from a migration of
+   your own. Take a backup and use maintenance mode. See
+   [Convert integer team columns](docs/adoption.md#convert-integer-team-columns).
+5. Restart long-lived workers and rebuild the configuration cache.
+
+No configuration key was added or removed. These behaviours changed:
+
+- **Password policy.** A password that is only whitespace, the account's own
+  email address, or a repeated context-specific word is refused, also with
+  digits or symbols added to the address or word. Update test fixtures and
+  seeders that validate such a password.
+- **Owner ceilings.** With teams on, `PrincipalCeiling::allows()` returns false
+  when the team context cannot reach the principal's organisation. A
+  `TeamContextContract` of your own must also set Spatie's team id.
+- **Queued jobs.** A job dispatched by an API actor that only its guard
+  identifies now runs with that actor's limits. Check jobs that relied on
+  running unattended.
+- **Grant retention.** `access.resource_grants.prune_days` above 36500 counts
+  as 36500.
+- **Erasure.** `AccessEraser::erase()` throws a `DeadlockException` on a deadlock
+  or serialization failure, so `DB::transaction($callback, $attempts)` retries.
+  Other database errors stay a `RuntimeException`, and the message now ends with
+  the SQLSTATE. Do not match on the message text.
+
 ## From 1.0.0-rc.6 to 1.0.0-rc.7
 
 ```bash
@@ -708,7 +759,7 @@ There is no earlier version. A product adopting 0.1.0-beta.1 follows
   principals throws `UserHasPrincipalsException`.
 - New config keys `access.use_package_gate` (default `true`),
   `access.gate_shadow` (default `false`) and `access.gate_shadow_log_channel`
-  for externa's switch to the package `Gate::before` (design §9). Nothing
+  for externa's switch to the package `Gate::before`. Nothing
   changes with the defaults; a published config does not need them. They are
   removed in v2.
 - The group migration changed before its first install: `user_groups.name`

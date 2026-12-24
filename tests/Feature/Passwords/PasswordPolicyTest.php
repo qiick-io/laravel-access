@@ -77,7 +77,7 @@ it('rejects 14 characters and accepts 15, without composition rules or a network
     expect(passesPasswordRule('lantern-meadow'))->toBeFalse()
         ->and(passesPasswordRule('lantern-meadows'))->toBeTrue()
         ->and(passesPasswordRule('lanternmeadowss'))->toBeTrue()
-        ->and(passesPasswordRule('               '))->toBeTrue();
+        ->and(passesPasswordRule('lantern  meadow'))->toBeTrue();
 
     Http::assertNothingSent();
 });
@@ -166,6 +166,19 @@ it('rejects a blocklisted password in any case, under every policy, with a trans
 
     expect(passwordRuleErrors('1q2w3e4r5t6y7u8i'))->toBe(['Questa password è troppo comune. Scegli una frase più lunga che usi solo tu.']);
 })->with(PasswordPolicyEnum::cases());
+
+it('refuses a password of nothing but whitespace', function (string $password): void {
+    expect(passwordRuleErrors($password))->toBe(['The password field is required.'])
+        ->and(fn () => app(PasswordPolicyService::class)->validatedHash($password))->toThrow(ValidationException::class);
+})->with([
+    'spaces' => [str_repeat(' ', 15)],
+    'no-break spaces' => [str_repeat("\u{00A0}", 15)],
+    'ideographic spaces' => [str_repeat("\u{3000}", 15)],
+]);
+
+it('accepts a passphrase with spaces around and between its words', function (): void {
+    expect(passesPasswordRule(' lantern meadows river '))->toBeTrue();
+});
 
 it('matches numeric blocklist entries, which PHP stores as integer keys', function (): void {
     expect(passesPasswordRule('12345678', app(PasswordPolicyService::class)->rule(PasswordPolicyEnum::Weak, null, true)))->toBeFalse()
@@ -336,6 +349,9 @@ it('rejects a password that is a context word in disguise, with every derivative
     '$ for s' => ['$uperadmin-2026-!!'],
     'substitution, inserted digit, separator and case together' => ['5U-p3r9@DM!n#2026'],
     'an inserted digit that is itself a substitution character' => ['Super0admin-2026-!!'],
+    'the word repeated with separators' => ['qiick-qiick-qiick'],
+    'the word repeated with a year' => ['Qiick2026!Qiick2026!'],
+    'the word repeated without separators' => ['harbourwatchharbourwatch'],
     'full-width letters' => ['ＱＩＩＣＫ-2026-2027'],
 ]);
 
@@ -350,6 +366,8 @@ it('accepts passphrases that only contain a context word or span two words', fun
     'the product word next to other words' => ['qiick-lantern-meadows', []],
     'short words and the email domain' => ['max-it-lantern-test', ['email' => 'jo@lantern.test', 'name' => 'Al Bo', 'username' => ['not', 'a', 'string']]],
     'a zero local part never falls back to the domain' => ['lantern-2026-river', ['email' => '0@lantern.test']],
+    'a repeated word that breaks off' => ['qiick-qiick-qii-9', []],
+    'the end of the word repeated' => ['qiick-ick-ick-2026', []],
     'a near miss' => ['quick-2026-2027-!!', []],
     'a short name part on its own' => ['Bo-2026-2027-!!!!', ['name' => 'Al Bo']],
 ]);
@@ -359,6 +377,8 @@ it('rejects the account email local part, name and username', function (array $d
         ->and(passesWithData('lantern-meadows-river', $data))->toBeTrue();
 })->with([
     'email local part' => [['email' => 'ada.lovelace@example.test'], 'Ada.Lovelace-2026!'],
+    'whole email' => [['email' => 'ada.lovelace@example.test'], 'ada.lovelace@example.test'],
+    'whole email with digits' => [['email' => 'nobody@none.test'], 'Nobody@none.test1'],
     'one part of the email' => [['email' => 'ada.lovelace@example.test'], 'lovelace-2026-2027'],
     'full name' => [['name' => 'Ada Lovelace'], 'AdaLovelace-2026'],
     'one part of the name, 1 for l' => [['name' => 'Ada Lovelace'], '1ove!ace-2026-2027'],

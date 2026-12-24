@@ -570,7 +570,7 @@ keep their names without a role suffix: see
 | `access.group_member_model` | null (`auth.providers.users.model`) | The only model that gets group roles |
 | `access.resource_grants.enabled` | `false` | Enable the resource grant and perimeter integration |
 | `access.resource_grants.migrations` | `true` | Run the resource grant migrations when the integration is enabled |
-| `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365 |
+| `access.resource_grants.prune_days` | `365` | Days to retain expired or revoked grants, with a minimum of 365. More than 36500 (one hundred years) counts as 36500 |
 | `access.resource_grants.schedule` | `true` | Schedule grant pruning when the integration is enabled |
 | `access.step_up.enabled` | `false` | Register browser identity confirmation routes and state |
 | `access.step_up.guard` | `web` | First-party Laravel session guard for confirmation |
@@ -579,8 +579,8 @@ keep their names without a role suffix: see
 | `access.passwords.policy` | `strong` | `PasswordPolicyEnum` value of the rule the package registers as `Password::defaults()`: `strong` (15), `medium` (12), `weak` (8, only with MFA enforced) |
 | `access.passwords.breach_check` | `false` | Add the Have I Been Pwned k-anonymity range check to that rule |
 | `access.passwords.mfa_required` | `false` | The product requires a second factor at every password sign-in; `medium` and `weak` need it |
-| `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be a disguised form of, next to `app.name` and the account's email local part, name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
-| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
+| `access.passwords.context_words` | `['qiick']` | The product's own words a password may not be a disguised form of, next to `app.name` and the account's email (whole and its local part), name and username (NIST SP 800-63B-4 context-specific words); words under four letters are skipped |
+| `access.two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Boot refuses a bare `*`. Routes `EnsureTwoFactorIsEnabledMiddleware` skips |
 
 Set guard classifications and the permission enum in the product's
 `config/access.php`.
@@ -617,7 +617,7 @@ themselves (see [adoption.md](adoption.md)).
 | `Http\Concerns\AuthorizesWithPermissionTrait` | FormRequest `authorize()` with the same decision |
 | `Rules\ExclusiveSuperAdminRoleRule` | Role list validation: super-admin never combined with another role |
 | `Rules\CommonPasswordRule` | Rejects a password in the shipped blocklist; part of `PasswordPolicyService::rule()` |
-| `Rules\ContextSpecificPasswordRule` | Rejects a password that as a whole is a context-specific word (`app.name`, `access.passwords.context_words`, the words a product passes to `rule()`, and the account's email local part, name and username) plus separators, digits, symbols and common substitutions; the account is the signed-in user and the validated data, or the owner given to `forAccount()`; part of `PasswordPolicyService::rule()` |
+| `Rules\ContextSpecificPasswordRule` | Rejects a password that as a whole is a context-specific word (`app.name`, `access.passwords.context_words`, the words a product passes to `rule()`, and the account's email, whole and its local part, name and username) plus separators, digits, symbols and common substitutions; the account is the signed-in user and the validated data, or the owner given to `forAccount()`; part of `PasswordPolicyService::rule()` |
 
 ## Events and exceptions
 
@@ -651,7 +651,7 @@ real (not dry-run) erasure commits.
 
 | Set | Files | Switch |
 | --- | --- | --- |
-| Groups | `database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php` | `access.migrations.groups` |
+| Groups | `database/migrations/groups/2026_11_22_115900_require_roles_table_for_user_groups.php`, `database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php` | `access.migrations.groups` |
 | Principals | `database/migrations/principals/2026_11_24_100000_create_principals_table.php` | `access.migrations.principals` |
 | Locks | `database/migrations/locks/2026_12_01_000000_create_access_locks_table.php` | `access.migrations.locks` |
 | Resource grants | `database/migrations/resources/2026_12_02_000000_create_resource_grants_tables.php` | `access.resource_grants.migrations` |
@@ -664,6 +664,12 @@ Step-up loads its migration when enabled and has no publish tag.
 Both tags preserve migration basenames and timestamps. Apply the host's user
 and Spatie role schemas before the package migrations. Resource grants require
 the group and principal tables.
+`access-permission-migrations` publishes Spatie's own permission migration as
+`2026_11_22_000000_create_permission_tables.php`, so it runs before the group
+tables. It never adds a second copy: an existing
+`*_create_permission_tables.php` is kept. On MySQL, MariaDB and PostgreSQL the
+first group migration stops with this instruction when the roles table is
+missing.
 
 The package owns `user_groups`, `user_group_user`, `user_group_role`,
 `principals` and `access_locks` (the super-admin mutex row); their names are

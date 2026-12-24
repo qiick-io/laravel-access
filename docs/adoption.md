@@ -57,7 +57,7 @@ Each product:
 
 1. Binds `ActorContextData` after credential verification (`AccessContext::enter`).
 2. Binds `PermissionVocabularyContract`, `RoleCatalogContract`, `GroupRoleSourceContract` (default
-   Eloquent), `TeamContextContract` (`NoTeamContext` today), the 2FA policy and
+   Eloquent), `TeamContextContract` (`SpatieTeamContext` with Spatie teams, else the default `NoTeamContext`), the 2FA policy and
    responder, and the authorization responder.
 3. Sets `permission.register_permission_check_method` to `false` and
    `permission.events_enabled` to `true`.
@@ -402,7 +402,33 @@ Assert the group schema with `Qiick\Access\Testing\AssertsGroupTablesSchema`
 `permission.column_names.team_foreign_key` to `organisation_id` and use uuid
 team columns; products assert that with
 `Qiick\Access\Testing\AssertsSpatieTeamSchema` — run the uuid check on
-PostgreSQL.
+PostgreSQL. Spatie's stock migration creates them as bigint. In a new
+application, change them to `uuid` in the published migration.
+
+#### Convert integer team columns
+
+`access:check` refuses an integer team column next to UUID organisations:
+PostgreSQL cannot compare them, and MySQL reads a UUID as its leading digits.
+Convert a database that already has teams with one migration of your own. It
+needs a table that maps each integer team id to the organisation's UUID, the
+value `user_groups.organisation_id` holds:
+
+```php
+public function up(): void
+{
+    // organisations.id is the integer team, organisations.public_id its UUID.
+    AccessSchema::convertTeamKeysToUuid('organisations', uuidColumn: 'public_id', idColumn: 'id');
+}
+```
+
+Back up the database, put the application in maintenance mode and stop the
+workers first. Deploy the code that passes the UUID to
+`TeamContextContract::switchTo()` in the same release. The call keeps every
+role and assignment. It fails before the first change when a team has no
+organisation with a UUID of its own. MySQL commits each table change, so run
+the migration again after an interruption. Drop a foreign key on a team column
+before the call and add it back to the UUID column after it. There is no
+automatic way back: restore the backup.
 
 Assert the product-owned columns on Spatie's `roles` table with
 `Qiick\Access\Testing\AssertsRolesSchema`: `public_id` not null with a
@@ -429,7 +455,8 @@ only for models on the table and connection of `access.group_member_model`
 same id, a subclass with its own table included, inherits no group roles. With
 teams, bind `TeamContextContract` to `SpatieTeamContext` through the container
 (`singleton(TeamContextContract::class, SpatieTeamContext::class)`): that binding wires
-the resolver flush its constructor requires. `isDirectSuperAdmin()` is the same filter-off check for a **direct**
+the resolver flush its constructor requires. Boot and `access:check` refuse
+`permission.teams` with the default `NoTeamContext`. `isDirectSuperAdmin()` is the same filter-off check for a **direct**
 role only — products use it with `TwoFactorPolicyContract::hasUsableFactor()` for
 break-glass; the OIDC break-glass seam stays outside this package.
 
