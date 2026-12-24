@@ -6,6 +6,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Qiick\Access\Laravel\AccessServiceProvider;
 
@@ -64,6 +65,15 @@ it('keeps a permission migration the product already published', function (): vo
     $this->artisan('vendor:publish', ['--tag' => 'access-permission-migrations'])->assertSuccessful();
 
     expect(array_map(basename(...), File::glob(database_path('migrations/*'))))->toBe(['2026_08_01_000001_create_permission_tables.php']);
+});
+
+it('leaves the permission migration to Spatie when everything is published at once', function (): void {
+    (new AccessServiceProvider($this->app))->boot();
+    // The paths of `vendor:publish --all`, which would also write config into the shared test app.
+    $permissionMigrations = array_filter(ServiceProvider::pathsToPublish(), static fn (string $path): bool => str_ends_with($path, '_create_permission_tables.php'));
+
+    expect($permissionMigrations)->toHaveCount(1)
+        ->and(array_values($permissionMigrations)[0])->not->toContain('2026_11_22_000000');
 });
 
 it('stops before creating group tables when the permission migration sorts later', function (): void {

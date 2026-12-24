@@ -667,7 +667,8 @@ the group and principal tables.
 `access-permission-migrations` publishes Spatie's own permission migration as
 `2026_11_22_000000_create_permission_tables.php`, so it runs before the group
 tables. It never adds a second copy: an existing
-`*_create_permission_tables.php` is kept. On MySQL, MariaDB and PostgreSQL the
+`*_create_permission_tables.php` is kept, and `vendor:publish --all` leaves the
+file to Spatie's tag. On MySQL, MariaDB and PostgreSQL the
 first group migration stops with this instruction when the roles table is
 missing.
 
