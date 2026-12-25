@@ -36,9 +36,6 @@ Each release's upgrade path is in [UPGRADING.md](UPGRADING.md).
   updates. The fleet settings audit also flags admin enforcement and
   repository-wide SHA pin enforcement. Every current workflow reference
   passes the conventions SHA check. The maintainer owns the settings changes.
-- **F38 support period.** The stable support end date is due at the first
-  stable release. [SECURITY.md](SECURITY.md) records the current
-  pre-release policy and how fixes reach users.
 - **F43 OpenSSF Best Practices.** The README carries the OpenSSF Scorecard.
   A passing Best Practices badge requires maintainer registration and
   assessment. Review before the first stable release.
