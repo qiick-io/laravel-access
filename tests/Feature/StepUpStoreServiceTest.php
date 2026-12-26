@@ -108,6 +108,10 @@ it('migrates the newest available step-up state and queries each previous accoun
         Crypt::swap($current->previousKeys([$newer->getKey(), $older->getKey(), $newer->getKey(), $current->getKey()]));
         $currentAccount = StepUpStoreService::accountKey($account);
 
+        // An unlocked look finds the same state and leaves the rows alone.
+        expect($store->read($account, static fn (StepUpStateService $state) => $state->take('observed')))->toBe('newer')
+            ->and(DB::table(StepUpStoreService::TABLE)->count())->toBe(2);
+
         DB::flushQueryLog();
         DB::enableQueryLog();
         expect($store->write($account, static fn (StepUpStateService $state) => $state->get('observed')))->toBe('newer');
@@ -117,5 +121,21 @@ it('migrates the newest available step-up state and queries each previous accoun
     } finally {
         DB::disableQueryLog();
         Crypt::swap($currentEncrypter);
+    }
+});
+
+it('reads step-up state from the write connection and treats a missing row as empty', function (): void {
+    $store = app(StepUpStoreService::class);
+    $read = static fn (): mixed => $store->read('17', static fn (StepUpStateService $state): mixed => $state->get('observed'));
+    expect($read())->toBeNull();
+    $store->write('17', static fn (StepUpStateService $state) => $state->put('observed', 'fresh'));
+
+    // A replica that lags behind has nothing yet, here not even the table.
+    DB::connection()->setReadPdo(new PDO('sqlite::memory:'));
+
+    try {
+        expect($read())->toBe('fresh');
+    } finally {
+        DB::connection()->setReadPdo(null);
     }
 });

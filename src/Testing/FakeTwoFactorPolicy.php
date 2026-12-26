@@ -14,6 +14,14 @@ use Qiick\Access\Contracts\TwoFactorPolicyContract;
  */
 final class FakeTwoFactorPolicy implements TwoFactorPolicyContract
 {
+    use RefusesProductionUseTrait;
+
+    /** @throws \LogicException outside a unit-test run */
+    public function __construct()
+    {
+        self::ensureUnitTestRun();
+    }
+
     public function isRequired(Authenticatable $user): bool
     {
         return false;

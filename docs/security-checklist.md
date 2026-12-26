@@ -48,6 +48,9 @@ package test covers only part of it.
 | PW1 | Passwords follow NIST SP 800-63B-4: length only (15 by default, counted in characters), at least 64 allowed, no composition rules, the local blocklist always, Have I Been Pwned only when turned on | `Feature/Passwords/PasswordPolicyTest` | Covered |
 | PW2 | New hashes are Argon2id; legacy bcrypt hashes verify and are rehashed on sign-in; no other algorithm verifies and nothing stores a bcrypt hash | `Feature/Passwords/PasswordHashingTest` | Covered |
 | PW3 | `access:check` fails without Argon2id, rehash on sign-in or a known policy, and warns about a non-compliant `Password::defaults()` in production | `Feature/Console/CheckAccessCommandTest` | Covered |
+| T1 | The four fakes refuse construction in an application that is not running unit tests | `Unit/Testing/PackageTestSupportTest` › refuses to build a fake in an application outside a unit-test run | Partial: an application that runs with `APP_ENV=testing` counts as a unit-test run |
+| U1 | `access:check` warns when no `ActiveUsersContract` tells deactivated accounts apart | `Feature/Console/CheckAccessCommandTest` › warns when deactivated accounts cannot be told apart | Partial: the product binds the contract; the package does not check which user models the query covers |
+| S1 | Step-up verify and callback requests without a live attempt never lock the account's state, and once a limit is reached later ones write nothing, on the database cache too. Concurrent requests that cross a limit together can each still write | `Http/StepUpTest` › a request without a live attempt never locks the state row; › refused step-up requests write nothing on the database cache | Covered |
 
 Frozen behaviour in [public-api.md](public-api.md) and its tests: the
 vocabulary ceiling (`Feature/Principals/PrincipalCeilingTest`,

@@ -112,6 +112,11 @@ final class StepUpService
             return $this->rejectUnboundVerification($request, $isCallback, null, isCallerDenied: true);
         }
 
+        // CSRF protects the POST. A cross-site page can open the callback, so a limit there could lock the user out.
+        if (! $isCallback && ! $this->rateLimit->allowsVerifySubmission($session->userId)) {
+            return $this->reject($request, 'verify.throttled', 429);
+        }
+
         $token = $isCallback ? $request->query('state') : $this->input($request, 'attempt');
 
         if (! is_string($token) || preg_match('/\A[0-9a-f]{64}\z/D', $token) !== 1) {
@@ -119,15 +124,30 @@ final class StepUpService
         }
 
         $key = $session->prefix.'attempt:'.hash('sha256', $token);
-        $attempt = $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $key, $isCallback): StepUpAttemptData|StepUpResponseData {
+        $find = function (StepUpStateService $state) use ($request, $session, $key, $isCallback): StepUpAttemptData|StepUpResponseData {
             if ($state->get($session->prefix.'terminated') === true) {
                 return $this->rejectUnboundVerification($request, $isCallback, $session->userId, isCallerDenied: true);
             }
             $candidate = $state->get($key);
 
             // Only the owning browser and the expected verification channel may claim state.
-            if (! $candidate instanceof StepUpAttemptData || $isCallback !== ($candidate->method === Method::IdentityProvider)) {
-                return $this->rejectUnboundVerification($request, $isCallback, $session->userId);
+            return $candidate instanceof StepUpAttemptData && $isCallback === ($candidate->method === Method::IdentityProvider)
+                ? $candidate
+                : $this->rejectUnboundVerification($request, $isCallback, $session->userId);
+        };
+        // Refuse a request without a live attempt before it can lock the account's row.
+        $attempt = $this->store->read($session->userId, $find);
+
+        if ($attempt instanceof StepUpResponseData) {
+            return $attempt;
+        }
+
+        // Look again under the lock: a concurrent request may have claimed the attempt.
+        $attempt = $this->store->write($session->userId, function (StepUpStateService $state) use ($request, $session, $key, $find): StepUpAttemptData|StepUpResponseData {
+            $candidate = $find($state);
+
+            if ($candidate instanceof StepUpResponseData) {
+                return $candidate;
             }
 
             if (! $this->rateLimit->allows($request, $session->userId, true)) {

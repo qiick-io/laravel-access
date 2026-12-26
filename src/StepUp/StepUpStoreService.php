@@ -52,6 +52,36 @@ final class StepUpStoreService
     }
 
     /**
+     * Look at the state without a lock. The answer can be stale and changes are
+     * dropped, so decide in write() before acting on what it finds.
+     *
+     * @template TResult
+     *
+     * @param  Closure(StepUpStateService): TResult  $operation
+     * @return TResult
+     */
+    public function read(string $userId, Closure $operation): mixed
+    {
+        // A replica may not have the attempt yet.
+        $payloads = $this->database->connection()->table(self::TABLE)->useWritePdo()
+            ->whereIn('account_key', self::accountKeys($userId))->pluck('payload', 'account_key');
+        $entries = [];
+
+        foreach (self::accountKeys($userId) as $key) {
+            $payload = $payloads->get($key);
+
+            if (is_string($payload)) {
+                /** @var array<string, array{expires: ?int, value: mixed}> $entries */
+                $entries = Crypt::decrypt($payload);
+
+                break;
+            }
+        }
+
+        return $operation(new StepUpStateService($entries));
+    }
+
+    /**
      * @template TResult
      *
      * @param  Closure(StepUpStateService): TResult  $operation

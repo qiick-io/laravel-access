@@ -188,7 +188,8 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 
 The four fakes implement the app-provided authorization, role catalogue and
 two-factor contracts for Testbench and product tests. Test code binds them
-explicitly.
+explicitly. Constructing one in a Laravel application outside a unit-test run
+(`APP_ENV=testing`) throws a `LogicException`.
 
 ## Behaviour frozen at 1.0
 
@@ -601,7 +602,7 @@ Set guard classifications and the permission enum in the product's
 
 | Command | What it does |
 | --- | --- |
-| `access:check` | Deploy check (F2, #62): the boot checks, the permission resolver, and the default connection (write PDO) with the Spatie tables, the group tables and `principals` when its migration is on; one line per problem, exit 1 on any. Read-only. A boot check that fails stops every Artisan command first, this one included, with the same message |
+| `access:check` | Deploy check (F2, #62): the boot checks, the permission resolver, and the default connection (write PDO) with the Spatie tables, the group tables and `principals` when its migration is on; one line per problem, exit 1 on any. A warning, such as an unbound `ActiveUsersContract`, does not change the exit code. Read-only. A boot check that fails stops every Artisan command first, this one included, with the same message |
 | `access:prune-resource-grants {--dry-run}` | When resource grants are enabled, prune grants past the `access.resource_grants.prune_days` retention window. `--dry-run` counts eligible grants without deleting them. |
 | `access:prune-step-up {--dry-run}` | When step-up is enabled, prune expired confirmation state. `--dry-run` counts affected account rows. |
 

@@ -32,6 +32,10 @@ that enable Spatie teams. This page is the name and duty list for adopters.
 Required product bindings (boot fails otherwise): `ActorResolverContract`,
 `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorResponderContract`,
 `AuthorizationResponderContract`. Bind `ActiveUsersContract` before resolving `SuperAdminGuard`.
+Boot does not require it, but without it a deactivated account keeps its
+permissions until its session ends, so `access:check` warns. It covers only
+users on the connection, table and key name of its query's model: the product
+decides for every other user type.
 Package defaults exist for `ContainerActorResolver`,
 `SpatiePermissionVocabulary`, `EloquentGroupRoleSource` and `NoTeamContext`.
 

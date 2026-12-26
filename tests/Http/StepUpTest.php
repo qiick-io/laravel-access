@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\SessionGuard;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\UserProvider;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -362,6 +365,101 @@ describe('step-up browser endpoints', function (): void {
         $this->postJson('/user/step-up/verify')->assertUnprocessable();
         expect(stepUpProduct()->audit)->toContain(['begin.throttled', null, null, null]);
     });
+
+    test('a request without a live attempt never locks the state row', function (string $case): void {
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', true, issuer: 'https://idp.example.test', subject: 'linked');
+        $local = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $provider = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+
+        if ($case === 'terminated session') {
+            app(StepUpService::class)->invalidateSession('1', session()->getId());
+        }
+        $statements = [];
+        DB::connection()->beforeExecuting(static function (string $sql) use (&$statements): void {
+            $statements[] = strtolower($sql);
+        });
+        $response = match ($case) {
+            'unknown callback' => $this->getJson('/user/step-up/callback?state='.str_repeat('f', 64)),
+            'local attempt on the callback' => $this->getJson('/user/step-up/callback?state='.$local),
+            'unknown submission' => $this->postJson('/user/step-up/verify', ['attempt' => str_repeat('f', 64)]),
+            'provider attempt submitted' => $this->postJson('/user/step-up/verify', ['attempt' => $provider]),
+            'terminated session' => $this->getJson('/user/step-up/callback?state='.$provider),
+        };
+        $response->assertStatus($case === 'terminated session' ? 403 : 422);
+        $touching = array_values(array_filter($statements, static fn (string $sql): bool => str_contains($sql, StepUpStoreService::TABLE)));
+        expect($touching)->toHaveCount(1)
+            ->and($touching[0])->toStartWith('select')->not->toContain('for update');
+
+        if ($case !== 'terminated session') {
+            $fixture->identity = new StepUpIdentityData('https://idp.example.test', 'linked', $fixture->oidcParameters['nonce'], now()->getTimestamp());
+            $this->get('/user/step-up/callback?'.http_build_query(['state' => $provider, 'code' => 'example-code']))->assertRedirect('/security');
+        }
+    })->with(['unknown callback', 'local attempt on the callback', 'unknown submission', 'provider attempt submitted', 'terminated session']);
+
+    test('an attempt claimed between the unlocked look and the lock cannot verify', function (): void {
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $key = StepUpSessionService::prefix(session()->getId()).'attempt:'.hash('sha256', $attempt);
+        $hasClaimed = false;
+        DB::listen(static function (QueryExecuted $query) use ($key, &$hasClaimed): void {
+            if (! $hasClaimed && str_contains($query->sql, StepUpStoreService::TABLE)) {
+                $hasClaimed = true;
+                app(StepUpStoreService::class)->write('1', static fn (StepUpStateService $state): mixed => $state->take($key));
+            }
+        });
+
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])
+            ->assertUnprocessable()->assertExactJson(['code' => 'step_up_verification_failed']);
+        expect($hasClaimed)->toBeTrue()
+            ->and(stepUpProduct()->audit)->not->toContain(['verify.succeeded', Method::Password, null, null]);
+    });
+
+    test('refused step-up requests write nothing on the database cache', function (string $saturated): void {
+        $this->freezeTime();
+        Schema::create('cache', static function (Blueprint $table): void {
+            $table->string('key')->primary();
+            $table->mediumText('value');
+            $table->integer('expiration');
+        });
+
+        try {
+            config(['cache.default' => 'database', 'cache.stores.database' => ['driver' => 'database', 'table' => 'cache', 'connection' => null]]);
+            app()->forgetInstance(RateLimiter::class);
+            app()->instance(RateLimiter::class, new RateLimiter(Cache::store('database')));
+            $submit = fn () => $this->postJson('/user/step-up/verify', ['attempt' => str_repeat('f', 64)]);
+            $return = fn () => $this->getJson('/user/step-up/callback?state='.str_repeat('f', 64));
+
+            foreach (range(1, 60) as $request) {
+                $submit()->assertUnprocessable();
+            }
+
+            if ($saturated === 'account') {
+                foreach (range(1, 5) as $request) {
+                    $return()->assertUnprocessable();
+                }
+            } else {
+                // Other callers behind the same gateway spend its budget. The account keeps its own.
+                $gateway = Request::create('/user/step-up/callback', server: ['REMOTE_ADDR' => '127.0.0.1']);
+
+                foreach (range(1, 100) as $request) {
+                    expect(app(StepUpRateLimitService::class)->allowsUnboundCallbackAudit($gateway, null))->toBeTrue();
+                }
+            }
+            $attempts = app(RateLimiter::class)->attempts('access:step-up:unbound-callback:account:'.StepUpStoreService::accountKey('1'));
+            expect((int) $attempts)->toBe($saturated === 'account' ? 5 : 0)
+                ->and(DB::table('cache')->count())->toBeGreaterThan(0);
+            $statements = [];
+            DB::connection()->beforeExecuting(static function (string $sql) use (&$statements): void {
+                $statements[] = strtolower($sql);
+            });
+            $submit()->assertTooManyRequests()->assertExactJson(['code' => 'step_up_verify_throttled']);
+            $return()->assertUnprocessable();
+            expect($statements)->not->toBe([])
+                ->and(array_filter($statements, static fn (string $sql): bool => ! str_starts_with($sql, 'select') || str_contains($sql, 'for update')))->toBe([]);
+        } finally {
+            Schema::dropIfExists('cache');
+        }
+    })->with(['account', 'gateway']);
 
     test('the session boundary invalidates outstanding attempts and confirmation', function (): void {
         $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
