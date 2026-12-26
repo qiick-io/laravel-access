@@ -16,6 +16,9 @@ properties and constants (`ActorPayloadStamper::PAYLOAD_KEY`,
 properties of the events), and for enums the case names and backing values
 (backing values are stored and compared). The `@internal` tag excludes
 individual members, constructor options and input values from the freeze.
+A constructor or method whose signature names an `@internal` type carries the
+tag too: resolve those services from the container. `StepUpService::begin()`
+and `verify()` serve the package's own routes.
 
 ### `Qiick\Access`
 

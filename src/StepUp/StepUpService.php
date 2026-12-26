@@ -33,6 +33,7 @@ final class StepUpService
 
     private const int AUTHENTICATOR_FAILURE_LIMIT = 100;
 
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private readonly StepUpProductContract $product,
         private readonly StepUpStoreService $store,
@@ -42,6 +43,7 @@ final class StepUpService
         private readonly StepUpRateLimitService $rateLimit,
     ) {}
 
+    /** @internal The package's own routes call this. */
     public function begin(Request $request): StepUpResponseData
     {
         $session = $this->sessions->resolve($request);
@@ -103,6 +105,7 @@ final class StepUpService
         });
     }
 
+    /** @internal The package's own routes call this. */
     public function verify(Request $request, bool $isCallback = false): StepUpResponseData
     {
         $session = $this->sessions->resolve($request);

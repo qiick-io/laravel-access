@@ -28,6 +28,7 @@ final readonly class PerimeterEvaluatorService
 {
     private const string PAGE_GRANTS = 'access_page_grants';
 
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private DatabaseManager $database,
         private ResourceRegistryService $registry,

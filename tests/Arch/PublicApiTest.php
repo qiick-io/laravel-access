@@ -101,3 +101,33 @@ it('gives every public interface, enum and trait its role suffix, without except
 
     expect($unsuffixed)->toBe([]);
 });
+
+it('keeps @internal types out of the signatures of public members', function (): void {
+    $tags = array_column(sourceDeclarations(), 'tag', 'name');
+    $typeNames = static function (?ReflectionType $type) use (&$typeNames): array {
+        return match (true) {
+            $type instanceof ReflectionNamedType => [$type->getName()],
+            $type instanceof ReflectionUnionType, $type instanceof ReflectionIntersectionType => array_merge(...array_map($typeNames, $type->getTypes())),
+            default => [],
+        };
+    };
+    $exposed = [];
+
+    foreach (array_keys($tags, 'api', true) as $name) {
+        foreach ((new ReflectionClass($name))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+            // Eloquent's own hook: products get the guarded builder from query(), never by name.
+            if ($method->class !== $name || str_contains((string) $method->getDocComment(), '@internal') || $method->name === 'newEloquentBuilder') {
+                continue;
+            }
+
+            $types = array_merge($typeNames($method->getReturnType()), ...array_map(static fn (ReflectionParameter $parameter): array => $typeNames($parameter->getType()), $method->getParameters()));
+
+            if (array_filter($types, static fn (string $type): bool => ($tags[$type] ?? null) === 'internal') !== []) {
+                $exposed[] = $name.'::'.$method->name;
+            }
+        }
+    }
+
+    // A product cannot build or use an @internal type, so such a member carries the tag too.
+    expect($exposed)->toBe([]);
+});

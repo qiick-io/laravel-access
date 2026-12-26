@@ -20,6 +20,7 @@ use Qiick\Access\ExclusiveSuperAdmin;
  */
 final readonly class SyncResourceRolesAction
 {
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private ExclusiveSuperAdmin $superAdmins,
         private TeamContextContract $teams,

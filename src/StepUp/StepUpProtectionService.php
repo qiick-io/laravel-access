@@ -21,6 +21,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 final class StepUpProtectionService
 {
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private readonly StepUpProductContract $product,
         private readonly StepUpSessionService $sessions,
