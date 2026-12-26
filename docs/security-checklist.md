@@ -50,7 +50,7 @@ package test covers only part of it.
 | PW3 | `access:check` fails without Argon2id, rehash on sign-in or a known policy, and warns about a non-compliant `Password::defaults()` in production | `Feature/Console/CheckAccessCommandTest` | Covered |
 | T1 | The four fakes refuse construction in an application that is not running unit tests | `Unit/Testing/PackageTestSupportTest` › refuses to build a fake in an application outside a unit-test run | Partial: an application that runs with `APP_ENV=testing` counts as a unit-test run |
 | U1 | `access:check` warns when no `ActiveUsersContract` tells deactivated accounts apart | `Feature/Console/CheckAccessCommandTest` › warns when deactivated accounts cannot be told apart | Partial: the product binds the contract; the package does not check which user models the query covers |
-| S1 | A flood of step-up verify submissions is refused before the account's state row is locked | `Http/StepUpTest` › a flood of verify submissions is refused before the state row is locked | Covered |
+| S1 | Step-up verify and callback requests without a live attempt never lock the account's state, and over-budget ones write nothing, on the database cache too | `Http/StepUpTest` › a request without a live attempt never locks the state row; › refused step-up requests write nothing on the database cache | Covered |
 
 Frozen behaviour in [public-api.md](public-api.md) and its tests: the
 vocabulary ceiling (`Feature/Principals/PrincipalCeilingTest`,

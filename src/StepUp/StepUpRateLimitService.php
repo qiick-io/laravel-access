@@ -37,34 +37,35 @@ final class StepUpRateLimitService
     }
 
     /**
-     * Refuse a flood of verify submissions before it opens a transaction and locks
-     * the account's row. Kept apart from the verification limit, so a submission
-     * without a live attempt never spends the budget of a real one.
+     * Bound verify submissions before they read any state. Kept apart from the
+     * verification limit, so a submission without a live attempt never spends
+     * the budget of a real one.
      */
     public function allowsVerifySubmission(string $userId): bool
     {
-        $limit = Limit::perMinute(60);
-
-        return $this->limiter->hit('access:step-up:verify-submission:account:'.StepUpStoreService::accountKey($userId), $limit->decaySeconds) <= $limit->maxAttempts;
+        return $this->hitWithin('access:step-up:verify-submission:account:'.StepUpStoreService::accountKey($userId), Limit::perMinute(60));
     }
 
     /** Bound audit volume separately so failed navigations leave valid attempts usable. */
     public function allowsUnboundCallbackAudit(Request $request, ?string $userId): bool
     {
-        $accountLimit = Limit::perMinute(5);
-        $gatewayLimit = Limit::perMinute(100);
         $namespace = 'access:step-up:unbound-callback';
 
-        if ($userId !== null) {
-            $account = $namespace.':account:'.StepUpStoreService::accountKey($userId);
-
-            if ($this->limiter->hit($account, $accountLimit->decaySeconds) > $accountLimit->maxAttempts) {
-                return false;
-            }
+        if ($userId !== null && ! $this->hitWithin($namespace.':account:'.StepUpStoreService::accountKey($userId), Limit::perMinute(5))) {
+            return false;
         }
 
-        $ip = $namespace.':ip:'.hash('sha256', (string) $request->ip());
+        return $this->hitWithin($namespace.':ip:'.hash('sha256', (string) $request->ip()), Limit::perMinute(100));
+    }
 
-        return $this->limiter->hit($ip, $gatewayLimit->decaySeconds) <= $gatewayLimit->maxAttempts;
+    /** Check before counting: on the database cache every hit locks and writes a row. */
+    private function hitWithin(string $key, Limit $limit): bool
+    {
+        if ($this->limiter->tooManyAttempts($key, $limit->maxAttempts)) {
+            return false;
+        }
+
+        // Concurrent requests can pass the check together, so the count decides.
+        return $this->limiter->hit($key, $limit->decaySeconds) <= $limit->maxAttempts;
     }
 }

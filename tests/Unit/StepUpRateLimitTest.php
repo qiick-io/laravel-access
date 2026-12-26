@@ -61,7 +61,7 @@ test('verify submissions have their own account ceiling', function (): void {
 
     expect($limiter->allowsVerifySubmission('account'))->toBeFalse()
         ->and($limiter->allowsVerifySubmission('other'))->toBeTrue()
-        ->and($cacheLimiter->attempts('access:step-up:verify-submission:account:'.StepUpStoreService::accountKey('account')))->toBe(61)
+        ->and($cacheLimiter->attempts('access:step-up:verify-submission:account:'.StepUpStoreService::accountKey('account')))->toBe(60)
         ->and($limiter->allows(Request::create('/step-up'), 'account', true))->toBeTrue();
     $this->travel(59)->seconds();
     expect($limiter->allowsVerifySubmission('account'))->toBeFalse();
