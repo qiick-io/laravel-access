@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
+use Qiick\Access\Resources\PerimeterEvaluatorService;
 
 /*
  * F12: the public API is frozen at 1.0, so every class,
@@ -130,4 +131,10 @@ it('keeps @internal types out of the signatures of public members', function ():
 
     // A product cannot build or use an @internal type, so such a member carries the tag too.
     expect($exposed)->toBe([]);
+});
+
+it('keeps the registry parameter name that products pass to makeWith()', function (): void {
+    $parameters = array_column((new ReflectionMethod(PerimeterEvaluatorService::class, '__construct'))->getParameters(), 'name');
+
+    expect($parameters)->toContain('registry');
 });
