@@ -112,6 +112,11 @@ final class StepUpService
             return $this->rejectUnboundVerification($request, $isCallback, null, isCallerDenied: true);
         }
 
+        // CSRF protects the POST. A cross-site page can open the callback, so a limit there could lock the user out.
+        if (! $isCallback && ! $this->rateLimit->allowsVerifySubmission($session->userId)) {
+            return $this->reject($request, 'verify.throttled', 429);
+        }
+
         $token = $isCallback ? $request->query('state') : $this->input($request, 'attempt');
 
         if (! is_string($token) || preg_match('/\A[0-9a-f]{64}\z/D', $token) !== 1) {

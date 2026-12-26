@@ -36,6 +36,18 @@ final class StepUpRateLimitService
         return true;
     }
 
+    /**
+     * Refuse a flood of verify submissions before it opens a transaction and locks
+     * the account's row. Kept apart from the verification limit, so a submission
+     * without a live attempt never spends the budget of a real one.
+     */
+    public function allowsVerifySubmission(string $userId): bool
+    {
+        $limit = Limit::perMinute(60);
+
+        return $this->limiter->hit('access:step-up:verify-submission:account:'.StepUpStoreService::accountKey($userId), $limit->decaySeconds) <= $limit->maxAttempts;
+    }
+
     /** Bound audit volume separately so failed navigations leave valid attempts usable. */
     public function allowsUnboundCallbackAudit(Request $request, ?string $userId): bool
     {

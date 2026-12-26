@@ -363,6 +363,27 @@ describe('step-up browser endpoints', function (): void {
         expect(stepUpProduct()->audit)->toContain(['begin.throttled', null, null, null]);
     });
 
+    test('a flood of verify submissions is refused before the state row is locked', function (): void {
+        $this->freezeTime();
+        $fixture = stepUpProduct();
+        $fixture->factors = new StepUpFactorsData('initial', hasPassword: false, issuer: 'https://idp.example.test', subject: 'linked');
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'identity_provider'])->assertOk()->json('attempt');
+        $unknown = ['attempt' => str_repeat('a', 64)];
+
+        foreach (range(1, 60) as $request) {
+            $this->postJson('/user/step-up/verify', $unknown)->assertUnprocessable();
+        }
+
+        DB::enableQueryLog();
+        $this->postJson('/user/step-up/verify', $unknown)->assertTooManyRequests()
+            ->assertExactJson(['code' => 'step_up_verify_throttled']);
+        expect(array_filter(DB::getQueryLog(), static fn (array $query): bool => str_contains($query['query'], StepUpStoreService::TABLE)))->toBe([]);
+
+        // The refused submissions leave the provider callback of a real attempt usable.
+        $fixture->identity = new StepUpIdentityData('https://idp.example.test', 'linked', $fixture->oidcParameters['nonce'], now()->getTimestamp());
+        $this->get('/user/step-up/callback?'.http_build_query(['state' => $attempt, 'code' => 'example-code']))->assertRedirect('/security');
+    });
+
     test('the session boundary invalidates outstanding attempts and confirmation', function (): void {
         $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
         $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'test-password'])->assertOk();

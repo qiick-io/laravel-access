@@ -49,6 +49,26 @@ test('step-up reserves a separate Laravel limiter namespace for each phase and d
         ->and($cacheLimiter->attempts("access:step-up:unbound-callback:ip:{$ip}"))->toBe(1);
 });
 
+test('verify submissions have their own account ceiling', function (): void {
+    config(['cache.default' => 'array']);
+    $this->freezeTime();
+    $cacheLimiter = app(RateLimiter::class);
+    $limiter = new StepUpRateLimitService($cacheLimiter);
+
+    foreach (range(1, 60) as $index) {
+        expect($limiter->allowsVerifySubmission('account'))->toBeTrue();
+    }
+
+    expect($limiter->allowsVerifySubmission('account'))->toBeFalse()
+        ->and($limiter->allowsVerifySubmission('other'))->toBeTrue()
+        ->and($cacheLimiter->attempts('access:step-up:verify-submission:account:'.StepUpStoreService::accountKey('account')))->toBe(61)
+        ->and($limiter->allows(Request::create('/step-up'), 'account', true))->toBeTrue();
+    $this->travel(59)->seconds();
+    expect($limiter->allowsVerifySubmission('account'))->toBeFalse();
+    $this->travel(1)->seconds();
+    expect($limiter->allowsVerifySubmission('account'))->toBeTrue();
+});
+
 test('unbound provider callback audits have independent account and gateway ceilings', function (): void {
     config(['cache.default' => 'array']);
     $this->freezeTime();

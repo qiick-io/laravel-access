@@ -15,8 +15,16 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class FakeTwoFactorResponderService implements TwoFactorResponderContract
 {
+    use RefusesProductionUseTrait;
+
     /** @var list<int> */
     private array $responseStatuses = [];
+
+    /** @throws \LogicException outside a unit-test run */
+    public function __construct()
+    {
+        self::ensureUnitTestRun();
+    }
 
     public function enrol(Request $request): Response
     {

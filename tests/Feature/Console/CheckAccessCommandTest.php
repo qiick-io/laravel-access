@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\PermissionVocabularyContract;
 use Qiick\Access\Data\ResourceAttributeData;
@@ -50,6 +51,8 @@ beforeEach(function (): void {
     // Each run probes both hash writers; the OWASP baseline the probe accepts is about
     // seven times cheaper than Laravel's 64 MiB and time 4, which slowed every mutation run.
     config()->set('hashing.argon', ['memory' => 19456, 'threads' => 1, 'time' => 2]);
+    // A ready install binds it; without it every run prints a warning.
+    app()->instance(ActiveUsersContract::class, Mockery::mock(ActiveUsersContract::class));
 });
 
 afterEach(function (): void {
@@ -64,6 +67,18 @@ it('passes on a configured and migrated install (F2)', function (): void {
         ->expectsOutputToContain('configuration, bindings and tables are ready')
         ->assertSuccessful();
 })->group('engines');
+
+it('warns when deactivated accounts cannot be told apart', function (): void {
+    app()->offsetUnset(ActiveUsersContract::class);
+    $this->artisan('access:check')
+        ->expectsOutputToContain('ActiveUsersContract is not bound')
+        ->assertSuccessful();
+
+    app()->instance(ActiveUsersContract::class, Mockery::mock(ActiveUsersContract::class));
+    $this->artisan('access:check')
+        ->doesntExpectOutputToContain('ActiveUsersContract')
+        ->assertSuccessful();
+});
 
 it('checks the live step-up store only when the module is enabled', function (): void {
     config()->set('access.step_up.enabled', true);
