@@ -13,6 +13,7 @@ use Qiick\Access\Enums\GrantEffectEnum;
  */
 final readonly class ResourceGrantContainmentService
 {
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private ResourceRegistryService $registry,
         private ResourceGrantTermsService $terms,

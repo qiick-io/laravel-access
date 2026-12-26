@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace Qiick\Access\Data;
 
 /**
- * Contains only wire-safe fields, with audit details kept separately.
+ * What StepUpService::begin() and verify() answer: the HTTP status and the
+ * wire-safe body. Audit details are kept separately.
  *
- * @internal
+ * @api
  */
 final readonly class StepUpResponseData
 {
-    /** @param array<string, mixed> $body */
+    /**
+     * @internal Only the package builds a response.
+     *
+     * @param  array<string, mixed>  $body
+     */
     public function __construct(
         public int $status,
         public array $body,

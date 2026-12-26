@@ -33,6 +33,7 @@ final class StepUpService
 
     private const int AUTHENTICATOR_FAILURE_LIMIT = 100;
 
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private readonly StepUpProductContract $product,
         private readonly StepUpStoreService $store,

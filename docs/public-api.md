@@ -16,6 +16,10 @@ properties and constants (`ActorPayloadStamper::PAYLOAD_KEY`,
 properties of the events), and for enums the case names and backing values
 (backing values are stored and compared). The `@internal` tag excludes
 individual members, constructor options and input values from the freeze.
+A constructor or method whose signature names an `@internal` type carries the
+tag too: resolve those services from the container. One constructor
+parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
+['registry' => $registry])` evaluates against another `ResourceRegistryService`.
 
 ### `Qiick\Access`
 
@@ -66,6 +70,7 @@ individual members, constructor options and input values from the freeze.
 - `StepUpConfirmationData` (class)
 - `StepUpFactorsData` (class)
 - `StepUpIdentityData` (class)
+- `StepUpResponseData` (class)
 
 ### `Qiick\Access\Enums`
 
@@ -748,8 +753,9 @@ the public route names, response codes, storage and config keys. Its PHP
 surface is `StepUpProductContract`, `StepUpService`,
 `StepUpProtectionService`, `RequireStepUpMiddleware`,
 `StepUpActionData`, `StepUpFactorsData`, `StepUpIdentityData`,
-`StepUpConfirmationData`, `StepUpMethodEnum` and
-`StepUpRequirementEnum`.
+`StepUpConfirmationData`, `StepUpResponseData`, `StepUpMethodEnum` and
+`StepUpRequirementEnum`. `StepUpService::begin()` and `verify()` return a
+`StepUpResponseData`: read its `status` and `body`.
 
 ## Deprecation policy
 
