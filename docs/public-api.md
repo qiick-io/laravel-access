@@ -477,7 +477,14 @@ pruning.
   locks every affected user and rolls back an unauthorised promotion or a
   role conflict. A conflict includes effective and scheduled grants through
   the package group source. An actor needs super-admin management authority
-  when a scheduled instance grant exists before or after the write.
+  when a scheduled instance grant exists before or after the write. Without
+  an actor, the write has that authority only while nobody acts: no actor is
+  bound or reported by the actor resolver, and the default guard has no user.
+  Products must pass the actor explicitly in three cases where a person acts
+  but `null` stays trusted by design: an async job dispatched from a web
+  session (only API actors are stamped on jobs), a user signed in on a
+  non-default guard without `Auth::shouldUse()`, and a default-guard session
+  not yet resolved on a route without auth middleware.
 - **Owner ceiling of an API actor** (`isWithinOwnerCeiling()`): for an
   ordinary owner, the permissions assigned to them (direct and group). For a
   super-admin owner, the whole vocabulary: never the Gate bypass, and never
