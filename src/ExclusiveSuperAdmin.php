@@ -7,14 +7,18 @@ namespace Qiick\Access;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Arr;
 use LogicException;
+use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Enums\ActorKindEnum;
+use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 
 /**
@@ -143,7 +147,10 @@ final class ExclusiveSuperAdmin
      * super-admins. The same authority is required when an affected user
      * has a scheduled instance super-admin grant before or after the write.
      * Pass null only for trusted system writes (OIDC sync from the issuer's
-     * claims, the product's own commands).
+     * claims, the product's own commands). Null carries that authority only
+     * while nobody acts: no actor is bound in AccessContext or reported by the
+     * actor resolver, and the default guard has no user. Otherwise the write
+     * runs, but without authority to manage super-admins.
      *
      * @template TResult
      *
@@ -203,7 +210,9 @@ final class ExclusiveSuperAdmin
 
                 // The actor's authority as it stands before the write: a write
                 // never grants the authority that allows it.
-                $actorMayManage = $actor === null ? $canTrustUnattendedWrite : $this->mayManageSuperAdmins($actor);
+                $actorMayManage = $actor === null
+                    ? $canTrustUnattendedWrite && $this->isUnattended()
+                    : $this->mayManageSuperAdmins($actor);
                 $wasEffective = [];
 
                 // Only a holder of super-admin can break the rule, so a large
@@ -281,6 +290,24 @@ final class ExclusiveSuperAdmin
         }
 
         return $users[0]->getConnection();
+    }
+
+    /**
+     * Whether nobody acts, so a missing actor means the system itself. The
+     * bound actor counts on its own: a product resolver can never hide it.
+     */
+    private function isUnattended(): bool
+    {
+        $container = Container::getInstance();
+
+        foreach ([AccessContext::current(), $container->make(ActorResolverContract::class)->current()] as $context) {
+            if ($context !== null && ($context->kind !== ActorKindEnum::Unattended || $context->user !== null)) {
+                return false;
+            }
+        }
+
+        // hasUser(), not user(): a stale session must not resolve to a user this write creates.
+        return ! $container->make(AuthFactory::class)->guard()->hasUser();
     }
 
     private function mayManageSuperAdmins(Authenticatable $actor): bool

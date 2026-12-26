@@ -467,7 +467,8 @@ keys, OAuth grants and public API actors, even when their acting user has the
 role. `SuperAdminGuard::isProtectedFrom($actor, $target)` protects targets
 with effective or scheduled instance super-admin grants. Writes through
 `ExclusiveSuperAdmin::write()` require super-admin management authority to
-add or change a scheduled super-admin grant. The write rolls back if
+add or change a scheduled super-admin grant. Pass the acting user; `null` is
+for system writes and has that authority only while nobody acts. The write rolls back if
 super-admin would coexist with another effective or scheduled role. Use
 `isSuperAdmin($target)` in domain services that need effective membership.
 

@@ -14,12 +14,17 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\ExclusiveSuperAdminException;
+use Qiick\Access\Laravel\AccessContext;
+use Qiick\Access\Laravel\ActorPayloadStamper;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\SuperAdminGuard;
@@ -696,3 +701,54 @@ it('refuses a promotion written without Spatie events, such as a raw pivot chang
         ->toThrow(ExclusiveSuperAdminException::class, 'may not manage super-admins')
         ->and(directRoles($mixed))->toBe(['reader', 'super-admin']);
 });
+
+it('gives a write without an actor no super-admin authority while someone acts', function (Closure $act): void {
+    usePackageGroupsForExclusiveWrites();
+    $user = exclusiveUser('reader');
+    $act();
+
+    expect(fn () => writeRoles($user, fn () => $user->syncRoles(['super-admin'])))
+        ->toThrow(ExclusiveSuperAdminException::class, 'may not manage super-admins')
+        ->and(directRoles($user))->toBe(['reader']);
+
+    // Other role writes stay possible.
+    writeRoles($user, fn () => $user->syncRoles(['admin']));
+    expect(directRoles($user))->toBe(['admin']);
+})->with([
+    'an API key without a user' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, (string) Str::uuid()))],
+    'an API key owned by a super-admin' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, exclusiveUser('super-admin')))],
+    'a web session' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, exclusiveUser('admin')))],
+    'a web session without a user' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null))],
+    'an unattended job on behalf of a user' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::Unattended, exclusiveUser('admin')))],
+    'a signed-in user no context was entered for' => [fn () => auth()->guard()->setUser(exclusiveUser('admin'))],
+    'an API actor only the resolver reports' => [function (): void {
+        actorResolverReports(new ActorContextData(ActorKindEnum::OAuthGrant, null));
+    }],
+    'an API actor the product resolver hides' => [function (): void {
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null));
+        actorResolverReports(new ActorContextData(ActorKindEnum::Unattended, null));
+    }],
+    'a queued job an API actor dispatched' => [function (): void {
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, exclusiveUser('super-admin'), (string) Str::uuid()));
+        $stamper = app(ActorPayloadStamper::class);
+        $payload = $stamper->stamp();
+        AccessContext::clear();
+        $stamper->beginJob($payload, 'database');
+    }],
+]);
+
+it('trusts a write without an actor when an unattended context names nobody', function (): void {
+    $user = exclusiveUser('reader');
+    AccessContext::enter(new ActorContextData(ActorKindEnum::Unattended, null));
+
+    writeRoles($user, fn () => $user->syncRoles(['super-admin']));
+
+    expect(directRoles($user))->toBe(['super-admin']);
+});
+
+function actorResolverReports(ActorContextData $context): void
+{
+    $actors = Mockery::mock(ActorResolverContract::class);
+    $actors->shouldReceive('current')->andReturn($context);
+    app()->instance(ActorResolverContract::class, $actors);
+}

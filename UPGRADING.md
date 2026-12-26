@@ -8,6 +8,25 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.8 to the next release candidate
+
+This update includes the fix for GHSA-cp83-pm58-gq9c and uses the existing
+schema. No signature or configuration key changed.
+
+- **Writes without an actor.** `ExclusiveSuperAdmin::write()` accepts a `null`
+  actor as a trusted system write only while nobody acts: no actor is bound in
+  `AccessContext` or reported by the actor resolver, and the default guard has
+  no user. Otherwise the write has no authority to manage super-admins, and a
+  write that needs it throws `ExclusiveSuperAdminException`. Console commands,
+  the first-run setup and a sign-in before the user is logged in keep working.
+- Pass the acting user wherever a person asked for the write. This is required
+  in three cases where a person acts but `null` stays trusted by design: an
+  async job dispatched from a web session (only API actors are stamped on
+  jobs), a user signed in on a non-default guard without `Auth::shouldUse()`,
+  and a default-guard session not yet resolved on a route without auth
+  middleware.
+- In tests, create super-admins before `actingAs()`.
+
 ## From 1.0.0-rc.7 to 1.0.0-rc.8
 
 Do steps 1 and 2 first: the application does not boot with the new version
