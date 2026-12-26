@@ -28,6 +28,11 @@ final readonly class PerimeterEvaluatorService
 {
     private const string PAGE_GRANTS = 'access_page_grants';
 
+    /**
+     * @internal Resolve the service from the container. Only the parameter name
+     * `registry` is supported: `makeWith(self::class, ['registry' => $registry])`
+     * evaluates against another ResourceRegistryService.
+     */
     public function __construct(
         private DatabaseManager $database,
         private ResourceRegistryService $registry,

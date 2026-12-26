@@ -153,6 +153,8 @@ it('rejects shapes or operand types outside the registered schema', function (st
     'empty with operand' => ['name', ['version' => 2, 'operator' => 'empty', 'value' => 'form'], 'Malformed resource constraint envelope.'],
     'wrong payload key' => ['name', ['version' => 2, 'operator' => 'equals', 'operand' => 'form'], 'Malformed resource constraint envelope.'],
     'too many payload keys' => ['name', ['version' => 2, 'operator' => 'equals', 'value' => 'form', 'extra' => 1], 'Malformed resource constraint envelope.'],
+    'value with an empty allowlist' => ['name', ['version' => 2, 'value' => ['nested' => 'form'], 'values' => []], 'Malformed resource constraint envelope.'],
+    'value with an unknown key instead of the operator' => ['name', ['version' => 2, 'value' => 'form', 'extra' => 1], 'Malformed resource constraint envelope.'],
     'null equality' => ['name', ['version' => 2, 'operator' => 'equals', 'value' => null], 'Invalid typed resource constraint operand.'],
     'scalar equality string' => ['name', ['version' => 2, 'operator' => 'equals', 'value' => 1], 'Invalid typed resource constraint operand.'],
     'oversized text' => ['name', ['version' => 2, 'operator' => 'equals', 'value' => str_repeat('a', 513)], 'Invalid typed resource constraint operand.'],

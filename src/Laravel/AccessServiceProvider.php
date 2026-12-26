@@ -302,11 +302,13 @@ final class AccessServiceProvider extends ServiceProvider
             ], 'access-migrations');
 
             // Spatie's own file, dated before the group migration that needs
-            // its roles table. Spatie's tag would date it today.
-            $this->publishes([
+            // its roles table. Spatie's tag would date it today. Only the tag
+            // publishes it: `vendor:publish --all` also runs Spatie's own tag,
+            // and two copies would create the same tables twice.
+            $this->addPublishGroup('access-permission-migrations', [
                 dirname((string) (new ReflectionClass(PermissionServiceProvider::class))->getFileName(), 2)
                     .'/database/migrations/create_permission_tables.php.stub' => $this->permissionMigrationPath(),
-            ], 'access-permission-migrations');
+            ]);
 
             $this->commands([CheckAccessCommand::class]);
         }

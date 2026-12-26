@@ -80,7 +80,9 @@ no Artisan command runs before that. Follow this order.
 
    Spatie's own tag dates the file today. It would then run after the group
    tables, which need the roles table, and `migrate` would stop on MySQL,
-   MariaDB and PostgreSQL.
+   MariaDB and PostgreSQL. Do not use `vendor:publish --all` here: it runs
+   Spatie's tag. If you did, rename the file to
+   `2026_11_22_000000_create_permission_tables.php`.
 6. Create the tables and check the installation:
 
    ```bash
@@ -128,7 +130,7 @@ password hash, so no product keeps its own copy.
 
 - **Rule.** The provider registers `Password::defaults()` with
   `PasswordPolicyService::rule()`: a minimum length only (15 characters by
-  default, counted in characters), a maximum of 128, no composition rules,
+  default), a maximum of 128, no composition rules,
   no password of whitespace alone,
   the shipped blocklist of common and breached passwords
   (`CommonPasswordRule`, no network) and the context-specific words
@@ -141,7 +143,9 @@ password hash, so no product keeps its own copy.
   normalisation and case folding, its letters must spell exactly the word,
   once or repeated, and every other character must be a separator, digit or symbol anywhere,
   or a substitution for the next letter (`4`/`@` for a, `3` for e,
-  `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). So
+  `1`/`!` for i or l, `0` for o, `5`/`$` for s, `7` for t). In a
+  password without any letter, a digit inside the word is no decoration, so
+  random digits do not match a short name by chance. So
   `5U-p3r9@DM!n#2026` matches `superadmin`, but `Willow-copper-orbit` does
   not match `will`. Words under four letters are skipped. An account word
   over 64 letters is skipped (never cut), a raw account value over 255 bytes
@@ -207,8 +211,9 @@ password hash, so no product keeps its own copy.
   from the hasher's bare 1 MiB. Raise them in `config/hashing.php` if sign-in
   latency allows; never lower them below the baseline.
   Argon2id reads the whole password after NFKC normalisation. The package
-  counts Unicode code points in the submitted password for length limits
-  and checks the normalised value against the blocklists. A successful sign-in with a
+  counts Unicode code points in the submitted password for length limits.
+  Any Unicode is allowed, but invisible characters, such as zero-width
+  spaces, do not count towards the minimum. It checks the normalised value against the blocklists. A successful sign-in with a
   raw pre-RC Argon2id hash upgrades it at the configured cost. See the
   [normalisation decision](docs/decisions/2026-12-13-password-normalisation.md).
 - **Sign-in timing.** Use `PasswordSignInTimeboxService` around custom

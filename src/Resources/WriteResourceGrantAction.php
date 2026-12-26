@@ -29,6 +29,7 @@ use RuntimeException;
  */
 final readonly class WriteResourceGrantAction
 {
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private DatabaseManager $database,
         private ResourceRegistryService $registry,

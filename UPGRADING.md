@@ -8,6 +8,47 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.8 to 1.0.0-rc.9
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.9
+php artisan access:check
+```
+
+This update includes the fix for GHSA-cp83-pm58-gq9c and uses the existing
+schema. No configuration key was added or removed.
+
+1. Pass the acting user to `ExclusiveSuperAdmin::write()` wherever a person
+   asked for the write. Include async jobs dispatched from a web session, users
+   signed in on a guard other than the default, and routes without auth
+   middleware. Pass `null` only for system writes: console commands, the
+   first-run setup and a sign-in before the user is logged in keep working. If
+   someone acts and the actor is `null`, a write that needs authority to manage
+   super-admins throws `ExclusiveSuperAdminException`.
+2. In tests, create super-admins before `actingAs()`.
+3. Resolve `PerimeterEvaluatorService`, `WriteResourceGrantAction`,
+   `SyncResourceRolesAction`, `ResourceGrantContainmentService`,
+   `WriteResourceGroupAction`, `StepUpService` and `StepUpProtectionService`
+   from the container instead of calling `new`. Their constructors are now
+   `@internal`. One parameter name stays supported:
+   `app()->makeWith(PerimeterEvaluatorService::class, ['registry' => $registry])`.
+4. Restart long-lived workers and rebuild the configuration cache.
+
+These behaviours changed too:
+
+- **Password policy.** Invisible characters, such as zero-width spaces, stay
+  allowed but no longer count towards the minimum length. Random digits that
+  only contain the look-alikes of a short name are accepted. The rule applies
+  to new passwords, so existing accounts can still sign in.
+- **Resource grant constraints.** A constraint with a `value` must name its
+  `operator`, and next to `version` it may hold no other key. Correct code that
+  sends an empty `values` list with the `value`.
+- **Publishing.** `php artisan vendor:publish --all` no longer publishes the
+  package's copy of Spatie's permission migration. Use
+  `--tag=access-permission-migrations`.
+- **Step-up responses.** `StepUpResponseData`, which `StepUpService::begin()`
+  and `verify()` return, is now public API: read its `status` and `body`.
+
 ## From 1.0.0-rc.7 to 1.0.0-rc.8
 
 Do steps 1 and 2 first: the application does not boot with the new version

@@ -16,6 +16,10 @@ properties and constants (`ActorPayloadStamper::PAYLOAD_KEY`,
 properties of the events), and for enums the case names and backing values
 (backing values are stored and compared). The `@internal` tag excludes
 individual members, constructor options and input values from the freeze.
+A constructor or method whose signature names an `@internal` type carries the
+tag too: resolve those services from the container. One constructor
+parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
+['registry' => $registry])` evaluates against another `ResourceRegistryService`.
 
 ### `Qiick\Access`
 
@@ -66,6 +70,7 @@ individual members, constructor options and input values from the freeze.
 - `StepUpConfirmationData` (class)
 - `StepUpFactorsData` (class)
 - `StepUpIdentityData` (class)
+- `StepUpResponseData` (class)
 
 ### `Qiick\Access\Enums`
 
@@ -472,7 +477,14 @@ pruning.
   locks every affected user and rolls back an unauthorised promotion or a
   role conflict. A conflict includes effective and scheduled grants through
   the package group source. An actor needs super-admin management authority
-  when a scheduled instance grant exists before or after the write.
+  when a scheduled instance grant exists before or after the write. Without
+  an actor, the write has that authority only while nobody acts: no actor is
+  bound or reported by the actor resolver, and the default guard has no user.
+  Products must pass the actor explicitly in three cases where a person acts
+  but `null` stays trusted by design: an async job dispatched from a web
+  session (only API actors are stamped on jobs), a user signed in on a
+  non-default guard without `Auth::shouldUse()`, and a default-guard session
+  not yet resolved on a route without auth middleware.
 - **Owner ceiling of an API actor** (`isWithinOwnerCeiling()`): for an
   ordinary owner, the permissions assigned to them (direct and group). For a
   super-admin owner, the whole vocabulary: never the Gate bypass, and never
@@ -667,7 +679,8 @@ the group and principal tables.
 `access-permission-migrations` publishes Spatie's own permission migration as
 `2026_11_22_000000_create_permission_tables.php`, so it runs before the group
 tables. It never adds a second copy: an existing
-`*_create_permission_tables.php` is kept. On MySQL, MariaDB and PostgreSQL the
+`*_create_permission_tables.php` is kept, and `vendor:publish --all` leaves the
+file to Spatie's tag. On MySQL, MariaDB and PostgreSQL the
 first group migration stops with this instruction when the roles table is
 missing.
 
@@ -747,8 +760,9 @@ the public route names, response codes, storage and config keys. Its PHP
 surface is `StepUpProductContract`, `StepUpService`,
 `StepUpProtectionService`, `RequireStepUpMiddleware`,
 `StepUpActionData`, `StepUpFactorsData`, `StepUpIdentityData`,
-`StepUpConfirmationData`, `StepUpMethodEnum` and
-`StepUpRequirementEnum`.
+`StepUpConfirmationData`, `StepUpResponseData`, `StepUpMethodEnum` and
+`StepUpRequirementEnum`. `StepUpService::begin()` and `verify()` return a
+`StepUpResponseData`: read its `status` and `body`.
 
 ## Deprecation policy
 

@@ -19,7 +19,15 @@ that enable Spatie teams. This page is the name and duty list for adopters.
 | `TwoFactorResponderContract` | `enrol` / `unavailable` HTTP responses |
 | `AuthorizationResponderContract` | `forbidden` HTTP response for permission middleware |
 | `ApiActorScopeCheckContract` | Optional. `allows(ActorContextData, permission)`: whether an API actor's credential scopes cover the permission, for `EnsureUserHasPermissionMiddleware` / `AuthorizesWithPermissionTrait`. Unbound → every API actor is denied |
-| `ActiveUsersContract` | `query(): Builder` of users that count as active for `SuperAdminGuard` |
+| `ActiveUsersContract` | `query(): Builder` of users that count as active. `GateBefore` denies every other user, and `SuperAdminGuard` counts only these |
+| `ListsAllGroupRolesContract` | Optional for a group role source. `allRoleIdsFor`: the roles of every live group of the user, in every organisation, for the exclusive super-admin check. With teams on, a source without it withholds every bypass |
+| `PrincipalDirectoryContract` | Creates, finds and deactivates principals: `forMember`, `createService`, `instance`, `markErased`, `deactivate`, `isActive`, `activeOwnerChain`. Package default: `EloquentPrincipalDirectory` |
+| `PrincipalNarrowingContract` | Optional. `narrow` retires the product's access mirrors in the same transaction when a principal subtree is deactivated or erased. Package default: a no-op |
+| `PerimeterActorResolverContract` | Resource grants. `resolve` returns the verified principal and credential binding from authentication, never from client input |
+| `ResourceGrantGovernanceContract` | Resource grants. `authorize`, `assertDelegable` and `record`: the product's management policy and its audit, under the write lock. See [governance callbacks](public-api.md#governance-callbacks) |
+| `ResourceRoleDelegationContract` | Resource grants. `assertRoleChange`, `assertGroupChange` and `assertPrincipalActivation`: whether the acting user may hand out that authority |
+| `ResourceConstraintCompilerContract` | Resource grants, optional per attribute. `constrain` builds the SQL comparison of an `equals` constraint. See [constraint terms](public-api.md#constraint-terms-and-provenance) |
+| `StepUpProductContract` | Step-up. The product's action policy, its authenticators (password, TOTP, passkey, recovery code, identity provider) and its audit. See [step-up.md](step-up.md) |
 
 Required product bindings (boot fails otherwise): `ActorResolverContract`,
 `RoleCatalogContract`, `TwoFactorPolicyContract`, `TwoFactorResponderContract`,

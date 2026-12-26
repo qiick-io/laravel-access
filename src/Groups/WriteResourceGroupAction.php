@@ -29,7 +29,7 @@ use Qiick\Access\SuperAdminMutex;
  */
 final readonly class WriteResourceGroupAction
 {
-    /** @api */
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private TeamContextContract $teams,
         private ActorResolverContract $actors,
