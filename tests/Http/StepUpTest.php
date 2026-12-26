@@ -414,7 +414,7 @@ describe('step-up browser endpoints', function (): void {
             ->and(stepUpProduct()->audit)->not->toContain(['verify.succeeded', Method::Password, null, null]);
     });
 
-    test('refused step-up requests write nothing on the database cache', function (): void {
+    test('refused step-up requests write nothing on the database cache', function (string $saturated): void {
         $this->freezeTime();
         Schema::create('cache', static function (Blueprint $table): void {
             $table->string('key')->primary();
@@ -433,10 +433,21 @@ describe('step-up browser endpoints', function (): void {
                 $submit()->assertUnprocessable();
             }
 
-            foreach (range(1, 5) as $request) {
-                $return()->assertUnprocessable();
+            if ($saturated === 'account') {
+                foreach (range(1, 5) as $request) {
+                    $return()->assertUnprocessable();
+                }
+            } else {
+                // Other callers behind the same gateway spend its budget. The account keeps its own.
+                $gateway = Request::create('/user/step-up/callback', server: ['REMOTE_ADDR' => '127.0.0.1']);
+
+                foreach (range(1, 100) as $request) {
+                    expect(app(StepUpRateLimitService::class)->allowsUnboundCallbackAudit($gateway, null))->toBeTrue();
+                }
             }
-            expect(DB::table('cache')->count())->toBeGreaterThan(0);
+            $attempts = app(RateLimiter::class)->attempts('access:step-up:unbound-callback:account:'.StepUpStoreService::accountKey('1'));
+            expect((int) $attempts)->toBe($saturated === 'account' ? 5 : 0)
+                ->and(DB::table('cache')->count())->toBeGreaterThan(0);
             $statements = [];
             DB::connection()->beforeExecuting(static function (string $sql) use (&$statements): void {
                 $statements[] = strtolower($sql);
@@ -448,7 +459,7 @@ describe('step-up browser endpoints', function (): void {
         } finally {
             Schema::dropIfExists('cache');
         }
-    });
+    })->with(['account', 'gateway']);
 
     test('the session boundary invalidates outstanding attempts and confirmation', function (): void {
         $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');

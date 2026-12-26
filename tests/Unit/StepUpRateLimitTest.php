@@ -93,3 +93,11 @@ test('unbound provider callback audits have independent account and gateway ceil
     $this->travel(1)->seconds();
     expect($limiter->allowsUnboundCallbackAudit($request('203.0.113.1'), 'account'))->toBeTrue();
 });
+
+test('a request that loses the race for the last slot is refused by its count', function (): void {
+    $cacheLimiter = Mockery::mock(RateLimiter::class);
+    $cacheLimiter->shouldReceive('tooManyAttempts')->andReturn(false);
+    $cacheLimiter->shouldReceive('hit')->once()->andReturn(61);
+
+    expect(new StepUpRateLimitService($cacheLimiter)->allowsVerifySubmission('account'))->toBeFalse();
+});
