@@ -8,6 +8,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.9] - 2026-12-26
+
+### Added
+
+- **Public API.** `StepUpResponseData`, which `StepUpService::begin()` and `verify()` return, is now `@api`: products read its `status` and `body`. Only the package builds one.
+
+### Changed
+
+- **Contract reference.** [docs/reference-contracts.md](docs/reference-contracts.md) now lists every public contract, also those for principals, resource grants and step-up. The code is unchanged.
+
+- **Public API.** The constructors of `PerimeterEvaluatorService`, `WriteResourceGrantAction`, `SyncResourceRolesAction`, `ResourceGrantContainmentService`, `WriteResourceGroupAction`, `StepUpService` and `StepUpProtectionService` are now `@internal`, like the one of `CredentialCeilingService`. They take `@internal` services, so only the container can build them. One parameter name stays supported: `app()->makeWith(PerimeterEvaluatorService::class, ['registry' => $registry])`. A test keeps `@internal` types out of every public signature.
+
+- **Publishing everything at once.** `php artisan vendor:publish --all` no longer writes a second copy of Spatie's permission migration. The package's copy is published only with `--tag=access-permission-migrations`, which stays the install step.
+
+- **Support policy.** `SECURITY.md` says how long a major version is supported. The current major version gets every fix. The previous one gets security fixes for 6 months after the next one ships, and never past the end of security support of the newest Laravel version it supports. New Laravel versions are added in minor releases.
+
+### Fixed
+
+- **Numeric passwords.** Random digits are no longer refused because they contain the look-alikes of a short name such as "Lisa" (1, 1, 5, 4) somewhere in that order. The name written in digits, such as `1154-2026-2027`, is still refused.
+- **Resource grant constraints.** A constraint with a `value` must now name its `operator` and no other key. With an empty `values` list next to the value, it skipped the type and size checks. The grant gave no access, but its stored constraints did not match what it enforced.
+
+### Security
+
+- Security: fixes GHSA-cp83-pm58-gq9c
+
+- **Password minimum.** Invisible characters, such as zero-width spaces, stay allowed but no longer count towards the minimum length. A password of 15 of them was accepted.
+
+### Upgrade notes
+
+- Pass the acting user to `ExclusiveSuperAdmin::write()` wherever a person asked for the write. See [UPGRADING](UPGRADING.md#from-100-rc8-to-100-rc9).
+
+- Resolve the services whose constructors are now `@internal` (see **Public API** above) from the container instead of calling `new`.
+
+- The password rule applies to new passwords only. Existing accounts can still sign in.
+
 ## [1.0.0-rc.8] - 2026-12-24
 
 ### Added
@@ -811,7 +846,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.8...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.9...HEAD
+[1.0.0-rc.9]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.5...v1.0.0-rc.6
