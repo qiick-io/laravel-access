@@ -56,7 +56,7 @@ final class AccessEraser
     ) {}
 
     /**
-     * @param  list<string>  $publicIds  trusted principal and credential UUIDs from the subject's verified erasure snapshot
+     * @param  list<string>  $publicIds  principal and credential UUIDs from the fleet erasure snapshot, validated for compatibility
      * @param  list<string>  $identifiers  free-text markers supplied by the product
      *
      * @throws InvalidArgumentException when the erasure inputs are invalid
@@ -139,7 +139,7 @@ final class AccessEraser
     {
         $connection = $subject->connection;
         $schema = $connection->getSchemaBuilder();
-        $erase = fn (): array => $this->eraseDatabaseStores($connection, $subject->key, $subject->user->getMorphClass(), $subject->publicIds, $subject->organisationId, $isDryRun);
+        $erase = fn (): array => $this->eraseDatabaseStores($connection, $subject->key, $subject->user->getMorphClass(), $subject->organisationId, $isDryRun);
 
         if ($isDryRun) {
             return $erase();
@@ -186,10 +186,9 @@ final class AccessEraser
     }
 
     /**
-     * @param  list<string>  $publicIds
      * @return array<string, StoreCounts>
      */
-    private function eraseDatabaseStores(Connection $connection, int|string $userId, string $morphClass, array $publicIds, ?string $organisationId, bool $isDryRun): array
+    private function eraseDatabaseStores(Connection $connection, int|string $userId, string $morphClass, ?string $organisationId, bool $isDryRun): array
     {
         $schema = $connection->getSchemaBuilder();
         $hasResourceGrants = $schema->hasTable('resource_grants');
@@ -199,7 +198,7 @@ final class AccessEraser
             ? (new ResourceGrantPrivacyService($this->principals))->erase($connection, $userId, $organisationId, $isDryRun)
             : null;
         $principals = $hasPrincipals
-            ? $this->principals->erasePrincipals($userId, $publicIds, $organisationId, $isDryRun)
+            ? $this->principals->erasePrincipals($userId, $organisationId, $isDryRun)
             : ['anonymised' => 0, 'tombstones' => 0];
         $stores = [
             'principals' => $this->counts(anonymised: $principals['anonymised'], kept: $principals['tombstones']),

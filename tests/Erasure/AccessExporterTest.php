@@ -236,16 +236,24 @@ it('exports a record the person authored about another user as a reference only'
         ->and($json)->not->toContain((string) $other->getKey().',');
 });
 
-it('reports each of the person\'s principals once, even when one owns or created another', function (): void {
-    ['user' => $user, 'organisationId' => $organisationId, 'principalIds' => $principalIds] = seedExportSubject();
+it('exports and erases each of the person\'s principals once across overlapping links', function (): void {
+    ['user' => $user, 'principalIds' => $principalIds] = seedExportSubject();
     // A second membership the person's first principal also owns and created.
     $second = app(PrincipalDirectoryContract::class)->forMember($user, (string) Str::uuid());
-    DB::table('principals')->where('id', $second->id)->update(['owner_principal_id' => $principalIds['member'], 'created_by' => $user->getKey(), 'created_at' => null]);
+    DB::table('principals')->whereIn('id', [$principalIds['member'], $second->id])->update(['created_by' => $user->getKey()]);
+    DB::table('principals')->where('id', $second->id)->update(['owner_principal_id' => $principalIds['member'], 'created_at' => null]);
 
-    $rows = collect(app(AccessExporter::class)->export((string) $user->getKey(), (string) Str::uuid())['principals']['rows']);
+    $userPublicId = (string) Str::uuid();
+    $rows = collect(app(AccessExporter::class)->export((string) $user->getKey(), $userPublicId)['principals']['rows']);
 
-    expect($rows->where('id', $second->id)->values()->all())->toHaveCount(1)
+    expect($rows->where('id', $principalIds['member'])->pluck('relation')->all())->toBe(['subject'])
+        ->and($rows->where('id', $second->id)->values()->all())->toHaveCount(1)
         ->and($rows->firstWhere('id', $second->id))->toMatchArray(['relation' => 'subject', 'created_at' => null, 'owner_principal_id' => $principalIds['member']]);
+
+    $report = app(AccessEraser::class)->erase((string) $user->getKey(), $userPublicId, AccessEraser::ANONYMISE);
+
+    expect($report->stores['principals']['kept'])->toBe(2)
+        ->and($second->refresh()->deactivation_reason?->value)->toBe('erased');
 });
 
 it('anonymises the person\'s principals as erased users and the ones they own as erased owners', function (): void {
