@@ -2936,7 +2936,7 @@ it('correlates relation scopes and attributes on the same boundary and preserves
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest('fixture.correlated'), [1, 2, 3, 4]))->toBe([1]);
 });
 
-it('applies each relation operator across the registered candidate rows', function (string $operator, string $operand, string $matchingValue, string $otherValue, array $expected): void {
+it('applies each relation operator across the registered candidate rows', function (string $operator, ?string $operand, string $matchingValue, string $otherValue, array $expected): void {
     Schema::create('perimeter_relations', static function (Blueprint $table): void {
         $table->integer('record_id');
         $table->uuid('organisation_id');
@@ -2955,12 +2955,19 @@ it('applies each relation operator across the registered candidate rows', functi
     ]);
     $relation = new ResourceRelationData('perimeter_relations', 'record_id', 'value', 'organisation_id');
     $resource = new ResourceTypeData('fixture.related-operator', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
-        'related' => new ResourceAttributeData('value', 'text', ['equals', 'prefix', 'not_equals', 'not_prefix', 'at_most', 'at_least'],
+        'related' => new ResourceAttributeData('value', 'text', ['equals', 'prefix', 'not_equals', 'not_prefix', 'at_most', 'at_least',
+            'empty', 'less_than', 'at_or_below', 'greater_than', 'at_or_above'],
             order: ['basic', 'standard', 'extended'], relation: $relation),
     ]);
     $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource]));
-    $operandKey = in_array($operator, ['at_most', 'at_least'], true) ? 'level' : 'value';
-    createPerimeterGrant(['related' => ['version' => 1, 'operator' => $operator, $operandKey => $operand]], type: 'fixture.related-operator');
+    $payload = ['version' => 1, 'operator' => $operator];
+
+    if ($operand !== null) {
+        $operandKey = in_array($operator, ['at_most', 'at_least'], true) ? 'level' : 'value';
+        $payload[$operandKey] = $operand;
+    }
+
+    createPerimeterGrant(['related' => $payload], type: 'fixture.related-operator');
 
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest('fixture.related-operator'), [1, 2, 3, 5]))->toEqualCanonicalizing($expected);
 })->with([
@@ -2970,6 +2977,11 @@ it('applies each relation operator across the registered candidate rows', functi
     'negative prefix checks every row' => ['not_prefix', 'docs', 'notes', 'docs/guide', [1, 5]],
     'upper bound checks every row' => ['at_most', 'standard', 'basic', 'extended', [1]],
     'lower bound checks every row' => ['at_least', 'standard', 'extended', 'basic', [1]],
+    'empty checks every row' => ['empty', null, '', 'populated', [1, 5]],
+    'strict upper comparison checks every row' => ['less_than', 'm', 'a', 'm', [1]],
+    'inclusive upper comparison checks every row' => ['at_or_below', 'm', 'm', 'z', [1]],
+    'strict lower comparison checks every row' => ['greater_than', 'm', 'z', 'm', [1]],
+    'inclusive lower comparison checks every row' => ['at_or_above', 'm', 'm', 'a', [1]],
 ]);
 
 it('matches only registered direct and relation resource scopes at the candidate boundary', function (): void {
