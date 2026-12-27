@@ -107,6 +107,27 @@ traffic. Use it as a deploy gate.
 
 In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
 
+## Configuration
+
+The package reads `config/access.php`. Copy it by hand during the install (step 1), or publish it later with
+`php artisan vendor:publish --tag=access-config`. The boot checks refuse an invalid `access.*` value, and
+`php artisan access:check` reports it. The keys every product reviews:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `permission_enum` | `null` | The product's string-backed permission enum |
+| `web_guards` | `['web']` | Interactive session guards |
+| `api_guards` | `[]` | Guards whose users are API actors; every guard in `auth.guards` must be in one of the two lists |
+| `migrations.groups`, `migrations.principals`, `migrations.locks` | `true` | Load the package's group, principals and `access_locks` migrations; turn one off only when the product owns that schema |
+| `principals.organisation_required` | `false` | Require an organisation on every principal; read when the principals migration runs |
+| `two_factor.exempt_route_names` | `logout`, `security.*`, `two-factor.*`, `passkey.*`, `password.confirm*` | Routes the 2FA middleware skips; append, do not remove |
+| `passwords.policy` | `strong` | Password rule: `strong` (15), `medium` (12) or `weak` (8); `medium` and `weak` need `passwords.mfa_required` |
+| `resource_grants.enabled` | `false` | Turn on resource grants (see [Resource grant retention](#resource-grant-retention)) |
+| `step_up.enabled` | `false` | Turn on step-up identity confirmation (see [Step-up identity confirmation](#step-up-identity-confirmation)) |
+
+Every key, its default and its meaning are in the [config key table](./docs/public-api.md#config-keys).
+The keys are public API: renaming or removing one is a breaking change.
+
 ## Step-up identity confirmation
 
 Products can opt in to fresh identity confirmation for protected browser pages
@@ -293,8 +314,10 @@ supported models and invalidation rules.
 ## Documentation
 
 - [Public API](./docs/public-api.md)
+- [Security policy](./SECURITY.md) and [supported versions](./SECURITY.md#supported-versions)
 - [Security checklist](./docs/security-checklist.md)
 - [Dependency register](./docs/dependencies.md)
+- [Upgrade guide](./UPGRADING.md)
 
 ## Development
 
