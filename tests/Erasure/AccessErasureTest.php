@@ -74,6 +74,31 @@ it('erases only the selected organisation and keeps the product user row', funct
         ->and(DB::table('users')->where('id', $user->getKey())->exists())->toBeTrue();
 });
 
+it('derives the principal erasure plan from the stored account and organisation', function (bool $isOrganisationScoped): void {
+    $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
+    $other = SpatieUser::query()->create(['email' => 'other@example.test']);
+    $organisationId = (string) Str::uuid();
+    $siblingId = (string) Str::uuid();
+    $directory = app(PrincipalDirectoryContract::class);
+    $member = $directory->forMember($user, $organisationId);
+    $directory->forMember($user, $siblingId);
+    $directory->createService('agent', $organisationId, 'Subject agent', $member);
+    $otherMembership = $directory->forMember($other, $organisationId);
+    $otherSiblingMembership = $directory->forMember($other, $siblingId);
+
+    $report = app(AccessEraser::class)->erase(
+        (string) $user->getKey(),
+        (string) Str::uuid(),
+        AccessEraser::DELETE,
+        [$member->id, $otherMembership->id, $otherSiblingMembership->id],
+        organisationId: $isOrganisationScoped ? $organisationId : null,
+        dryRun: true,
+    );
+
+    expect($report->stores['principals']['anonymised'])->toBe($isOrganisationScoped ? 2 : 3)
+        ->and($report->stores['cleartext:principals.id']['kept'])->toBe($isOrganisationScoped ? 1 : 2);
+})->with([true, false]);
+
 it('narrows an erased principal and its detached ceilings inside the fleet erasure transaction', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
@@ -348,7 +373,7 @@ it('discards preloaded facts for the erased subject while leaving another subjec
         ->and($resolver->permissionsFor($other))->toBe(['can-show-users']);
 });
 
-it('scrubs a snapshotted principal and a separate creator reference', function (): void {
+it('scrubs an owned principal and a separate creator reference', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
     $directory = app(PrincipalDirectoryContract::class);
@@ -364,7 +389,8 @@ it('scrubs a snapshotted principal and a separate creator reference', function (
 
     expect($report->stores['principals']['anonymised'])->toBe(4)
         ->and($snapshotted->refresh()->metadata)->toBeNull()
-        ->and($snapshotted->deactivation_reason)->toBe(DeactivationReasonEnum::Erased)
+        ->and($snapshotted->deactivation_reason)->toBe(DeactivationReasonEnum::OwnerDeactivated)
+        ->and($snapshotted->owner_principal_id)->toBeNull()
         ->and($directory->isActive($snapshotted->id))->toBeFalse()
         ->and($owned->refresh()->deactivation_reason)->toBe(DeactivationReasonEnum::Admin)
         ->and($owned->deactivated_at->equalTo($deactivatedAt))->toBeTrue()
@@ -457,14 +483,15 @@ final class ErasureSecondaryPrincipal extends Principal
     protected $connection = 'secondary';
 }
 
-it('scrubs a principal named only by an upper-case public id', function (): void {
+it('accepts upper-case snapshot ids and preserves unlinked records', function (): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $organisationId = (string) Str::uuid();
-    $agent = app(PrincipalDirectoryContract::class)->createService('agent', $organisationId, 'Subject agent', null, metadata: ['note' => 'Subject agent']);
+    $agent = app(PrincipalDirectoryContract::class)->createService('agent', $organisationId, 'Shared agent', null, metadata: ['note' => 'Shared agent']);
 
     app(AccessEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), AccessEraser::DELETE, [strtoupper($agent->id)]);
 
-    expect($agent->refresh()->metadata)->toBeNull();
+    expect($agent->refresh()->metadata)->toBe(['note' => 'Shared agent'])
+        ->and($agent->deactivated_at)->toBeNull();
 });
 
 it('reports the membership store even when the product has no group tables', function (): void {

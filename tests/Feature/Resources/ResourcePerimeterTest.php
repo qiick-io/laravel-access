@@ -2936,6 +2936,42 @@ it('correlates relation scopes and attributes on the same boundary and preserves
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest('fixture.correlated'), [1, 2, 3, 4]))->toBe([1]);
 });
 
+it('applies each relation operator across the registered candidate rows', function (string $operator, string $operand, string $matchingValue, string $otherValue, array $expected): void {
+    Schema::create('perimeter_relations', static function (Blueprint $table): void {
+        $table->integer('record_id');
+        $table->uuid('organisation_id');
+        $table->string('value')->nullable();
+    });
+    DB::table('perimeter_fixtures')->insert(['id' => 5, 'organisation_id' => PERIMETER_ORGANISATION,
+        'product_id' => PERIMETER_PRODUCT, 'area' => 'support', 'visibility' => 'internal']);
+    DB::table('perimeter_relations')->insert([
+        ['record_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 1, 'organisation_id' => PERIMETER_SIBLING, 'value' => $otherValue],
+        ['record_id' => 2, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 2, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $otherValue],
+        ['record_id' => 5, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 5, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => null],
+    ]);
+    $relation = new ResourceRelationData('perimeter_relations', 'record_id', 'value', 'organisation_id');
+    $resource = new ResourceTypeData('fixture.related-operator', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+        'related' => new ResourceAttributeData('value', 'text', ['equals', 'prefix', 'not_equals', 'not_prefix', 'at_most', 'at_least'],
+            order: ['basic', 'standard', 'extended'], relation: $relation),
+    ]);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource]));
+    $operandKey = in_array($operator, ['at_most', 'at_least'], true) ? 'level' : 'value';
+    createPerimeterGrant(['related' => ['version' => 1, 'operator' => $operator, $operandKey => $operand]], type: 'fixture.related-operator');
+
+    expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest('fixture.related-operator'), [1, 2, 3, 5]))->toEqualCanonicalizing($expected);
+})->with([
+    'equality needs a matching row' => ['equals', 'docs', 'docs', 'notes', [1, 2, 5]],
+    'prefix needs a matching row' => ['prefix', 'docs', 'docs/guide', 'notes', [1, 2, 5]],
+    'inequality checks every row' => ['not_equals', 'docs', 'notes', 'docs', [1, 5]],
+    'negative prefix checks every row' => ['not_prefix', 'docs', 'notes', 'docs/guide', [1, 5]],
+    'upper bound checks every row' => ['at_most', 'standard', 'basic', 'extended', [1]],
+    'lower bound checks every row' => ['at_least', 'standard', 'extended', 'basic', [1]],
+]);
+
 it('matches only registered direct and relation resource scopes at the candidate boundary', function (): void {
     DB::table('perimeter_fixtures')->where('id', 2)->update(['product_id' => PERIMETER_SIBLING]);
     $writer = app(WriteResourceGrantAction::class);

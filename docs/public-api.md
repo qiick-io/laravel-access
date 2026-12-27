@@ -228,6 +228,10 @@ in the attribute's registered order. The public envelope includes
 `mode: allowlist` for equality and `access.any-of` for alternative
 branches. Instituta uses all three operators. Excubia uses equality.
 
+For relation attributes, `equals` and `prefix` match when any related row
+in the candidate boundary satisfies the term. `at_most` requires at least
+one related row and every related value must satisfy the bound.
+
 Register a `ResourceConstraintCompilerContract` as `ResourceAttributeData::compiler`
 for an attribute supporting `equals`. `constrain()` runs while the evaluator
 builds the SQL, once for each registered comparison it builds. It receives the

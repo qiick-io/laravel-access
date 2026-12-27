@@ -8,6 +8,15 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## After 1.0.0-rc.9
+
+- Set `permission.teams` to a boolean in `config/permission.php` and rebuild
+  the config cache. For an environment setting, use `true` or `false`.
+- Relation-backed ordinal constraints require at least one related row and
+  apply the bound to every related value in the resource's boundary.
+- The eraser uses stored account and ownership links. A repeat run may report
+  fewer retained principal IDs after their account links have been cleared.
+
 ## From 1.0.0-rc.8 to 1.0.0-rc.9
 
 ```bash

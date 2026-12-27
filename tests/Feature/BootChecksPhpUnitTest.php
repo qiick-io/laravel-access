@@ -73,6 +73,16 @@ it('checks the team context once the application has booted', function (): void 
         ->toThrow(RuntimeException::class, 'TeamContextContract is still the default NoTeamContext');
 });
 
+it('requires a boolean teams setting at boot and deploy time', function (mixed $setting): void {
+    app()->singleton(TeamContextContract::class, SpatieTeamContext::class);
+    config()->set('permission.teams', $setting);
+
+    expect(fn () => (new AccessServiceProvider(app()))->boot())
+        ->toThrow(RuntimeException::class, 'permission.teams must be a boolean.')
+        ->and(Artisan::call('access:check'))->toBe(1)
+        ->and(Artisan::output())->toContain('permission.teams must be a boolean.');
+})->with(['string one' => '1', 'integer zero' => 0]);
+
 it('fails when register_permission_check_method is true', function (): void {
     $checks = app(AccessBootChecks::class);
     $config = app(ConfigRepository::class);

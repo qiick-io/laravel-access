@@ -91,9 +91,7 @@ final class ResourcePredicateService
                     if ($attribute->relation === null) {
                         $this->comparison($matches, $attribute, self::RECORDS.'.'.$attribute->column);
                     } else {
-                        $related = $this->relation($matches, $resource, $attribute->relation);
-                        $this->comparison($related, $attribute, "access_related.{$attribute->column}");
-                        $matches->whereExists($related);
+                        $this->relationComparison($matches, $resource, $attribute, $attribute->relation);
                     }
                 }
             })
@@ -137,6 +135,27 @@ final class ResourcePredicateService
         }
 
         return $related;
+    }
+
+    private function relationComparison(Builder $term, ResourceTypeData $resource, ResourceAttributeData $attribute, ResourceRelationData $relation): void
+    {
+        $related = $this->relation($term, $resource, $relation);
+        $column = "access_related.{$attribute->column}";
+        $matching = clone $related;
+        $this->comparison($matching, $attribute, $column);
+        $term->whereExists($matching);
+
+        $allRowsOperators = array_intersect($attribute->operators, [
+            'not_equals', 'not_prefix', 'at_most', 'at_least', 'empty', 'less_than', 'at_or_below', 'greater_than', 'at_or_above',
+        ]);
+
+        if ($allRowsOperators !== []) {
+            // A one-row SELECT exists only for a true comparison. Its absence
+            // includes SQL unknown, so a missing value cannot satisfy a bound.
+            $comparison = $related->newQuery()->selectRaw('1');
+            $this->comparison($comparison, $attribute, $column);
+            $term->whereNotExists($related->whereIn('access_term.operator', $allRowsOperators)->whereNotExists($comparison));
+        }
     }
 
     private function comparison(Builder $query, ResourceAttributeData $attribute, string $column): void

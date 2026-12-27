@@ -25,14 +25,10 @@ use Qiick\Access\Principals\EloquentPrincipalDirectory;
  */
 final readonly class ErasureSubject
 {
-    /**
-     * @param  list<string>  $publicIds  lower-case
-     */
     private function __construct(
         public Model&Authenticatable $user,
         public int|string $key,
         public Connection $connection,
-        public array $publicIds,
         public ?string $organisationId,
     ) {}
 
@@ -74,7 +70,6 @@ final readonly class ErasureSubject
             $user,
             $key,
             $connection,
-            array_map(strtolower(...), $publicIds),
             $organisationId === null ? null : strtolower($organisationId),
         );
     }

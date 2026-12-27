@@ -108,13 +108,18 @@ final class AccessBootChecks
      * provider runs it once the application has booted, when every product
      * provider has set its bindings and config; access:check repeats it.
      *
-     * @throws RuntimeException when permission.teams is on and no team context is bound
+     * @throws RuntimeException when the teams switch is invalid or teams lack a bound context
      */
     public function assertTeamContextTracksSpatieTeams(ConfigRepository $config): void
     {
-        // Spatie reads any truthy value as on. The alias stays only while
-        // nothing rebinds the contract.
-        if ($config->get('permission.teams') && $this->app->isAlias(TeamContextContract::class)) {
+        $hasTeams = $config->get('permission.teams');
+
+        if (! is_bool($hasTeams)) {
+            throw new RuntimeException('permission.teams must be a boolean.');
+        }
+
+        // The alias stays only while nothing rebinds the contract.
+        if ($hasTeams && $this->app->isAlias(TeamContextContract::class)) {
             throw new RuntimeException(
                 'permission.teams is on, but TeamContextContract is still the default NoTeamContext, which cannot keep organisations apart; bind it to SpatieTeamContext (see docs/adoption.md).',
             );
