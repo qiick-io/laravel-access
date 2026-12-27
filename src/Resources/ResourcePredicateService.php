@@ -9,6 +9,7 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Str;
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceScopeData;
@@ -150,11 +151,13 @@ final class ResourcePredicateService
         ]);
 
         if ($allRowsOperators !== []) {
-            // A one-row SELECT exists only for a true comparison. Its absence
-            // includes SQL unknown, so a missing value cannot satisfy a bound.
-            $comparison = $related->newQuery()->selectRaw('1');
+            // CASE counts SQL unknown as a failed comparison and keeps the
+            // predicate within the fixed SQLite parser stack under host queries.
+            $comparison = $related->newQuery();
             $this->comparison($comparison, $attribute, $column);
-            $term->whereNotExists($related->whereIn('access_term.operator', $allRowsOperators)->whereNotExists($comparison));
+            $predicate = Str::after($comparison->getGrammar()->compileWheres($comparison), 'where ');
+            $term->whereNotExists($related->whereIn('access_term.operator', $allRowsOperators)
+                ->whereRaw(new RegisteredSqlExpression("case when {$predicate} then 0 else 1 end = 1"), $comparison->getBindings()));
         }
     }
 

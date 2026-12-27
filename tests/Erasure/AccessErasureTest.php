@@ -74,7 +74,7 @@ it('erases only the selected organisation and keeps the product user row', funct
         ->and(DB::table('users')->where('id', $user->getKey())->exists())->toBeTrue();
 });
 
-it('derives the principal erasure plan from the stored account and organisation', function (bool $isOrganisationScoped): void {
+it('derives the principal erasure plan and writes from the stored account and organisation', function (bool $isOrganisationScoped): void {
     $user = SpatieUser::query()->create(['email' => 'subject@example.test']);
     $other = SpatieUser::query()->create(['email' => 'other@example.test']);
     $organisationId = (string) Str::uuid();
@@ -85,18 +85,27 @@ it('derives the principal erasure plan from the stored account and organisation'
     $directory->createService('agent', $organisationId, 'Subject agent', $member);
     $otherMembership = $directory->forMember($other, $organisationId);
     $otherSiblingMembership = $directory->forMember($other, $siblingId);
+    $otherAttributes = $otherMembership->refresh()->getAttributes();
+    $otherSiblingAttributes = $otherSiblingMembership->refresh()->getAttributes();
+    $publicId = (string) Str::uuid();
 
-    $report = app(AccessEraser::class)->erase(
+    $erase = fn (bool $isDryRun) => app(AccessEraser::class)->erase(
         (string) $user->getKey(),
-        (string) Str::uuid(),
+        $publicId,
         AccessEraser::DELETE,
         [$member->id, $otherMembership->id, $otherSiblingMembership->id],
         organisationId: $isOrganisationScoped ? $organisationId : null,
-        dryRun: true,
+        dryRun: $isDryRun,
     );
 
+    $report = $erase(true);
     expect($report->stores['principals']['anonymised'])->toBe($isOrganisationScoped ? 2 : 3)
         ->and($report->stores['cleartext:principals.id']['kept'])->toBe($isOrganisationScoped ? 1 : 2);
+
+    expect($erase(false)->stores['principals'])->toBe($report->stores['principals'])
+        ->and($member->refresh()->user_id)->toBeNull()
+        ->and($otherMembership->refresh()->getAttributes())->toBe($otherAttributes)
+        ->and($otherSiblingMembership->refresh()->getAttributes())->toBe($otherSiblingAttributes);
 })->with([true, false]);
 
 it('narrows an erased principal and its detached ceilings inside the fleet erasure transaction', function (): void {

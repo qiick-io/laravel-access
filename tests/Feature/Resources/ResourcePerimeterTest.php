@@ -3814,6 +3814,24 @@ it('keeps an attribute-bearing perimeter within the SQLite 3.45 parser stack und
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest(), [1, 2, 3]))->toBe([2]);
 });
 
+it('keeps a relation-attribute perimeter within the SQLite 3.45 parser stack under four host subqueries', function (): void {
+    Schema::create('perimeter_relations', static function (Blueprint $table): void {
+        $table->integer('record_id');
+        $table->uuid('organisation_id');
+        $table->string('visibility');
+    });
+    DB::table('perimeter_relations')->insert(['record_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'visibility' => 'standard']);
+    $relation = new ResourceRelationData('perimeter_relations', 'record_id', 'visibility', 'organisation_id');
+    $resource = new ResourceTypeData('fixture.related-visibility', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+        'visibility' => new ResourceAttributeData('visibility', 'text', ['at_most'], order: ['basic', 'standard'], relation: $relation),
+    ]);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource]));
+    createPerimeterGrant(['visibility' => ['version' => 1, 'operator' => 'at_most', 'level' => 'standard']], type: 'fixture.related-visibility');
+
+    expect(perimeterInHostSubqueries(perimeterRequest('fixture.related-visibility'), 4)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all())
+        ->toBe([1]);
+});
+
 it('adds one member without rechecking every existing member of a large group', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
     $group = perimeterUserGroup();
