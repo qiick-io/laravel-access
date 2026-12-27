@@ -6,6 +6,9 @@ variants such as full-width letters represent the same password. The package
 checks the normalised value against the blocklists and hashes its complete
 UTF-8 bytes with Argon2id. Length limits count the Unicode code points in
 the submitted password because NFKC can expand or compose characters.
+Invisible characters are allowed but do not count towards the minimum: a
+password of 15 zero-width spaces has no visible character. They count towards
+the maximum, which bounds the request.
 
 [NIST SP 800-63B-4 §3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 recommends NFC before hashing. The fleet chose NFKC to include compatibility

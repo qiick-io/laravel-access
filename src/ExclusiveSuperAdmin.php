@@ -7,14 +7,18 @@ namespace Qiick\Access;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Support\Arr;
 use LogicException;
+use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Enums\ActorKindEnum;
+use Qiick\Access\Laravel\AccessContext;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 
 /**
@@ -143,7 +147,10 @@ final class ExclusiveSuperAdmin
      * super-admins. The same authority is required when an affected user
      * has a scheduled instance super-admin grant before or after the write.
      * Pass null only for trusted system writes (OIDC sync from the issuer's
-     * claims, the product's own commands).
+     * claims, the product's own commands). Null carries that authority only
+     * while nobody acts: no actor is bound in AccessContext or reported by the
+     * actor resolver, and the default guard has no user. Otherwise the write
+     * runs, but without authority to manage super-admins.
      *
      * @template TResult
      *
@@ -189,9 +196,7 @@ final class ExclusiveSuperAdmin
      */
     private function writeWithAuthority(Model|array $users, Closure $write, ?Authenticatable $actor, bool $canTrustUnattendedWrite): mixed
     {
-        $users = Arr::wrap($users);
-        // A stable lock order, so two writes over the same users cannot deadlock.
-        usort($users, fn (Model $first, Model $second): int => $first->getKey() <=> $second->getKey());
+        $users = array_values(Arr::wrap($users));
         $connection = $this->connectionOf($users);
         SuperAdminMutex::assertCommittedIsolation($connection);
 
@@ -201,37 +206,43 @@ final class ExclusiveSuperAdmin
                 // lock: on InnoDB the first plain read fixes the snapshot.
                 SuperAdminMutex::acquire($connection);
 
-                foreach ($users as $user) {
-                    if ($user->newQueryWithoutScopes()->whereKey($user->getKey())->lockForUpdate()->first() === null) {
-                        throw new LogicException('ExclusiveSuperAdmin::write() needs every user row to exist.');
-                    }
-                }
+                $this->lockRows($users);
 
                 // The actor's authority as it stands before the write: a write
                 // never grants the authority that allows it.
-                $actorMayManage = $actor === null ? $canTrustUnattendedWrite : $this->mayManageSuperAdmins($actor);
+                $actorMayManage = $actor === null
+                    ? $canTrustUnattendedWrite && $this->isUnattended()
+                    : $this->mayManageSuperAdmins($actor);
                 $wasEffective = [];
 
-                foreach ($users as $index => $user) {
+                // Only a holder of super-admin can break the rule, so a large
+                // group costs a few set queries, not a check of every member.
+                foreach ($users as $user) {
+                    $this->resolver->forget($user);
+                }
+
+                foreach ($this->resolver->possibleSuperAdmins($users) as $index => $user) {
                     if (! $actorMayManage && $this->resolver->hasScheduledSuperAdminRole($user)) {
                         throw ExclusiveSuperAdminException::scheduledChangeBy($user);
                     }
 
-                    $this->resolver->forget($user);
                     $wasEffective[$index] = $this->resolver->hasEffectiveSuperAdminAssignment($user);
                 }
 
                 $result = $write();
 
-                foreach ($users as $index => $user) {
-                    $this->assertHeldAlone($user);
+                foreach ($users as $user) {
                     // The write may have skipped Spatie's events (a raw pivot).
                     $this->resolver->forget($user);
+                }
+
+                foreach ($this->resolver->possibleSuperAdmins($users) as $index => $user) {
+                    $this->assertHeldAlone($user);
 
                     // Check pending first so a grant that starts between reads is still caught.
                     if (! $actorMayManage
                         && ($this->resolver->hasScheduledSuperAdminRole($user)
-                            || (! $wasEffective[$index] && $this->resolver->hasEffectiveSuperAdminAssignment($user)))
+                            || (! ($wasEffective[$index] ?? false) && $this->resolver->hasEffectiveSuperAdminAssignment($user)))
                     ) {
                         throw ExclusiveSuperAdminException::promotionBy($user);
                     }
@@ -249,6 +260,25 @@ final class ExclusiveSuperAdmin
     }
 
     /**
+     * Locks every user row in key order, so two writes over the same users
+     * cannot deadlock.
+     *
+     * @param  list<Model&Authenticatable>  $users
+     *
+     * @throws LogicException when a row is missing
+     */
+    private function lockRows(array $users): void
+    {
+        foreach (EffectivePermissionResolver::userKeyChunks($users) as [$user, $keys]) {
+            $locked = $user->newQueryWithoutScopes()->whereKey($keys)->orderBy($user->getQualifiedKeyName())->lockForUpdate()->pluck($user->getQualifiedKeyName());
+
+            if ($locked->count() !== count($keys)) {
+                throw new LogicException('ExclusiveSuperAdmin::write() needs every user row to exist.');
+            }
+        }
+    }
+
+    /**
      * @param  list<Model&Authenticatable>  $users
      */
     private function connectionOf(array $users): Connection
@@ -260,6 +290,24 @@ final class ExclusiveSuperAdmin
         }
 
         return $users[0]->getConnection();
+    }
+
+    /**
+     * Whether nobody acts, so a missing actor means the system itself. The
+     * bound actor counts on its own: a product resolver can never hide it.
+     */
+    private function isUnattended(): bool
+    {
+        $container = Container::getInstance();
+
+        foreach ([AccessContext::current(), $container->make(ActorResolverContract::class)->current()] as $context) {
+            if ($context !== null && ($context->kind !== ActorKindEnum::Unattended || $context->user !== null)) {
+                return false;
+            }
+        }
+
+        // hasUser(), not user(): a stale session must not resolve to a user this write creates.
+        return ! $container->make(AuthFactory::class)->guard()->hasUser();
     }
 
     private function mayManageSuperAdmins(Authenticatable $actor): bool

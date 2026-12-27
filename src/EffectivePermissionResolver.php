@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActiveUsersContract;
@@ -26,6 +27,7 @@ use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Data\PreloadedPermissionFactsData;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
+use Qiick\Access\Groups\GroupRoleBoundaryService;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use ReflectionMethod;
 use Spatie\Permission\PermissionRegistrar;
@@ -266,7 +268,7 @@ final class EffectivePermissionResolver
 
     private function preloadBoundary(Model $user): string
     {
-        return json_encode([$user::class, $user->getTable(), $this->teamKey(), $this->registrar->getPermissionsTeamId()], JSON_THROW_ON_ERROR);
+        return json_encode([$user::class, $user->getTable(), $this->teamKey()], JSON_THROW_ON_ERROR);
     }
 
     private function preloadedFacts(Authenticatable $user): ?PreloadedPermissionFactsData
@@ -794,12 +796,15 @@ final class EffectivePermissionResolver
      * Product group sources may store assignments elsewhere and need a full sweep.
      * The final verdict still checks exact role names, exclusivity and live windows.
      *
-     * @param  Builder<Model>  $users
-     * @return Builder<Model>
+     * @template TUser of Model
+     *
+     * @param  Builder<TUser>  $users
+     * @param  bool  $shouldLock  whether the assignment rows are read with FOR UPDATE, for a recount
+     * @return Builder<TUser>
      *
      * @internal
      */
-    public function superAdminCandidates(Builder $users): Builder
+    public function superAdminCandidates(Builder $users, bool $shouldLock = true): Builder
     {
         if (! $this->groupRoles instanceof EloquentGroupRoleSource) {
             return $users;
@@ -825,12 +830,84 @@ final class EffectivePermissionResolver
             $possibleRoles->whereNull($this->registrar->teamsKey);
         }
 
-        $roleKeys = $possibleRoles->lockForUpdate()->pluck($role->getKeyName());
+        $lock = static fn (QueryBuilder $query): QueryBuilder => $shouldLock ? $query->lockForUpdate() : $query;
+        $roleKeys = $possibleRoles->tap($lock)->pluck($role->getKeyName());
         $direct = $connection->table($roles->getTable())->where($roles->getMorphType(), $user->getMorphClass())
-            ->whereIn($roles->getRelatedPivotKeyName(), $roleKeys)->lockForUpdate()->pluck($roles->getForeignPivotKeyName());
-        $groupMembers = $this->groupRoles->possibleInstanceHolders($user, array_values($roleKeys->all()));
+            ->whereIn($roles->getRelatedPivotKeyName(), $roleKeys)->tap($lock)->pluck($roles->getForeignPivotKeyName());
+        $groupMembers = $this->groupRoles->possibleInstanceHolders($user, array_values($roleKeys->all()), $shouldLock);
 
         return $users->whereIntegerInRaw($user->getQualifiedKeyName(), [...$direct->all(), ...$groupMembers]);
+    }
+
+    /**
+     * The users who may hold super-admin, now or scheduled, under their index.
+     * A model that overrides Spatie's grant methods may report roles the
+     * tables do not show, so it always counts as a possible holder.
+     *
+     * @internal
+     *
+     * @param  list<Model&Authenticatable>  $users
+     * @return array<int, Model&Authenticatable>
+     */
+    public function possibleSuperAdmins(array $users): array
+    {
+        $possibleKeys = [];
+
+        foreach (self::userKeyChunks($users) as [$user, $keys]) {
+            $found = $this->hasNativeGrantMethods($user)
+                ? $this->superAdminCandidates($user->newQueryWithoutScopes(), shouldLock: false)->whereKey($keys)->pluck($user->getQualifiedKeyName())->all()
+                : $keys;
+
+            foreach ($found as $key) {
+                if (is_int($key) || is_string($key)) {
+                    $possibleKeys[$user::class][$key] = true;
+                }
+            }
+        }
+
+        return array_filter($users, static function (Model $user) use ($possibleKeys): bool {
+            $key = $user->getKey();
+
+            return (is_int($key) || is_string($key)) && isset($possibleKeys[$user::class][$key]);
+        });
+    }
+
+    /**
+     * Distinct keys in order, per exact class, small enough for one IN list.
+     *
+     * @internal
+     *
+     * @param  list<Model&Authenticatable>  $users
+     * @return list<array{Model&Authenticatable, non-empty-list<int|string>}> a model of the class, and its keys
+     */
+    public static function userKeyChunks(array $users): array
+    {
+        $keysByClass = [];
+        $modelsByClass = [];
+
+        foreach ($users as $user) {
+            $key = $user->getKey();
+
+            if (! is_int($key) && ! is_string($key)) {
+                throw new \LogicException('A role or group write needs persisted users.');
+            }
+
+            $modelsByClass[$user::class] ??= $user;
+            $keysByClass[$user::class][$key] = $key;
+        }
+
+        ksort($keysByClass);
+        $chunks = [];
+
+        foreach ($keysByClass as $class => $keys) {
+            sort($keys);
+
+            foreach (array_chunk($keys, self::PRELOAD_CHUNK_SIZE) as $chunk) {
+                $chunks[] = [$modelsByClass[$class], $chunk];
+            }
+        }
+
+        return $chunks;
     }
 
     /**
@@ -998,9 +1075,17 @@ final class EffectivePermissionResolver
         }
     }
 
+    /**
+     * Both ids that shape a result: group roles follow the team context, direct
+     * roles follow Spatie's own team id. A context that does not track Spatie's
+     * id must never let one organisation's entry answer for another (C29).
+     */
     private function teamKey(): string
     {
-        return var_export($this->teamContext->currentId(), true);
+        return var_export([
+            $this->teamContext->currentId(),
+            $this->registrar->teams ? $this->registrar->getPermissionsTeamId() : null,
+        ], true);
     }
 
     /**
@@ -1305,7 +1390,8 @@ final class EffectivePermissionResolver
         }
 
         $query->where(static function (Builder $boundary) use ($teamColumn, $teamId): void {
-            $boundary->whereNull($teamColumn)->orWhere($teamColumn, $teamId);
+            $boundary->whereNull($teamColumn);
+            GroupRoleBoundaryService::orWhereOrganisation($boundary->getQuery(), $teamColumn, $teamId);
         });
     }
 

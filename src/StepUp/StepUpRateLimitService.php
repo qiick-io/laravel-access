@@ -36,23 +36,50 @@ final class StepUpRateLimitService
         return true;
     }
 
+    /**
+     * Bound verify submissions before they read any state. Kept apart from the
+     * verification limit, so a submission without a live attempt never spends
+     * the budget of a real one.
+     */
+    public function allowsVerifySubmission(string $userId): bool
+    {
+        return $this->hitWithin(['access:step-up:verify-submission:account:'.StepUpStoreService::accountKey($userId) => Limit::perMinute(60)]);
+    }
+
     /** Bound audit volume separately so failed navigations leave valid attempts usable. */
     public function allowsUnboundCallbackAudit(Request $request, ?string $userId): bool
     {
-        $accountLimit = Limit::perMinute(5);
-        $gatewayLimit = Limit::perMinute(100);
         $namespace = 'access:step-up:unbound-callback';
+        $limits = [$namespace.':ip:'.hash('sha256', (string) $request->ip()) => Limit::perMinute(100)];
 
         if ($userId !== null) {
-            $account = $namespace.':account:'.StepUpStoreService::accountKey($userId);
+            $limits[$namespace.':account:'.StepUpStoreService::accountKey($userId)] = Limit::perMinute(5);
+        }
 
-            if ($this->limiter->hit($account, $accountLimit->decaySeconds) > $accountLimit->maxAttempts) {
+        return $this->hitWithin($limits);
+    }
+
+    /**
+     * Check every limit before counting on any: on the database cache each hit
+     * locks and writes a row.
+     *
+     * @param  non-empty-array<string, Limit>  $limits
+     */
+    private function hitWithin(array $limits): bool
+    {
+        foreach ($limits as $key => $limit) {
+            if ($this->limiter->tooManyAttempts($key, $limit->maxAttempts)) {
                 return false;
             }
         }
 
-        $ip = $namespace.':ip:'.hash('sha256', (string) $request->ip());
+        // Concurrent requests can pass the check together, so the count decides.
+        foreach ($limits as $key => $limit) {
+            if ($this->limiter->hit($key, $limit->decaySeconds) > $limit->maxAttempts) {
+                return false;
+            }
+        }
 
-        return $this->limiter->hit($ip, $gatewayLimit->decaySeconds) <= $gatewayLimit->maxAttempts;
+        return true;
     }
 }

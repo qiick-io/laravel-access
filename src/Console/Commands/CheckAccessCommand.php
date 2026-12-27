@@ -10,6 +10,7 @@ use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Validation\Rules\Password;
+use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Enums\GrantEffectEnum;
@@ -49,6 +50,7 @@ final class CheckAccessCommand extends Command
 
         try {
             $checks->assert();
+            $checks->assertTeamContextTracksSpatieTeams($config);
             $this->getLaravel()->make(EffectivePermissionResolver::class);
         } catch (Throwable $exception) {
             $problems[] = $exception->getMessage();
@@ -58,6 +60,11 @@ final class CheckAccessCommand extends Command
 
         foreach ($this->getLaravel()->isProduction() ? $this->passwordRuleWarnings() : [] as $warning) {
             $this->warn(OutputFormatter::escape($warning));
+        }
+
+        // A warning, because the contract is optional: boot has never required it.
+        if (! $this->getLaravel()->bound(ActiveUsersContract::class)) {
+            $this->warn('ActiveUsersContract is not bound, so a deactivated account keeps its permissions until its session ends; bind the query of active users.');
         }
 
         // Only once the tables are there: the listing reads them.
@@ -248,6 +255,7 @@ final class CheckAccessCommand extends Command
                     'For a disposable beta database, run php artisan migrate:fresh --seed. See UPGRADING.md#upgrading-from-a-beta.'];
             }
 
+            $problems = [...$problems, ...$schemaChecks->teamKeyProblems($schema)];
             $hasResourceGrants = $config->get('access.resource_grants.enabled') === true;
 
             if ($hasResourceGrants && $schemaProblems === []) {

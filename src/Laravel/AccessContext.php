@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Laravel;
 
+use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Data\ActorContextData;
 
 /**
@@ -99,6 +100,24 @@ final class AccessContext
     public static function current(): ?ActorContextData
     {
         return self::store()->get();
+    }
+
+    /**
+     * The API actor a dispatched job must keep: the one entered here, or the
+     * one the resolver reports from the default guard alone. The bound actor
+     * comes first, so a product resolver can never drop its limit.
+     *
+     * @internal
+     */
+    public static function currentApiActor(): ?ActorContextData
+    {
+        $context = self::current();
+
+        if ($context === null || ! $context->isApiActor()) {
+            $context = app(ActorResolverContract::class)->current();
+        }
+
+        return $context->isApiActor() ? $context : null;
     }
 
     public static function clear(): void

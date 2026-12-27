@@ -51,6 +51,8 @@ dataset('invalid_access_config_values', [
     'instance type upper case' => ['access.principals.instance_types', ['Service'], 'access.principals.instance_types entries must be lower-case', InvalidArgumentException::class],
     'instance types without organisations' => ['access.principals.instance_types', ['service'], 'needs access.principals.organisation_required set to true', InvalidArgumentException::class],
     'exempt routes string' => ['access.two_factor.exempt_route_names', 'logout', 'access.two_factor.exempt_route_names must be a list of strings'],
+    'every route exempt' => ['access.two_factor.exempt_route_names', ['logout', '*'], 'access.two_factor.exempt_route_names must not contain a bare *'],
+    'every route exempt twice' => ['access.two_factor.exempt_route_names', ['**'], 'access.two_factor.exempt_route_names must not contain a bare *'],
     'users table int' => ['access.users_table', 5, 'access.users_table must be null or a non-empty string'],
     'users table empty' => ['access.users_table', '', 'access.users_table must be null or a non-empty string'],
     'member model array' => ['access.group_member_model', ['x'], 'access.group_member_model must be null or a non-empty string'],

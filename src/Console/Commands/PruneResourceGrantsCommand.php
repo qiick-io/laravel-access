@@ -24,7 +24,9 @@ final class PruneResourceGrantsCommand extends Command
     public function handle(DatabaseManager $database, ResourceGrantGovernanceContract $governance): int
     {
         $connection = $database->connection();
-        $cutoff = now('UTC')->subDays(config()->integer('access.resource_grants.prune_days'))->format('Y-m-d H:i:s');
+        // One hundred years. Past the range of a date, a longer retention would wrap around and delete live grants.
+        $maximumRetentionDays = 36500;
+        $cutoff = now('UTC')->subDays(min(config()->integer('access.resource_grants.prune_days'), $maximumRetentionDays))->format('Y-m-d H:i:s');
         $candidates = $connection->table('resource_grants')->useWritePdo()->where(function (Builder $eligible) use ($cutoff): void {
             $eligible->where('revoked_at', '<=', $cutoff)->orWhere(function (Builder $expired) use ($cutoff): void {
                 $expired->whereNull('revoked_at')->where('expires_at', '<=', $cutoff);

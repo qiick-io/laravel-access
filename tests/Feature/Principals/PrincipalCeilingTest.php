@@ -282,6 +282,39 @@ it('reads the ceiling fresh and restores the current team afterwards, also on fa
         ->and($teams->currentId())->toBe('current-organisation');
 });
 
+it('gives an empty ceiling when the team context cannot reach the organisation of the principal', function (): void {
+    $organisationA = (string) Str::uuid();
+    $organisationB = (string) Str::uuid();
+    $editor = editorIn($organisationA);
+    $inA = principals()->forMember($editor, $organisationA);
+    $inB = principals()->forMember($editor, $organisationB);
+    // Boot refuses this pair; the ceiling must hold without that check.
+    $this->app->instance(TeamContextContract::class, new NoTeamContext);
+    $this->app->forgetInstance(EffectivePermissionResolver::class);
+    app(PermissionRegistrar::class)->setPermissionsTeamId($organisationA);
+
+    expect(ceiling()->allows($inB->id, FakePermissionEnum::CanShowUsers->value))->toBeFalse()
+        ->and(ceiling()->allows($inA->id, FakePermissionEnum::CanShowUsers->value))->toBeFalse();
+
+    // A context that knows the organisation but never tells Spatie.
+    $this->app->instance(TeamContextContract::class, new class implements TeamContextContract
+    {
+        private string|int|null $id = null;
+
+        public function currentId(): string|int|null
+        {
+            return $this->id;
+        }
+
+        public function switchTo(string|int|null $id): void
+        {
+            $this->id = $id;
+        }
+    });
+
+    expect(ceiling()->allows($inB->id, FakePermissionEnum::CanShowUsers->value))->toBeFalse();
+});
+
 it('gives nothing to a user principal whose user row is gone', function (): void {
     config()->set('access.principals.organisation_required', false);
     config()->set('access.principals.instance_types', []);

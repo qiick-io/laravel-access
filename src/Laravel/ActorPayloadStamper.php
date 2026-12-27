@@ -25,9 +25,9 @@ final class ActorPayloadStamper
      */
     public function stamp(): array
     {
-        $context = AccessContext::current();
+        $context = AccessContext::currentApiActor();
 
-        if ($context === null || ! $context->isApiActor()) {
+        if ($context === null) {
             return [];
         }
 

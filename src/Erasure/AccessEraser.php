@@ -7,11 +7,14 @@ namespace Qiick\Access\Erasure;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use InvalidArgumentException;
 use LogicException;
+use PDOException;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\EffectivePermissionResolver;
@@ -23,6 +26,7 @@ use Qiick\Access\SuperAdminGuard;
 use Qiick\Access\SuperAdminMutex;
 use RuntimeException;
 use Spatie\Permission\PermissionRegistrar;
+use Throwable;
 
 /**
  * Erases the subject's access data on the users connection so the product can
@@ -34,6 +38,10 @@ use Spatie\Permission\PermissionRegistrar;
  */
 final class AccessEraser
 {
+    use DetectsConcurrencyErrors;
+
+    private const string SERIALIZATION_FAILURE = '40001';
+
     public const string DELETE = 'delete';
 
     public const string ANONYMISE = 'anonymise';
@@ -53,6 +61,8 @@ final class AccessEraser
      *
      * @throws InvalidArgumentException when the erasure inputs are invalid
      * @throws LogicException when erasure would remove the last active super-admin
+     * @throws DeadlockException on a deadlock or serialization failure, for the caller's transaction to retry
+     * @throws RuntimeException on any other database failure, with its SQLSTATE and no identifiers
      */
     public function erase(
         string $userId,
@@ -73,9 +83,8 @@ final class AccessEraser
 
         try {
             $stores = $connection->transaction(fn (): array => $this->eraseInTransaction($subject, $dryRun));
-        } catch (QueryException) {
-            // Laravel includes SQL bindings in QueryException messages.
-            throw new RuntimeException('Access erasure database operation failed.');
+        } catch (QueryException|DeadlockException $exception) {
+            throw $this->withoutBindings($exception);
         }
 
         $stores['cache:resolver'] = $this->counts(deleted: $this->permissions->cachedVerdictCount($user));
@@ -91,6 +100,38 @@ final class AccessEraser
         }
 
         return $report;
+    }
+
+    /**
+     * Laravel puts the SQL bindings, here the subject's identifiers, in
+     * QueryException messages, and inside a product transaction it wraps a
+     * deadlock in a DeadlockException with the same message. A concurrency
+     * error must still reach DB::transaction($callback, $attempts) as one, so
+     * the product's transaction retries; it keeps its cause and loses its
+     * bindings. Any other failure keeps only its SQLSTATE.
+     */
+    private function withoutBindings(QueryException|DeadlockException $exception): Throwable
+    {
+        $query = $exception;
+
+        while ($query instanceof DeadlockException && $query->getPrevious() !== null) {
+            $query = $query->getPrevious();
+        }
+
+        // SuperAdminMutex reports a stale snapshot with a plain PDOException.
+        if (! $query instanceof QueryException) {
+            return $exception;
+        }
+
+        $code = (string) $query->getCode();
+
+        if (! $this->causedByConcurrencyError($query)) {
+            return new RuntimeException("Access erasure database operation failed (SQLSTATE {$code}).");
+        }
+
+        $query = new QueryException($query->getConnectionName(), $query->getSql(), [], $query->getPrevious() ?? new PDOException("SQLSTATE[{$code}]"));
+
+        return new DeadlockException($query->getMessage(), $code === self::SERIALIZATION_FAILURE ? (int) $code : 0, $query);
     }
 
     /** @return array<string, StoreCounts> */

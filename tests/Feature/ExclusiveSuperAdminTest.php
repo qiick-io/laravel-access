@@ -4,19 +4,27 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
 use Qiick\Access\Contracts\ListsAllGroupRolesContract;
+use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\EffectivePermissionResolver;
+use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Events\SuperAdminBypassWithheldEvent;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\ExclusiveSuperAdminException;
+use Qiick\Access\Laravel\AccessContext;
+use Qiick\Access\Laravel\ActorPayloadStamper;
 use Qiick\Access\Laravel\EloquentGroupRoleSource;
 use Qiick\Access\Principals\Principal;
 use Qiick\Access\SuperAdminGuard;
@@ -112,6 +120,10 @@ it('commits a valid write', function (): void {
 });
 
 it('refuses to write while the connection reads uncommitted changes, as the guard does', function (): void {
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        $this->markTestSkipped('The pragma is SQLite only; the engine group covers the other isolation levels.');
+    }
+
     $user = exclusiveUser('reader');
     $hasWriteRun = false;
     DB::statement('pragma read_uncommitted = 1');
@@ -448,13 +460,88 @@ it('locks the users in key order', function (): void {
 
     app(ExclusiveSuperAdmin::class)->write([$second, $first], fn (): null => null);
 
-    $lockedIds = collect(DB::getQueryLog())
-        ->filter(fn (array $query): bool => str_starts_with($query['query'], 'select * from "users"'))
-        ->map(fn (array $query): mixed => $query['bindings'][0])
-        ->values()
-        ->all();
+    // One statement locks every row, so the database takes them in this order.
+    $lock = DB::getQueryGrammar()->compileSelect(DB::table('users')->select('users.id')->whereIntegerInRaw('users.id', [$first->id, $second->id])->orderBy('users.id')->lockForUpdate());
 
-    expect($lockedIds)->toBe([$first->id, $second->id]);
+    expect(array_column(DB::getQueryLog(), 'query'))->toContain($lock);
+});
+
+it('checks a large group in set queries, and still finds its one super-admin', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $users = array_map(static fn (): SpatieUser => exclusiveUser(), range(1, 250));
+    $count = static function (array $users): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(ExclusiveSuperAdmin::class)->write($users, fn (): null => null);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+
+    // Two IN lists of at most 200 users instead of one.
+    expect($count($users))->toBeLessThan($count([$users[0]]) * 2);
+
+    // The holder is in the second list, listed twice, and gains a second role in the write.
+    $holder = $users[249];
+    $holder->roles()->attach(Role::findByName('super-admin'));
+
+    expect(fn () => app(ExclusiveSuperAdmin::class)->write([...$users, $holder], fn () => $holder->roles()->attach(Role::findByName('reader'))))
+        ->toThrow(ExclusiveSuperAdminException::class, "User [{$holder->id}]");
+});
+
+it('locks the assignments it searches for a recount, and not for a role write', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    exclusiveUser('super-admin');
+    $connection = DB::connection();
+
+    // SQLite compiles no lock clause, so its grammar marks the request instead.
+    if ($connection->getDriverName() === 'sqlite') {
+        $connection->setQueryGrammar(new class($connection) extends SQLiteGrammar
+        {
+            protected function compileLock(Builder $query, $value): string
+            {
+                return $value === true ? '/* for update */' : '';
+            }
+        });
+    }
+
+    $locked = static function (bool ...$shouldLock) use ($connection): array {
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+        app(EffectivePermissionResolver::class)->superAdminCandidates(SpatieUser::query(), ...$shouldLock);
+        $connection->disableQueryLog();
+
+        return array_map(static fn (array $query): bool => str_contains($query['query'], 'for update'), $connection->getQueryLog());
+    };
+
+    try {
+        // The role, its direct holders, and the members of its instance groups.
+        expect($locked())->toBe([true, true, true])
+            ->and($locked(false))->toBe([false, false, false]);
+    } finally {
+        $connection->useDefaultQueryGrammar();
+    }
+});
+
+it('checks a user whose model reports roles in its own way', function (): void {
+    usePackageGroupsForExclusiveWrites();
+    $user = (new class extends SpatieUser
+    {
+        protected $table = 'users';
+
+        public function getRoleNames(): Collection
+        {
+            return collect(['super-admin']);
+        }
+    })->forceFill(['id' => exclusiveUser()->id]);
+
+    expect(app(EffectivePermissionResolver::class)->possibleSuperAdmins([$user]))->toBe([$user])
+        ->and(app(EffectivePermissionResolver::class)->possibleSuperAdmins([exclusiveUser()]))->toBe([]);
+});
+
+it('refuses to write for a user that was never saved', function (): void {
+    expect(fn () => app(ExclusiveSuperAdmin::class)->write(new SpatieUser, fn (): null => null))
+        ->toThrow(LogicException::class, 'needs persisted users');
 });
 
 it('reads the effective super-admin state fresh before the write', function (): void {
@@ -614,3 +701,54 @@ it('refuses a promotion written without Spatie events, such as a raw pivot chang
         ->toThrow(ExclusiveSuperAdminException::class, 'may not manage super-admins')
         ->and(directRoles($mixed))->toBe(['reader', 'super-admin']);
 });
+
+it('gives a write without an actor no super-admin authority while someone acts', function (Closure $act): void {
+    usePackageGroupsForExclusiveWrites();
+    $user = exclusiveUser('reader');
+    $act();
+
+    expect(fn () => writeRoles($user, fn () => $user->syncRoles(['super-admin'])))
+        ->toThrow(ExclusiveSuperAdminException::class, 'may not manage super-admins')
+        ->and(directRoles($user))->toBe(['reader']);
+
+    // Other role writes stay possible.
+    writeRoles($user, fn () => $user->syncRoles(['admin']));
+    expect(directRoles($user))->toBe(['admin']);
+})->with([
+    'an API key without a user' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null, (string) Str::uuid()))],
+    'an API key owned by a super-admin' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, exclusiveUser('super-admin')))],
+    'a web session' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, exclusiveUser('admin')))],
+    'a web session without a user' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null))],
+    'an unattended job on behalf of a user' => [fn () => AccessContext::enter(new ActorContextData(ActorKindEnum::Unattended, exclusiveUser('admin')))],
+    'a signed-in user no context was entered for' => [fn () => auth()->guard()->setUser(exclusiveUser('admin'))],
+    'an API actor only the resolver reports' => [function (): void {
+        actorResolverReports(new ActorContextData(ActorKindEnum::OAuthGrant, null));
+    }],
+    'an API actor the product resolver hides' => [function (): void {
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, null));
+        actorResolverReports(new ActorContextData(ActorKindEnum::Unattended, null));
+    }],
+    'a queued job an API actor dispatched' => [function (): void {
+        AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, exclusiveUser('super-admin'), (string) Str::uuid()));
+        $stamper = app(ActorPayloadStamper::class);
+        $payload = $stamper->stamp();
+        AccessContext::clear();
+        $stamper->beginJob($payload, 'database');
+    }],
+]);
+
+it('trusts a write without an actor when an unattended context names nobody', function (): void {
+    $user = exclusiveUser('reader');
+    AccessContext::enter(new ActorContextData(ActorKindEnum::Unattended, null));
+
+    writeRoles($user, fn () => $user->syncRoles(['super-admin']));
+
+    expect(directRoles($user))->toBe(['super-admin']);
+});
+
+function actorResolverReports(ActorContextData $context): void
+{
+    $actors = Mockery::mock(ActorResolverContract::class);
+    $actors->shouldReceive('current')->andReturn($context);
+    app()->instance(ActorResolverContract::class, $actors);
+}

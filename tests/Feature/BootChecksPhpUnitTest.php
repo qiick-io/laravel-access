@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActorResolverContract;
 use Qiick\Access\Contracts\AuthorizationResponderContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
+use Qiick\Access\Contracts\TeamContextContract;
 use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Laravel\AccessBootChecks;
+use Qiick\Access\Laravel\AccessServiceProvider;
+use Qiick\Access\Laravel\SpatieTeamContext;
 use Qiick\Access\Tests\Support\ArchiveConnectionUser;
 use Qiick\Access\Tests\Support\DefaultConnectionNameUser;
 use Qiick\Access\Tests\Support\SpatieUser;
@@ -42,6 +46,31 @@ it('accepts a step-up issuer assurance map with browser issuer URLs', function (
 
     expect(fn () => app(AccessBootChecks::class)->assertConfigValues(app(ConfigRepository::class)))
         ->not->toThrow(RuntimeException::class);
+});
+
+it('refuses Spatie teams with the default team context', function (): void {
+    $checks = app(AccessBootChecks::class);
+    config()->set('permission.teams', false);
+    $checks->assertTeamContextTracksSpatieTeams(config());
+    config()->set('permission.teams', true);
+
+    expect(fn () => $checks->assertTeamContextTracksSpatieTeams(config()))
+        ->toThrow(RuntimeException::class, 'TeamContextContract is still the default NoTeamContext')
+        // The deploy gate repeats the boot check.
+        ->and(Artisan::call('access:check'))->toBe(1)
+        ->and(Artisan::output())->toContain('TeamContextContract is still the default NoTeamContext');
+
+    app()->singleton(TeamContextContract::class, SpatieTeamContext::class);
+    $checks->assertTeamContextTracksSpatieTeams(config());
+    expect(app(TeamContextContract::class))->toBeInstanceOf(SpatieTeamContext::class);
+});
+
+it('checks the team context once the application has booted', function (): void {
+    config()->set('permission.teams', true);
+
+    // The booted application runs a callback registered now at once.
+    expect(fn () => (new AccessServiceProvider(app()))->boot())
+        ->toThrow(RuntimeException::class, 'TeamContextContract is still the default NoTeamContext');
 });
 
 it('fails when register_permission_check_method is true', function (): void {

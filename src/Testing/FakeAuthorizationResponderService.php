@@ -15,8 +15,16 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class FakeAuthorizationResponderService implements AuthorizationResponderContract
 {
+    use RefusesProductionUseTrait;
+
     /** @var list<string> */
     private array $deniedPermissions = [];
+
+    /** @throws \LogicException outside a unit-test run */
+    public function __construct()
+    {
+        self::ensureUnitTestRun();
+    }
 
     public function forbidden(Request $request, string $permission): Response
     {

@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Laravel;
 
+use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
  * The table rules the package migrations add beyond columns and indexes, as
@@ -74,6 +79,105 @@ final class AccessSchema
                 'principal organisation rule violated',
             );
         }
+    }
+
+    /**
+     * Converts Spatie's integer team columns to the UUIDs of the organisations
+     * they point at, in roles, model_has_roles and model_has_permissions.
+     * Products call it once, from their own migration, with the application in
+     * maintenance mode: Spatie's tables belong to the product.
+     *
+     * No row is dropped. Every team must have an organisation with its own
+     * UUID, and that is checked before the first change, so a failure leaves
+     * the tables as they were. MySQL commits each ALTER; an interrupted run can
+     * be repeated, because rows that already hold a UUID are kept.
+     *
+     * @param  string  $organisationsTable  the table the integer team ids point at
+     * @param  string  $uuidColumn  its UUID column, the value user_groups.organisation_id holds
+     * @param  string  $idColumn  its integer key, the value the team columns hold today
+     * @param  Connection|null  $connection  default: the default connection
+     *
+     * @throws RuntimeException when a team has no organisation, or no UUID of its own
+     */
+    public static function convertTeamKeysToUuid(string $organisationsTable, string $uuidColumn = 'public_id', string $idColumn = 'id', ?Connection $connection = null): void
+    {
+        $connection ??= DB::connection();
+        $teamKey = config()->string('permission.column_names.team_foreign_key', 'team_id');
+        $uuids = $connection->table($organisationsTable)->useWritePdo()->pluck($uuidColumn, $idColumn)->all();
+        $teamsByTable = [];
+
+        foreach (self::teamTables() as $table) {
+            $teamsByTable[$table] = [];
+
+            foreach ($connection->table($table)->useWritePdo()->whereNotNull($teamKey)->distinct()->pluck($teamKey)->all() as $team) {
+                if (Str::isUuid($team)) {
+                    continue;
+                }
+
+                $uuid = is_int($team) || is_string($team) ? ($uuids[$team] ?? null) : null;
+
+                if (! is_string($uuid) || ! Str::isUuid($uuid) || count(array_keys($uuids, $uuid)) !== 1) {
+                    $shownTeam = json_encode($team);
+
+                    throw new RuntimeException("Team [{$shownTeam}] in [{$table}.{$teamKey}] has no row with its own UUID in [{$organisationsTable}.{$uuidColumn}]; no team column was changed.");
+                }
+
+                $teamsByTable[$table][$team] = $uuid;
+            }
+        }
+
+        foreach ($teamsByTable as $table => $teams) {
+            self::convertTeamKey($connection, $table, $teamKey, $teams);
+        }
+
+        // Spatie caches the roles with their team ids.
+        Container::getInstance()->make(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
+
+    /** @param  array<array-key, string>  $uuidsByTeam */
+    private static function convertTeamKey(Connection $connection, string $table, string $teamKey, array $uuidsByTeam): void
+    {
+        $schema = $connection->getSchemaBuilder();
+        $driver = $connection->getDriverName();
+        $isNullable = array_any($schema->getColumns($table), static fn (array $column): bool => $column['name'] === $teamKey && $column['nullable']);
+
+        // SQLite stores text in an integer column as it is. Changing the column
+        // would rebuild the table, and dropping the old one cascades to its pivots.
+        if ($driver !== 'sqlite') {
+            // Text first: it holds the old and the new ids while the rows change.
+            $schema->table($table, static function (Blueprint $blueprint) use ($teamKey, $isNullable): void {
+                $blueprint->string($teamKey, 36)->nullable($isNullable)->change();
+            });
+        }
+
+        foreach ($uuidsByTeam as $team => $uuid) {
+            $connection->table($table)->where($teamKey, (string) $team)->update([$teamKey => $uuid]);
+        }
+
+        if ($driver === 'pgsql') {
+            // PostgreSQL converts text to uuid only when told how.
+            $grammar = $connection->getQueryGrammar();
+            $connection->statement("ALTER TABLE {$grammar->wrapTable($table)} ALTER COLUMN {$grammar->wrap($teamKey)} TYPE uuid USING {$grammar->wrap($teamKey)}::uuid");
+        } elseif ($driver !== 'sqlite') {
+            $schema->table($table, static function (Blueprint $blueprint) use ($teamKey, $isNullable): void {
+                $blueprint->uuid($teamKey)->nullable($isNullable)->change();
+            });
+        }
+    }
+
+    /**
+     * The Spatie tables that carry the team column.
+     *
+     * @internal
+     *
+     * @return list<string>
+     */
+    public static function teamTables(): array
+    {
+        return array_map(
+            static fn (string $table): string => config()->string("permission.table_names.{$table}", $table),
+            ['roles', 'model_has_roles', 'model_has_permissions'],
+        );
     }
 
     /**

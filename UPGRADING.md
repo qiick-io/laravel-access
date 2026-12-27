@@ -8,6 +8,98 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.8 to 1.0.0-rc.9
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.9
+php artisan access:check
+```
+
+This update includes the fix for GHSA-cp83-pm58-gq9c and uses the existing
+schema. No configuration key was added or removed.
+
+1. Pass the acting user to `ExclusiveSuperAdmin::write()` wherever a person
+   asked for the write. Include async jobs dispatched from a web session, users
+   signed in on a guard other than the default, and routes without auth
+   middleware. Pass `null` only for system writes: console commands, the
+   first-run setup and a sign-in before the user is logged in keep working. If
+   someone acts and the actor is `null`, a write that needs authority to manage
+   super-admins throws `ExclusiveSuperAdminException`.
+2. In tests, create super-admins before `actingAs()`.
+3. Resolve `PerimeterEvaluatorService`, `WriteResourceGrantAction`,
+   `SyncResourceRolesAction`, `ResourceGrantContainmentService`,
+   `WriteResourceGroupAction`, `StepUpService` and `StepUpProtectionService`
+   from the container instead of calling `new`. Their constructors are now
+   `@internal`. One parameter name stays supported:
+   `app()->makeWith(PerimeterEvaluatorService::class, ['registry' => $registry])`.
+4. Restart long-lived workers and rebuild the configuration cache.
+
+These behaviours changed too:
+
+- **Password policy.** Invisible characters, such as zero-width spaces, stay
+  allowed but no longer count towards the minimum length. Random digits that
+  only contain the look-alikes of a short name are accepted. The rule applies
+  to new passwords, so existing accounts can still sign in.
+- **Resource grant constraints.** A constraint with a `value` must name its
+  `operator`, and next to `version` it may hold no other key. Correct code that
+  sends an empty `values` list with the `value`.
+- **Publishing.** `php artisan vendor:publish --all` no longer publishes the
+  package's copy of Spatie's permission migration. Use
+  `--tag=access-permission-migrations`.
+- **Step-up responses.** `StepUpResponseData`, which `StepUpService::begin()`
+  and `verify()` return, is now public API: read its `status` and `body`.
+
+## From 1.0.0-rc.7 to 1.0.0-rc.8
+
+Do steps 1 and 2 first: the application does not boot with the new version
+until they are right.
+
+1. With `permission.teams` on, bind the team context in a service provider.
+   The default `NoTeamContext` is refused:
+
+   ```php
+   $this->app->singleton(TeamContextContract::class, SpatieTeamContext::class);
+   ```
+
+2. Replace a bare `*` in `access.two_factor.exempt_route_names` with the names
+   of the routes that must stay open.
+3. Update the package and run the migrations:
+
+   ```bash
+   composer require qiick/laravel-access:1.0.0-rc.8
+   php artisan migrate
+   php artisan access:check
+   ```
+
+   One new group migration checks that Spatie's roles table exists. It changes
+   no schema, so an existing installation only records it. For a new
+   installation, publish Spatie's migration with
+   `php artisan vendor:publish --tag=access-permission-migrations`.
+4. If `access:check` reports an integer team column next to UUID organisations,
+   convert it with `AccessSchema::convertTeamKeysToUuid()` from a migration of
+   your own. Take a backup and use maintenance mode. See
+   [Convert integer team columns](docs/adoption.md#convert-integer-team-columns).
+5. Restart long-lived workers and rebuild the configuration cache.
+
+No configuration key was added or removed. These behaviours changed:
+
+- **Password policy.** A password that is only whitespace, the account's own
+  email address, or a repeated context-specific word is refused, also with
+  digits or symbols added to the address or word. Update test fixtures and
+  seeders that validate such a password.
+- **Owner ceilings.** With teams on, `PrincipalCeiling::allows()` returns false
+  when the team context cannot reach the principal's organisation. A
+  `TeamContextContract` of your own must also set Spatie's team id.
+- **Queued jobs.** A job dispatched by an API actor that only its guard
+  identifies now runs with that actor's limits. Check jobs that relied on
+  running unattended.
+- **Grant retention.** `access.resource_grants.prune_days` above 36500 counts
+  as 36500.
+- **Erasure.** `AccessEraser::erase()` throws a `DeadlockException` on a deadlock
+  or serialization failure, so `DB::transaction($callback, $attempts)` retries.
+  Other database errors stay a `RuntimeException`, and the message now ends with
+  the SQLSTATE. Do not match on the message text.
+
 ## From 1.0.0-rc.6 to 1.0.0-rc.7
 
 ```bash

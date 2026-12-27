@@ -66,6 +66,48 @@ final class AccessSchemaService
         return $problems;
     }
 
+    /**
+     * Spatie's stock migration makes the team column a bigint, while
+     * user_groups.organisation_id is a uuid. PostgreSQL refuses to compare
+     * them, and MySQL reads the UUID as its leading digits, so it can match
+     * another organisation. SQLite compares by value and is not checked.
+     *
+     * @return list<string>
+     */
+    public function teamKeyProblems(Builder $schema): array
+    {
+        // Spatie reads any truthy value as on.
+        if (! config('permission.teams') || $schema->getConnection()->getDriverName() === 'sqlite') {
+            return [];
+        }
+
+        $organisation = array_column($schema->getColumns('user_groups'), 'type_name', 'name')['organisation_id'] ?? null;
+
+        // A product's own group tables may use integer organisations throughout.
+        if ($organisation === null || self::isIntegerType($organisation)) {
+            return [];
+        }
+
+        $teamKey = config()->string('permission.column_names.team_foreign_key', 'team_id');
+        $problems = [];
+
+        foreach (AccessSchema::teamTables() as $table) {
+            $type = array_column($schema->getColumns($table), 'type_name', 'name')[$teamKey] ?? null;
+
+            if ($type !== null && self::isIntegerType($type)) {
+                $problems[] = "Column [{$table}.{$teamKey}] is [{$type}], but organisations are UUIDs; convert it with AccessSchema::convertTeamKeysToUuid() (see docs/adoption.md).";
+            }
+        }
+
+        return $problems;
+    }
+
+    /** `bigint` on MySQL and MariaDB, `int8` on PostgreSQL. */
+    private static function isIntegerType(string $type): bool
+    {
+        return str_contains($type, 'int');
+    }
+
     /** @return list<string> */
     public function candidateProblems(Builder $schema, ResourceRegistryService $registry): array
     {

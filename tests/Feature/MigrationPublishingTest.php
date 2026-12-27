@@ -32,6 +32,7 @@ it('keeps published migration identities across a mixed install and subsequent p
     (new AccessServiceProvider($this->app))->boot();
     (new ResourceAccessServiceProvider($this->app))->boot();
     $core = [
+        '2026_11_22_115900_require_roles_table_for_user_groups',
         '2026_11_22_120000_create_user_groups_tables',
         '2026_11_24_100000_create_principals_table',
         '2026_12_01_000000_create_access_locks_table',
