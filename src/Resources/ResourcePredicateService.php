@@ -9,6 +9,7 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Str;
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceRelationData;
 use Qiick\Access\Data\ResourceScopeData;
@@ -91,9 +92,7 @@ final class ResourcePredicateService
                     if ($attribute->relation === null) {
                         $this->comparison($matches, $attribute, self::RECORDS.'.'.$attribute->column);
                     } else {
-                        $related = $this->relation($matches, $resource, $attribute->relation);
-                        $this->comparison($related, $attribute, "access_related.{$attribute->column}");
-                        $matches->whereExists($related);
+                        $this->relationComparison($matches, $resource, $attribute, $attribute->relation);
                     }
                 }
             })
@@ -137,6 +136,29 @@ final class ResourcePredicateService
         }
 
         return $related;
+    }
+
+    private function relationComparison(Builder $term, ResourceTypeData $resource, ResourceAttributeData $attribute, ResourceRelationData $relation): void
+    {
+        $related = $this->relation($term, $resource, $relation);
+        $column = "access_related.{$attribute->column}";
+        $matching = clone $related;
+        $this->comparison($matching, $attribute, $column);
+        $term->whereExists($matching);
+
+        $allRowsOperators = array_intersect($attribute->operators, [
+            'not_equals', 'not_prefix', 'at_most', 'at_least', 'empty', 'less_than', 'at_or_below', 'greater_than', 'at_or_above',
+        ]);
+
+        if ($allRowsOperators !== []) {
+            // CASE counts SQL unknown as a failed comparison and keeps the
+            // predicate within the fixed SQLite parser stack under host queries.
+            $comparison = $related->newQuery();
+            $this->comparison($comparison, $attribute, $column);
+            $predicate = Str::after($comparison->getGrammar()->compileWheres($comparison), 'where ');
+            $term->whereNotExists($related->whereIn('access_term.operator', $allRowsOperators)
+                ->whereRaw(new RegisteredSqlExpression("case when {$predicate} then 0 else 1 end = 1"), $comparison->getBindings()));
+        }
     }
 
     private function comparison(Builder $query, ResourceAttributeData $attribute, string $column): void

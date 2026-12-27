@@ -2936,6 +2936,54 @@ it('correlates relation scopes and attributes on the same boundary and preserves
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest('fixture.correlated'), [1, 2, 3, 4]))->toBe([1]);
 });
 
+it('applies each relation operator across the registered candidate rows', function (string $operator, ?string $operand, string $matchingValue, string $otherValue, array $expected): void {
+    Schema::create('perimeter_relations', static function (Blueprint $table): void {
+        $table->integer('record_id');
+        $table->uuid('organisation_id');
+        $table->string('value')->nullable();
+    });
+    DB::table('perimeter_fixtures')->insert(['id' => 5, 'organisation_id' => PERIMETER_ORGANISATION,
+        'product_id' => PERIMETER_PRODUCT, 'area' => 'support', 'visibility' => 'internal']);
+    DB::table('perimeter_relations')->insert([
+        ['record_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 1, 'organisation_id' => PERIMETER_SIBLING, 'value' => $otherValue],
+        ['record_id' => 2, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 2, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $otherValue],
+        ['record_id' => 5, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => $matchingValue],
+        ['record_id' => 5, 'organisation_id' => PERIMETER_ORGANISATION, 'value' => null],
+    ]);
+    $relation = new ResourceRelationData('perimeter_relations', 'record_id', 'value', 'organisation_id');
+    $resource = new ResourceTypeData('fixture.related-operator', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+        'related' => new ResourceAttributeData('value', 'text', ['equals', 'prefix', 'not_equals', 'not_prefix', 'at_most', 'at_least',
+            'empty', 'less_than', 'at_or_below', 'greater_than', 'at_or_above'],
+            order: ['basic', 'standard', 'extended'], relation: $relation),
+    ]);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource]));
+    $payload = ['version' => 1, 'operator' => $operator];
+
+    if ($operand !== null) {
+        $operandKey = in_array($operator, ['at_most', 'at_least'], true) ? 'level' : 'value';
+        $payload[$operandKey] = $operand;
+    }
+
+    createPerimeterGrant(['related' => $payload], type: 'fixture.related-operator');
+
+    expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest('fixture.related-operator'), [1, 2, 3, 5]))->toEqualCanonicalizing($expected);
+})->with([
+    'equality needs a matching row' => ['equals', 'docs', 'docs', 'notes', [1, 2, 5]],
+    'prefix needs a matching row' => ['prefix', 'docs', 'docs/guide', 'notes', [1, 2, 5]],
+    'inequality checks every row' => ['not_equals', 'docs', 'notes', 'docs', [1, 5]],
+    'negative prefix checks every row' => ['not_prefix', 'docs', 'notes', 'docs/guide', [1, 5]],
+    'upper bound checks every row' => ['at_most', 'standard', 'basic', 'extended', [1]],
+    'lower bound checks every row' => ['at_least', 'standard', 'extended', 'basic', [1]],
+    'empty checks every row' => ['empty', null, '', 'populated', [1, 5]],
+    'strict upper comparison checks every row' => ['less_than', 'm', 'a', 'm', [1]],
+    'inclusive upper comparison checks every row' => ['at_or_below', 'm', 'm', 'z', [1]],
+    'strict lower comparison checks every row' => ['greater_than', 'm', 'z', 'm', [1]],
+    'inclusive lower comparison checks every row' => ['at_or_above', 'm', 'm', 'a', [1]],
+]);
+
 it('matches only registered direct and relation resource scopes at the candidate boundary', function (): void {
     DB::table('perimeter_fixtures')->where('id', 2)->update(['product_id' => PERIMETER_SIBLING]);
     $writer = app(WriteResourceGrantAction::class);
@@ -3322,13 +3370,21 @@ it('exports and erases owned grants and their indexed terms through the existing
     $export = app(AccessExporter::class)->export('1', $userPublicId, organisationId: PERIMETER_ORGANISATION);
     expect($export['resource_grants']['rows'])->toHaveCount(2)
         ->and(array_column($export['resource_grants']['rows'], 'public_id'))->toContain($identity);
+    config()->set('access.resource_grants.enabled', true);
+    $principalEpoch = perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON);
+    $ceilingEpoch = perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_CEILING);
     $eraser = app(AccessEraser::class);
     $dryRun = $eraser->erase('1', $userPublicId, AccessEraser::DELETE, organisationId: PERIMETER_ORGANISATION, dryRun: true);
     expect($dryRun->stores['resource_grants']['deleted'])->toBe(2)
-        ->and(DB::table('resource_grants')->count())->toBe(2);
+        ->and(DB::table('resource_grants')->count())->toBe(2)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe($principalEpoch)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_CEILING))->toBe($ceilingEpoch);
     $live = $eraser->erase('1', $userPublicId, AccessEraser::DELETE, organisationId: PERIMETER_ORGANISATION);
     expect($live->stores['resource_grants']['deleted'])->toBe(2)
         ->and(DB::table('resource_grant_terms')->count())->toBe(0)
+        // Each grant deletion and each principal erasure advances its subject epoch.
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe($principalEpoch + 2)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_CEILING))->toBe($ceilingEpoch + 2)
         ->and(DB::table('perimeter_audit_fixtures')->where('operation', 'erase')->count())->toBe(2);
 });
 
@@ -3776,6 +3832,24 @@ it('keeps an attribute-bearing perimeter within the SQLite 3.45 parser stack und
     // A single-operator attribute still checks the stored operand type.
     DB::table('resource_grant_terms')->where('constraint_name', 'fixture.area')->update(['operand_type' => 'uuid']);
     expect(app(PerimeterEvaluatorService::class)->allowsMany(perimeterRequest(), [1, 2, 3]))->toBe([2]);
+});
+
+it('keeps a relation-attribute perimeter within the SQLite 3.45 parser stack under four host subqueries', function (): void {
+    Schema::create('perimeter_relations', static function (Blueprint $table): void {
+        $table->integer('record_id');
+        $table->uuid('organisation_id');
+        $table->string('visibility');
+    });
+    DB::table('perimeter_relations')->insert(['record_id' => 1, 'organisation_id' => PERIMETER_ORGANISATION, 'visibility' => 'standard']);
+    $relation = new ResourceRelationData('perimeter_relations', 'record_id', 'visibility', 'organisation_id');
+    $resource = new ResourceTypeData('fixture.related-visibility', 'perimeter_fixtures', 'id', 'organisation_id', ['read'], attributes: [
+        'visibility' => new ResourceAttributeData('visibility', 'text', ['at_most'], order: ['basic', 'standard'], relation: $relation),
+    ]);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([$resource]));
+    createPerimeterGrant(['visibility' => ['version' => 1, 'operator' => 'at_most', 'level' => 'standard']], type: 'fixture.related-visibility');
+
+    expect(perimeterInHostSubqueries(perimeterRequest('fixture.related-visibility'), 4)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all())
+        ->toBe([1]);
 });
 
 it('adds one member without rechecking every existing member of a large group', function (): void {

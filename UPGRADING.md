@@ -8,6 +8,46 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.9 to 1.0.0-rc.10
+
+1. Set `permission.teams` to a boolean in `config/permission.php` before
+   updating. For an environment setting, use `true` or `false`. Clear any
+   cached configuration with `php artisan config:clear`.
+2. Update the package and run the deployment check. This update uses the
+   existing schema.
+
+   ```bash
+   composer require qiick/laravel-access:1.0.0-rc.10
+   php artisan access:check
+   ```
+
+3. If `access:check` warns about `ActiveUsersContract`, bind it to the product's
+   active account query. The warning leaves the exit code unchanged.
+4. Bind the four authorization, role catalogue and two-factor fakes from
+   `Qiick\Access\Testing` in test code only. A Laravel application throws
+   `LogicException` when it builds them outside a unit-test run.
+5. If you use step-up, call `StepUpService::resetAuthenticator()` after full
+   sign-in with the same factor or after verified recovery. For a passkey,
+   pass its credential ID. See [the step-up guide](docs/step-up.md#failure-limit-of-an-authenticator)
+   for resetting the counter and rebinding an authenticator.
+6. Rebuild the configuration cache and restart long-lived workers.
+
+These behaviours changed too:
+
+- **Step-up.** The verify endpoint returns `429` above 60 submissions per
+  account per minute. Requests without a live attempt avoid locking the
+  account state. After a rate limit is reached, later requests avoid cache
+  writes until it resets.
+- **Resource grants.** Relation-backed ordinal constraints require at least
+  one related row and apply the bound to every related value in the resource's
+  boundary. Review registrations that use relation-backed bounds and check
+  deeply nested host queries on older SQLite versions.
+- **Erasure.** The eraser uses stored account and ownership links. A repeat run
+  may report fewer retained principal IDs after their account links have been
+  cleared.
+- **Documentation.** The README now links to the configuration options,
+  supported releases, security policy and upgrade guide.
+
 ## From 1.0.0-rc.8 to 1.0.0-rc.9
 
 ```bash

@@ -330,7 +330,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectoryContract
     {
         $roots = [];
 
-        foreach ($this->subjectPrincipals($userId, [], $organisationId)->useWritePdo()->pluck('id') as $principalId) {
+        foreach ($this->subjectPrincipals($userId, $organisationId)->useWritePdo()->pluck('id') as $principalId) {
             if (is_string($principalId)) {
                 $roots[] = $principalId;
             }
@@ -347,12 +347,11 @@ final class EloquentPrincipalDirectory implements PrincipalDirectoryContract
      *
      * @internal
      *
-     * @param  list<string>  $publicIds
      * @return array{anonymised: int, tombstones: int}
      */
-    public function erasePrincipals(int|string $userId, array $publicIds, ?string $organisationId, bool $isDryRun): array
+    public function erasePrincipals(int|string $userId, ?string $organisationId, bool $isDryRun): array
     {
-        $principals = $this->subjectPrincipals($userId, $publicIds, $organisationId)->lockForUpdate()->get();
+        $principals = $this->subjectPrincipals($userId, $organisationId)->lockForUpdate()->get();
         $principalIds = $principals->modelKeys();
         $ownedIdsByPrincipal = [];
         $anonymised = 0;
@@ -408,7 +407,7 @@ final class EloquentPrincipalDirectory implements PrincipalDirectoryContract
      */
     public function exportPrincipals(int|string $userId, ?string $organisationId): array
     {
-        $principals = $this->subjectPrincipals($userId, [], $organisationId)->get();
+        $principals = $this->subjectPrincipals($userId, $organisationId)->get();
         $principalIds = $principals->modelKeys();
         $ownedIds = array_merge([], ...array_map(fn (string $principalId): array => $this->ownedIds($principalId, $organisationId), $principalIds));
         $rows = [];
@@ -452,16 +451,15 @@ final class EloquentPrincipalDirectory implements PrincipalDirectoryContract
     }
 
     /**
-     * The subject's own principals: linked to the user or named by public id.
+     * The stored user link identifies the subject within the requested boundary.
      *
-     * @param  list<string>  $publicIds
      * @return Builder<Principal>
      */
-    private function subjectPrincipals(int|string $userId, array $publicIds, ?string $organisationId): Builder
+    private function subjectPrincipals(int|string $userId, ?string $organisationId): Builder
     {
         return $this->query()
             ->when($organisationId !== null, fn (Builder $query) => $query->where('organisation_id', $organisationId))
-            ->where(fn (Builder $query) => $query->where('user_id', $userId)->orWhereIn('id', $publicIds))
+            ->where('user_id', $userId)
             ->orderBy('id');
     }
 

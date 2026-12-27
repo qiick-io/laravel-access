@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Container\Container;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -11,6 +12,7 @@ use Qiick\Access\Contracts\TwoFactorPolicyContract;
 use Qiick\Access\Contracts\TwoFactorResponderContract;
 use Qiick\Access\Testing\FakeAuthorizationResponderService;
 use Qiick\Access\Testing\FakeRoleCatalogService;
+use Qiick\Access\Testing\FakeTwoFactorPolicy;
 use Qiick\Access\Testing\FakeTwoFactorResponderService;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 
@@ -48,4 +50,29 @@ it('refuses HTTP requests without a matching fake', function (): void {
 
 it('refuses processes without a matching fake', function (): void {
     expect(fn () => Process::run(['/nonexistent/laravel-access-test']))->toThrow(RuntimeException::class, 'without a matching fake');
+});
+
+it('refuses to build a fake in an application outside a unit-test run', function (string $fake): void {
+    $this->app['env'] = 'production';
+
+    expect(fn () => new $fake)->toThrow(LogicException::class, $fake.' is test-only');
+
+    $this->app['env'] = 'testing';
+    expect(new $fake)->toBeInstanceOf($fake);
+})->with([
+    FakeTwoFactorPolicy::class,
+    FakeRoleCatalogService::class,
+    FakeTwoFactorResponderService::class,
+    FakeAuthorizationResponderService::class,
+]);
+
+it('builds a fake in a plain unit test without a Laravel application', function (): void {
+    $application = Container::getInstance();
+    Container::setInstance(new Container);
+
+    try {
+        expect(new FakeTwoFactorPolicy)->toBeInstanceOf(FakeTwoFactorPolicy::class);
+    } finally {
+        Container::setInstance($application);
+    }
 });

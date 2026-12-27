@@ -195,8 +195,9 @@ Instance-level grants stay in effect during organisation offboarding.
 Before erasing the last active super-admin, assign the role to another active
 user. Full erasure of a holder uses `ActiveUsersContract` on the users
 connection and rolls back if that erasure would leave the instance without
-an active super-admin. Pass `$publicIds` from the subject's verified erasure
-snapshot. The eraser trusts those IDs when resuming an interrupted operation.
+an active super-admin. Pass `$publicIds` from the subject's erasure snapshot
+for compatibility with the fleet erasure interface. Access identifies the
+subject's principals and their owned accounts through stored links.
 
 Both modes scrub subject principals, unlink their creator and ownership
 references, deactivate owned accounts, remove membership and grant rows,
