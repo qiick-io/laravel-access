@@ -3370,13 +3370,21 @@ it('exports and erases owned grants and their indexed terms through the existing
     $export = app(AccessExporter::class)->export('1', $userPublicId, organisationId: PERIMETER_ORGANISATION);
     expect($export['resource_grants']['rows'])->toHaveCount(2)
         ->and(array_column($export['resource_grants']['rows'], 'public_id'))->toContain($identity);
+    config()->set('access.resource_grants.enabled', true);
+    $principalEpoch = perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON);
+    $ceilingEpoch = perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_CEILING);
     $eraser = app(AccessEraser::class);
     $dryRun = $eraser->erase('1', $userPublicId, AccessEraser::DELETE, organisationId: PERIMETER_ORGANISATION, dryRun: true);
     expect($dryRun->stores['resource_grants']['deleted'])->toBe(2)
-        ->and(DB::table('resource_grants')->count())->toBe(2);
+        ->and(DB::table('resource_grants')->count())->toBe(2)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe($principalEpoch)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_CEILING))->toBe($ceilingEpoch);
     $live = $eraser->erase('1', $userPublicId, AccessEraser::DELETE, organisationId: PERIMETER_ORGANISATION);
     expect($live->stores['resource_grants']['deleted'])->toBe(2)
         ->and(DB::table('resource_grant_terms')->count())->toBe(0)
+        // Each grant deletion and each principal erasure advances its subject epoch.
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe($principalEpoch + 2)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_CEILING))->toBe($ceilingEpoch + 2)
         ->and(DB::table('perimeter_audit_fixtures')->where('operation', 'erase')->count())->toBe(2);
 });
 
