@@ -44,6 +44,12 @@ use Spatie\Permission\PermissionRegistrar;
  */
 final class AccessSchema
 {
+    /** Resolve the configured users table when declaring a foreign key in a product migration. */
+    public static function usersTable(): string
+    {
+        return MigrationSettings::usersTable();
+    }
+
     /**
      * @param  Connection|null  $connection  default: the default connection
      */
