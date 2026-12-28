@@ -64,6 +64,7 @@ DECLARATION_ONLY_FILES=(
   src/Contracts/TwoFactorResponderContract.php
   src/Contracts/StepUpProductContract.php
   src/Contracts/StepUpFactorRecoveryContract.php
+  src/Events/InstanceSuperAdminBootstrappedEvent.php
   src/Events/PrincipalCreatedEvent.php
   src/Events/PrincipalDeactivatedEvent.php
   src/Events/ResourceGrantCreatedEvent.php

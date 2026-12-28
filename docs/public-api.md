@@ -98,6 +98,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 
 ### `Qiick\Access\Events`
 
+- `InstanceSuperAdminBootstrappedEvent` (class)
 - `PrincipalCreatedEvent` (class)
 - `PrincipalDeactivatedEvent` (class)
 - `ResourceGrantCreatedEvent` (class)
@@ -107,6 +108,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 
 ### `Qiick\Access\Groups`
 
+- `BootstrapInstanceSuperAdminAction` (class)
 - `UserGroup` (class)
 - `UserGroupPolicy` (class)
 - `WriteResourceGroupAction` (class)
@@ -201,6 +203,21 @@ explicitly. Constructing one in a Laravel application outside a unit-test run
 
 These rules are part of the contract, not implementation details; each has a
 test named in [security-checklist.md](security-checklist.md).
+
+### First instance super-admin
+
+`Groups\BootstrapInstanceSuperAdminAction::execute($user)` grants the first
+instance super-admin through a dedicated `Instance Super Admins` group. Call it
+inside a verified one-time setup claim or an operator-controlled initial
+installer, before signing in the new administrator. Pass a persisted active user
+from the installation account directory. Seed the reserved global role for the
+user's guard first. The product owns setup proof and closes setup on success.
+
+The action takes the shared authority lock, requires unattended authority and
+enforces role exclusivity. Existing assignments, including inactive, mixed and
+scheduled holders, refuse bootstrap. The successful transaction permanently
+consumes the bootstrap for that installation. Use the normal authorization and
+step-up flow for subsequent role and group management.
 
 ### Resource grants
 
@@ -454,6 +471,7 @@ checks isolation before the transaction begins. Call
 transaction, before domain locks or snapshot reads. For a check which only
 needs to serialize with writes, pass `shouldAdvance: false`. Retry the whole
 transaction on SQLSTATE `40001`. Acquiring the lock requires an open transaction.
+
 Use
 `GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
 `PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
@@ -669,6 +687,7 @@ themselves (see [adoption.md](adoption.md)).
 
 | Type | When |
 | --- | --- |
+| `Events\InstanceSuperAdminBootstrappedEvent` | After the outer transaction commits a first-admin bootstrap. `groupPublicId` identifies the instance group and `userPublicId` gives the user's stored UUID when available. |
 | `Events\PrincipalCreatedEvent` | After commit when `forMember`, `createService` or `instance` creates a new principal. `principal` is a `PrincipalData` snapshot. |
 | `Events\PrincipalDeactivatedEvent` | After commit, once per `deactivate()` or `markErased()` call. `principal` is a `PrincipalData` snapshot. `reason` reports the stored deactivation reason. `markErased()` records `Erased` while retaining the user link and original cutoff. `ownedIds` lists the public IDs of directly and transitively owned principals so listeners can revoke their keys. |
 | `Events\SuperAdminBypassWithheldEvent` | When a mixed super-admin holder's bypass is first withheld in the current scope. `userPublicId` is the UUID from the user's stored `public_id`, or null when the user has no such UUID. |
