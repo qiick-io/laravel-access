@@ -28,8 +28,8 @@ Part of the qiick fleet.
 
 ## Status
 
-The `1.0.0-rc.1` tag froze the [public API](./docs/public-api.md) and the
-published package migrations. This package is a 1.0 release candidate.
+This package is a 1.0 release candidate. The `1.0.0-rc.1` tag froze the
+published package migrations and established the [public API](./docs/public-api.md).
 See [CHANGELOG.md](./CHANGELOG.md) and [UPGRADING.md](./UPGRADING.md)
 before updating.
 
@@ -134,6 +134,8 @@ Products can opt in to fresh identity confirmation for protected browser pages
 and sensitive actions. The product supplies its action policy, authenticator
 and audit integrations. Use the [step-up integration guide](docs/step-up.md)
 to wire those bindings and configure assurance for linked identity providers.
+Products that let users replace a lost factor can opt in through
+[`StepUpFactorRecoveryContract`](docs/public-api.md#step-up-confirmation).
 
 Actions using `StrongOrPasswordOnly`, including local password changes, email
 changes and account deletion, require strong confirmation when the user signs

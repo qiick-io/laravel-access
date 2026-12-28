@@ -27,6 +27,7 @@ that enable Spatie teams. This page is the name and duty list for adopters.
 | `ResourceGrantGovernanceContract` | Resource grants. `authorize`, `assertDelegable` and `record`: the product's management policy and its audit, under the write lock. See [governance callbacks](public-api.md#governance-callbacks) |
 | `ResourceRoleDelegationContract` | Resource grants. `assertRoleChange`, `assertGroupChange` and `assertPrincipalActivation`: whether the acting user may hand out that authority |
 | `ResourceConstraintCompilerContract` | Resource grants, optional per attribute. `constrain` builds the SQL comparison of an `equals` constraint. See [constraint terms](public-api.md#constraint-terms-and-provenance) |
+| `StepUpFactorRecoveryContract` | Optional extension implemented by the product's step-up adapter. `factorRecovery()` supplies the policy for replacing a lost factor and any trusted recovery sign-in receipt. See [step-up confirmation](public-api.md#step-up-confirmation) |
 | `StepUpProductContract` | Step-up. The product's action policy, its authenticators (password, TOTP, passkey, recovery code, identity provider) and its audit. See [step-up.md](step-up.md) |
 
 Required product bindings (boot fails otherwise): `ActorResolverContract`,
