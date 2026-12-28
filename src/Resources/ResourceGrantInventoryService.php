@@ -30,7 +30,11 @@ final readonly class ResourceGrantInventoryService
 {
     public const string INSTANCE_BOUNDARY = 'instance';
 
-    /** @param (Closure(): array{ResourceRegistryService, PerimeterSubjectsService})|null $perimeter Resolve the perimeter only for live actor reads. */
+    /**
+     * @internal Resolve the service from the container.
+     *
+     * @param  (Closure(): array{ResourceRegistryService, PerimeterSubjectsService})|null  $perimeter  Resolve the perimeter only for live actor reads.
+     */
     public function __construct(private DatabaseManager $database, private ?Closure $perimeter = null) {}
 
     /** Look up a retained grant by its public UUID in one exact boundary. */
