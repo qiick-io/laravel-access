@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.11] - 2026-12-28
+
+### Added
+
+- **Product integrations.** Public APIs for the shared authority lock, atomic group membership and role sync, the configured users table and principal-aware deletion protection, grant integrity and effective actor inventory, and step-up factor recovery and session revocation (#226).
+
+### Upgrade notes
+
+- The package uses the existing schema, configuration and routes. See [UPGRADING](UPGRADING.md#from-100-rc10-to-100-rc11) for the deployment check and public entry points that replace calls to package internals.
+
 ## [1.0.0-rc.10] - 2026-12-27
 
 ### Changed
@@ -865,7 +875,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.10...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.11...HEAD
+[1.0.0-rc.11]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.7...v1.0.0-rc.8

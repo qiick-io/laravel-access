@@ -8,6 +8,37 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.10 to 1.0.0-rc.11
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.11
+php artisan access:check
+```
+
+This update uses the existing schema, configuration and package routes.
+Products that use package internals can move those integrations to the public API.
+
+- **Authority writes.** Use `AccessAuthorityLockService::assertCommittedIsolation()`
+  before the transaction and `AccessAuthorityLockService::acquire()` as its
+  first operation. Retry the entire transaction on SQLSTATE `40001`.
+- **Group assignments.** Use `WriteResourceGroupAction::syncMembershipAndRoles()`
+  when replacing memberships and roles together. It preserves the windows of
+  retained memberships. Use `UserGroup::members()` for team-aware membership reads.
+- **Product-owned migrations.** Use `AccessSchema::usersTable()` for foreign
+  keys from new migrations. If the product owns the principals migration,
+  call `UserDeletionProtectionService::register()` from its provider's `boot()`.
+- **Resource grants.** Resolve `ResourceGrantInventoryService` from the
+  container and use `forEffectiveActor()` for display. Keep the perimeter
+  evaluator for authorization. Products reconciling stored constraints can
+  use `ResourceGrantIntegrityService::matchesStoredTerms()`.
+- **Step-up.** When revoking database-backed browser sessions, call
+  `StepUpService::lockAccountState()` in the same default-connection transaction
+  before locking or deleting session rows. To opt in to factor replacement,
+  implement `StepUpFactorRecoveryContract` on the existing step-up adapter and
+  use `confirmFactorRecovery()` and `consumeFactorRecovery()`.
+
+See the [public API](docs/public-api.md) for signatures and integration requirements.
+
 ## From 1.0.0-rc.9 to 1.0.0-rc.10
 
 1. Set `permission.teams` to a boolean in `config/permission.php` before
