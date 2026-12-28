@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Qiick\Access\Data\ResourceAttributeData;
 use Qiick\Access\Data\ResourceTypeData;
+use Qiick\Access\Resources\ResourceGrantIntegrityService;
 use Qiick\Access\Resources\ResourceGrantTermsService;
 
 /** Provides one registry vocabulary for the grant envelope and its indexed operands. */
@@ -19,6 +20,23 @@ function typedGrantResource(): ResourceTypeData
         'published' => new ResourceAttributeData('published_at', 'datetime', ['equals']),
     ]);
 }
+
+it('verifies persisted grant terms against the encoded constraint', function (): void {
+    $resource = typedGrantResource();
+    $constraints = ['is_listed' => ['version' => 1, 'operator' => 'equals', 'value' => false]];
+    $encoded = app(ResourceGrantTermsService::class)->encode($resource, $constraints);
+    $digest = ResourceGrantTermsService::digest($encoded['canonical']);
+    $row = (object) [...$encoded['terms'][0], 'grant_id' => 42, 'value_boolean' => '0'];
+    $integrity = app(ResourceGrantIntegrityService::class);
+
+    expect($integrity->matchesStoredTerms($resource, $constraints, $digest, 1, [$row]))->toBeTrue()
+        ->and($integrity->matchesStoredTerms($resource, $constraints, $digest, 2, [$row]))->toBeFalse()
+        ->and($integrity->matchesStoredTerms($resource, $constraints, 'wrong-digest', 1, [$row]))->toBeFalse()
+        ->and($integrity->matchesStoredTerms(null, $constraints, $digest, 1, [$row]))->toBeFalse();
+
+    $row->value_boolean = '1';
+    expect($integrity->matchesStoredTerms($resource, $constraints, $digest, 1, [$row]))->toBeFalse();
+});
 
 it('encodes branch, term and operand coordinates without turning an empty allowlist into any', function (): void {
     $encode = new ResourceGrantTermsService;

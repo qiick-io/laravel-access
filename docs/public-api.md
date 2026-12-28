@@ -23,6 +23,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 
 ### `Qiick\Access`
 
+- `AccessAuthorityLockService` (class)
 - `EffectivePermissionResolver` (class)
 - `ExclusiveSuperAdmin` (class)
 - `ExclusiveSuperAdminException` (class)
@@ -46,6 +47,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `ResourceGrantGovernanceContract` (interface)
 - `ResourceRoleDelegationContract` (interface)
 - `RoleCatalogContract` (interface)
+- `StepUpFactorRecoveryContract` (interface)
 - `StepUpProductContract` (interface)
 - `TeamContextContract` (interface)
 - `TwoFactorPolicyContract` (interface)
@@ -68,6 +70,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `ResourceTypeData` (class)
 - `StepUpActionData` (class)
 - `StepUpConfirmationData` (class)
+- `StepUpFactorRecoveryData` (class)
 - `StepUpFactorsData` (class)
 - `StepUpIdentityData` (class)
 - `StepUpResponseData` (class)
@@ -141,6 +144,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `EloquentPrincipalDirectory` (class)
 - `Principal` (class)
 - `PrincipalCeiling` (class)
+- `UserDeletionProtectionService` (class)
 - `UserHasPrincipalsException` (class)
 
 ### `Qiick\Access\Resources`
@@ -153,6 +157,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `PerimeterEvaluatorService` (class)
 - `PerimeterMissingException` (class)
 - `ResourceGrantContainmentService` (class)
+- `ResourceGrantIntegrityService` (class)
 - `ResourceGrantInventoryService` (class)
 - `ResourceMaintenanceService` (class)
 - `ResourceRegistryService` (class)
@@ -320,6 +325,21 @@ transaction on the default grants connection. Read-only previews can use
 `inspect()` directly. Repeat the inspection and all product reads that the
 confirmation depends on under `withinTransaction()` before moving the key.
 
+`ResourceGrantInventoryService::forEffectiveActor($actor, $resourceType, $at)`
+lists live actor-side allow grants in the actor's exact boundary, in issuance
+order. It checks active principal and owner links, the grant and membership
+windows, the selected guard and source provenance. Subject IDs in the returned
+`ResourceGrantInventoryData` records are public UUIDs or audience names.
+Use these rows for display. Authorization still uses the perimeter evaluator
+to apply the record, action, owner and credential constraints.
+
+Products with their own ceiling reconciliation can call
+`ResourceGrantIntegrityService::matchesStoredTerms($resource, $constraints, $storedDigest, $storedTermCount, $storedTerms)`
+to verify the decoded constraint against the digest, count and ordered term
+rows from the same grant. Read the rows in branch, requirement and position
+order. Query-builder row objects and their associative array equivalents are
+accepted. Use the same transaction and authority lock as the credential write.
+
 #### Governance callbacks
 
 `authorize()` runs inside the management transaction before its write. Its
@@ -425,6 +445,13 @@ are checked for affected readers across tenant boundaries. A
 relevant change raises SQLSTATE `40001`. Retry the whole transaction to
 see the new policy. An unrelated subject or tenant leaves that snapshot
 valid. Protected writes serialize on the instance-wide Access write mutex.
+For product credential, role and authority transactions,
+`AccessAuthorityLockService::assertCommittedIsolation($connection)`
+checks isolation before the transaction begins. Call
+`AccessAuthorityLockService::acquire($connection)` first inside the
+transaction, before domain locks or snapshot reads. For a check which only
+needs to serialize with writes, pass `shouldAdvance: false`. Retry the whole
+transaction on SQLSTATE `40001`.
 Use
 `GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
 `PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
@@ -434,7 +461,7 @@ subquery projections. A protected model builder refuses raw `getQuery()`.
 Its `toBase()` query supports reads and refuses mutations.
 Registered write adapters check the existing relation and pass a single
 typed SQL candidate to `allowsProspective()` in the same write transaction.
-Use role-write guards on subject models and `SyncResourceRolesAction` for
+Use role-write guards on subject models and `SyncResourceRolesAction::execute()` for
 Spatie pivots. Product tests register production entry points and independent
 expected observations through `PerimeterConformanceService`. Scan product
 queries including legacy ACL tables retained for rollback.
@@ -733,8 +760,22 @@ Extend `Groups\UserGroup` for product relationships and register a subclass
 of `Groups\UserGroupPolicy` for the product model. See the
 [shared group and principal contract](resource-grants.md#shared-group-and-principal-contract)
 for policy mapping, the organisation scope, and name validation.
-When resource grants are enabled, write group lifecycle, memberships and
-role assignments through `Groups\WriteResourceGroupAction`. The group
+Product migrations can use `AccessSchema::usersTable()` for foreign keys to
+the configured users table. Products owning the principals migration call
+`UserDeletionProtectionService::register()` in their provider's boot method.
+Registration is idempotent and keeps Eloquent's principal-aware deletion guard.
+
+Use `UserGroup::members()` for the team-aware group membership relation and
+its pivot metadata. A product still using a legacy group relation can retain
+its legacy branch while using `members()` for the package-backed branch.
+
+When resource grants are enabled, use `WriteResourceGroupAction::addMember()`,
+`removeMember()`, `syncRoles()`, `restore()`, `delete()` and `forceDelete()`
+for their corresponding group operations. Use
+`WriteResourceGroupAction::syncMembershipAndRoles($group, $memberKeys, $roleKeys)`
+to replace both sets atomically with the normal group authorization, audit and
+invalidation. Pass lists of persisted model keys. Existing memberships retain
+their windows. The group
 builder guards lifecycle and boundary columns in updates, upserts and
 counter operations. Membership and role relationships
 guard their pivot mutators and direct pivot model saves and deletes.
@@ -768,6 +809,30 @@ surface is `StepUpProductContract`, `StepUpService`,
 `StepUpConfirmationData`, `StepUpResponseData`, `StepUpMethodEnum` and
 `StepUpRequirementEnum`. `StepUpService::begin()` and `verify()` return a
 `StepUpResponseData`: read its `status` and `body`.
+
+When revoking database-backed browser sessions, call
+`StepUpService::lockAccountState($userId)` in the same default-connection
+transaction, before locking or deleting session rows. Use
+`StepUpService::invalidateSession()` to terminate each confirmation state.
+Use the public browser flows and `resetAuthenticator()` or `invalidateSession()`
+to exercise step-up behavior in product tests.
+
+For factor replacement, the configured step-up adapter can implement
+`StepUpFactorRecoveryContract`. Its `factorRecovery()` returns null for actions
+that cannot use recovery, or `StepUpFactorRecoveryData` with the current
+factor policy, optional replacement purpose, preflight flag, and any trusted
+sign-in recovery receipt. The product owns the action and all eligibility rules.
+
+`StepUpService::confirmFactorRecovery($request, $context, $code)` returns a
+`StepUpResponseData` with status 200 and `proof`, `method` and `expires_at`,
+or 403 for denied requests, 422 for rejected codes and 429 when throttled.
+Send the proof in `X-Step-Up-Proof`.
+`StepUpService::consumeFactorRecovery($request, $action, $mutation)` returns
+the mutation response, a 204 for an authorized preflight, or null when recovery
+does not apply. Both methods resolve the live browser account. Proof use and
+the mutation share the account lock and transaction. A thrown mutation
+failure rolls back proof consumption. The product still applies its route
+authorization and any regular step-up fallback.
 
 ## Deprecation policy
 

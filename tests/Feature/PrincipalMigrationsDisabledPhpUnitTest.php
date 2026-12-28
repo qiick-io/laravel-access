@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Tests\Feature;
 
+use Illuminate\Support\Facades\Event;
+use Qiick\Access\Principals\UserDeletionProtectionService;
 use Qiick\Access\Tests\Support\PackageTestCase;
 
 /**
@@ -23,5 +25,16 @@ final class PrincipalMigrationsDisabledPhpUnitTest extends PackageTestCase
 
         $this->assertNotContains(realpath(dirname(__DIR__, 2).'/database/migrations/principals'), $loaded);
         $this->assertContains(realpath(dirname(__DIR__, 2).'/database/migrations/groups'), $loaded);
+    }
+
+    public function test_it_registers_user_deletion_protection_once_for_product_owned_migrations(): void
+    {
+        $event = 'eloquent.deleting: '.config()->string('auth.providers.users.model');
+        $before = count(Event::getListeners($event));
+
+        UserDeletionProtectionService::register();
+        UserDeletionProtectionService::register();
+
+        $this->assertCount($before + 1, Event::getListeners($event));
     }
 }

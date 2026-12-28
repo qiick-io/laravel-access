@@ -574,6 +574,46 @@ it('checks group authority again for enrollment, role sync and restoration', fun
     expect(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(2);
 });
 
+it('syncs group membership and roles together with authorization, audit and invalidation', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert(['id' => 2, 'name' => 'New group member', 'public_id' => PERIMETER_SIBLING]);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    $replacementRole = perimeterFixtureRole('reviewer');
+    $governance = app(ResourceGrantGovernanceContract::class);
+    $governance->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->with(Mockery::type(UserGroup::class), 'group-role-sync', null, [$role], null, null)->once();
+    $delegation->shouldReceive('assertGroupChange')->with(Mockery::type(UserGroup::class), 'group-role-sync', null, [$replacementRole], null, null)->twice();
+    $delegation->shouldReceive('assertGroupChange')->withArgs(
+        static fn (UserGroup $stored, string $operation, SpatieUser $member): bool => $stored->is($group) && $operation === 'group-membership' && $member->getKey() === 1,
+    )->once();
+    $delegation->shouldReceive('assertGroupChange')->withArgs(
+        static fn (UserGroup $stored, string $operation, SpatieUser $member): bool => $stored->is($group) && $operation === 'group-membership' && $member->getKey() === 2,
+    )->twice();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+
+    $action->syncMembershipAndRoles($group, [1], [$role]);
+    expect($group->members()->sole()->getKey())->toBe(1)
+        ->and($group->roles()->sole()->getKey())->toBe($role)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(1);
+
+    $governance->shouldRefuse = true;
+    expect(fn () => $action->syncMembershipAndRoles($group, [2], [$replacementRole]))
+        ->toThrow(RuntimeException::class, 'fixture mirror is unavailable')
+        ->and($group->members()->sole()->getKey())->toBe(1)
+        ->and($group->roles()->sole()->getKey())->toBe($role);
+
+    $governance->shouldRefuse = false;
+    $action->syncMembershipAndRoles($group, [2], [$replacementRole]);
+    expect($group->members()->sole()->getKey())->toBe(2)
+        ->and($group->roles()->sole()->getKey())->toBe($replacementRole)
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(2)
+        ->and($governance->authorizations)->toContain('group-role-sync', 'group-membership', 'group-member-removal');
+});
+
 it('keeps group grant retirement and audited deletion atomic', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
     $group = perimeterUserGroup();
@@ -2087,6 +2127,33 @@ it('atomically replaces a newer source revision while preserving prior identity 
     Event::assertDispatched(ResourceGrantCreatedEvent::class, static fn (ResourceGrantCreatedEvent $event): bool => $event->publicId === $secondId && $event->organisationId === PERIMETER_ORGANISATION && $event->resourceType === 'fixture.item' && $event->action === 'read');
     Event::assertDispatchedOnce(ResourceGrantRevokedEvent::class);
     Event::assertDispatched(ResourceGrantRevokedEvent::class, static fn (ResourceGrantRevokedEvent $event): bool => $event->publicId === $firstId && $event->reason === 'revision-change' && $event->organisationId === PERIMETER_ORGANISATION && $event->resourceType === 'fixture.item' && $event->action === 'read');
+});
+
+it('inventories only live actor grants and resolves subject public keys inside Access', function (): void {
+    $this->freezeTime();
+    $writer = app(WriteResourceGrantAction::class);
+    $actor = new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web');
+    $group = perimeterUserGroup();
+    $group->members()->attach(1);
+    $direct = $writer->create(proposedPerimeterGrant(), isProvisioning: true);
+    $groupGrant = $writer->create(proposedPerimeterGrant([
+        'subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id,
+    ]), isProvisioning: true);
+    $writer->create(proposedPerimeterGrant(['startsAt' => now()->addMinute()->toDateTimeImmutable()]), isProvisioning: true);
+    $invalidSource = $writer->create(proposedPerimeterGrant([
+        'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 0, 'sourceRevision' => 1,
+    ]), isProvisioning: true);
+    DB::table('resource_grants')->where('public_id', $invalidSource)->update(['source' => 'unregistered']);
+    $inventory = app(ResourceGrantInventoryService::class);
+    $instant = now()->toDateTimeImmutable();
+    $records = $inventory->forEffectiveActor($actor, 'fixture.item', $instant);
+
+    expect($records->pluck('publicId')->all())->toBe([$direct, $groupGrant])
+        ->and($records->pluck('grant.subject')->all())->toBe([PERIMETER_PERSON, $group->public_id])
+        ->and($inventory->forEffectiveActor(new PerimeterActorData(PERIMETER_PERSON, PERIMETER_SIBLING, 'web'), 'fixture.item', $instant))->toBeEmpty();
+
+    DB::table('users')->where('id', 1)->update(['is_active' => false]);
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
 });
 
 it('inventories retained revisions and preserves source high-water marks after pruning', function (): void {

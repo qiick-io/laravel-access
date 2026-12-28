@@ -41,7 +41,7 @@ use Qiick\Access\Passwords\PasswordPolicyService;
 use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\NoPrincipalNarrowingService;
-use Qiick\Access\Principals\UserDeletionGuard;
+use Qiick\Access\Principals\UserDeletionProtectionService;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use ReflectionClass;
@@ -320,7 +320,7 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerPermissionEventClears();
 
         if ($config->get('access.migrations.principals', true) === true) {
-            Event::listen('eloquent.deleting: *', (new UserDeletionGuard)(...));
+            UserDeletionProtectionService::register();
         }
 
         $this->registerReservedRoleNameGuard();

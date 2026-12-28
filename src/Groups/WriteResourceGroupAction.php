@@ -85,6 +85,27 @@ final readonly class WriteResourceGroupAction
         }, isProvisioning: $isProvisioning);
     }
 
+    /**
+     * Replace the member and role sets in one guarded transaction. Existing
+     * memberships retain their windows and new memberships start immediately.
+     *
+     * @param  list<int|string>  $memberKeys  Persisted keys of product users.
+     * @param  list<int>  $roleKeys  Persisted keys of assignable roles.
+     */
+    public function syncMembershipAndRoles(UserGroup $group, array $memberKeys, array $roleKeys): void
+    {
+        if (! array_is_list($memberKeys) || ! array_is_list($roleKeys)
+            || ! array_all($memberKeys, static fn (mixed $key): bool => is_int($key) || is_string($key))
+            || ! array_all($roleKeys, static fn (mixed $key): bool => is_int($key))) {
+            throw new LogicException('Group assignments require lists of persisted member and role keys.');
+        }
+
+        $this->change($group, 'group-role-sync', null, $roleKeys, static function (UserGroup $storedGroup) use ($memberKeys, $roleKeys): void {
+            $storedGroup->members()->sync($memberKeys);
+            $storedGroup->roles()->sync($roleKeys);
+        }, memberKeys: $memberKeys);
+    }
+
     /** @api */
     public function restore(UserGroup $group, bool $isProvisioning = false): void
     {
@@ -118,8 +139,9 @@ final readonly class WriteResourceGroupAction
 
     /** @param list<int> $roleIds
      * @param  Closure(UserGroup): void  $apply
+     * @param  list<int|string>|null  $memberKeys
      */
-    private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false): void
+    private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false, ?array $memberKeys = null): void
     {
         $connection = $group->getConnection();
         SuperAdminMutex::assertCommittedIsolation($connection);
@@ -136,7 +158,7 @@ final readonly class WriteResourceGroupAction
             $actor = $this->containment->roleWriter($context, $isProvisioning);
         }
 
-        $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt, $isProvisioning, $isEnrolment): void {
+        $connection->transaction(function () use ($group, $operation, $newMember, $roleIds, $apply, $connection, $actor, $startsAt, $expiresAt, $isProvisioning, $isEnrolment, $memberKeys): void {
             SuperAdminMutex::acquire($connection);
             $storedGroup = $group->newQuery()->withTrashed()->whereKey($group->getKey())->lockForUpdate()->firstOrFail();
 
@@ -151,7 +173,14 @@ final readonly class WriteResourceGroupAction
             // sync, deletion or restore moves those of every member.
             $members = $newMember === null ? [] : [$newMember];
 
-            foreach ($newMember === null ? $storedGroup->members()->get() : [] as $member) {
+            $storedMembers = $newMember === null ? $storedGroup->members() : null;
+
+            if ($memberKeys !== null) {
+                // Sync sees every current pivot, including members hidden by a model scope.
+                $storedMembers?->getQuery()->withoutGlobalScopes();
+            }
+
+            foreach ($storedMembers?->get() ?? [] as $member) {
                 if (! $member instanceof Authenticatable) {
                     throw new LogicException('A resource group has an unrecognized member model.');
                 }
@@ -159,13 +188,37 @@ final readonly class WriteResourceGroupAction
                 $members[] = $member;
             }
 
-            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning): void {
+            [$enrolled, $removed] = $memberKeys === null ? [[], []] : $this->membershipChanges($storedGroup, $members, $memberKeys);
+            $members = [...$members, ...$enrolled];
+
+            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning, $enrolled, $removed): void {
                 if ($isEnrolment) {
                     if (! $isProvisioning) {
                         $this->containment->assertGroup($connection, $storedGroup, $operation, $roleIds, $grantor);
                     }
 
                     $this->delegation->assertGroupChange($storedGroup, $operation, $newMember, $roleIds, $startsAt, $expiresAt);
+                }
+
+                $membershipGrantor = $enrolled === [] ? null : $this->containment->authorize($storedGroup->organisation_id, 'group-membership', false);
+
+                if ($enrolled !== []) {
+                    $this->containment->assertGroup($connection, $storedGroup, 'group-membership', [], $membershipGrantor);
+                }
+
+                if ($removed !== []) {
+                    $this->governance->authorize($storedGroup->organisation_id, 'group-member-removal');
+                }
+
+                $membershipChanges = [];
+
+                foreach (['group-membership' => $enrolled, 'group-member-removal' => $removed] as $membershipOperation => $affectedMembers) {
+                    foreach ($affectedMembers as $member) {
+                        if ($membershipOperation === 'group-membership') {
+                            $this->delegation->assertGroupChange($storedGroup, $membershipOperation, $member, [], null, null);
+                        }
+                        $membershipChanges[] = [$membershipOperation, $member, $this->snapshot($storedGroup, $member, false)];
+                    }
                 }
 
                 $before = $this->snapshot($storedGroup, $newMember, $isProvisioning);
@@ -175,20 +228,17 @@ final readonly class WriteResourceGroupAction
                 if ($before !== $after) {
                     if ($newMember === null) {
                         ResourceEpochService::advance($connection, $storedGroup->organisation_id, 'group', $storedGroup->id);
-                    } elseif ($storedGroup->is_instance) {
-                        $memberIdentity = $newMember->getAuthIdentifier();
-
-                        if (! is_int($memberIdentity) && ! is_string($memberIdentity)) {
-                            throw new LogicException('An instance membership needs a persisted user identifier.');
-                        }
-
-                        ResourceEpochService::advance($connection, null, 'instance-member', $memberIdentity);
                     } else {
-                        ResourceEpochService::advanceForUser($connection, $storedGroup->organisation_id, $newMember);
+                        $this->advanceMembershipEpoch($storedGroup, $newMember);
                     }
                 }
 
                 $this->governance->record($connection, $operation, $before, $after);
+
+                foreach ($membershipChanges as [$membershipOperation, $member, $beforeMembership]) {
+                    $this->advanceMembershipEpoch($storedGroup, $member);
+                    $this->governance->record($connection, $membershipOperation, $beforeMembership, $this->snapshot($storedGroup, $member, false));
+                }
             };
             $applyWithExclusivity = function () use ($members, $applyAndAudit, $actor, $isEnrolment): void {
                 if ($members === []) {
@@ -208,6 +258,65 @@ final readonly class WriteResourceGroupAction
                 $applyWithExclusivity();
             }
         });
+    }
+
+    /**
+     * Resolve both sides under the locked group before any grants can change.
+     *
+     * @param  list<Model&Authenticatable>  $members
+     * @param  list<int|string>  $memberKeys
+     * @return array{list<Model&Authenticatable>, list<Model&Authenticatable>}
+     */
+    private function membershipChanges(UserGroup $group, array $members, array $memberKeys): array
+    {
+        $existingKeys = [];
+
+        foreach ($members as $member) {
+            $key = $member->getKey();
+
+            if (! is_int($key) && ! is_string($key)) {
+                throw new LogicException('A resource group membership needs a persisted user.');
+            }
+
+            $existingKeys[] = $key;
+        }
+        $enrolledKeys = array_values(array_unique(array_diff($memberKeys, $existingKeys)));
+        $enrolled = [];
+
+        foreach ($group->members()->getRelated()->newQuery()->whereKey($enrolledKeys)->get() as $member) {
+            if (! $member instanceof Authenticatable) {
+                throw new LogicException('A resource group has an unrecognized member model.');
+            }
+
+            $enrolled[] = $member;
+        }
+
+        if (count($enrolled) !== count($enrolledKeys)) {
+            throw new LogicException('A resource group membership needs a persisted user.');
+        }
+
+        $removed = array_values(array_intersect_key($members, array_diff($existingKeys, $memberKeys)));
+
+        return [$enrolled, $removed];
+    }
+
+    private function advanceMembershipEpoch(UserGroup $group, Authenticatable $member): void
+    {
+        $connection = $group->getConnection();
+
+        if (! $group->is_instance) {
+            ResourceEpochService::advanceForUser($connection, $group->organisation_id, $member);
+
+            return;
+        }
+
+        $memberIdentity = $member->getAuthIdentifier();
+
+        if (! is_int($memberIdentity) && ! is_string($memberIdentity)) {
+            throw new LogicException('An instance membership needs a persisted user identifier.');
+        }
+
+        ResourceEpochService::advance($connection, null, 'instance-member', $memberIdentity);
     }
 
     /**

@@ -2,7 +2,15 @@
 
 declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
+use Qiick\Access\AccessAuthorityLockService;
+use Qiick\Access\Contracts\StepUpFactorRecoveryContract;
+use Qiick\Access\Groups\WriteResourceGroupAction;
+use Qiick\Access\Laravel\AccessSchema;
+use Qiick\Access\Principals\UserDeletionProtectionService;
 use Qiick\Access\Resources\PerimeterEvaluatorService;
+use Qiick\Access\Resources\ResourceGrantIntegrityService;
+use Qiick\Access\Resources\ResourceGrantInventoryService;
+use Qiick\Access\StepUp\StepUpService;
 
 /*
  * F12: the public API is frozen at 1.0, so every class,
@@ -138,3 +146,26 @@ it('keeps the registry parameter name that products pass to makeWith()', functio
 
     expect($parameters)->toContain('registry');
 });
+
+it('preserves the signatures of the product integration API', function (string $class, string $method, string $signature): void {
+    $reflection = new ReflectionMethod($class, $method);
+    $parameters = array_map(static function (ReflectionParameter $parameter): string {
+        return $parameter->getType().' $'.$parameter->getName()
+            .($parameter->isDefaultValueAvailable() ? ' = '.var_export($parameter->getDefaultValue(), true) : '');
+    }, $reflection->getParameters());
+
+    expect($reflection->isPublic())->toBeTrue()
+        ->and(($reflection->isStatic() ? 'static ' : '').$method.'('.implode(', ', $parameters).'): '.$reflection->getReturnType())->toBe($signature);
+})->with([
+    [AccessAuthorityLockService::class, 'assertCommittedIsolation', 'static assertCommittedIsolation(Illuminate\Database\ConnectionInterface $connection): void'],
+    [AccessAuthorityLockService::class, 'acquire', 'static acquire(Illuminate\Database\ConnectionInterface $connection, bool $shouldAdvance = true): void'],
+    [AccessSchema::class, 'usersTable', 'static usersTable(): string'],
+    [UserDeletionProtectionService::class, 'register', 'static register(): void'],
+    [WriteResourceGroupAction::class, 'syncMembershipAndRoles', 'syncMembershipAndRoles(Qiick\Access\Groups\UserGroup $group, array $memberKeys, array $roleKeys): void'],
+    [ResourceGrantIntegrityService::class, 'matchesStoredTerms', 'matchesStoredTerms(?Qiick\Access\Data\ResourceTypeData $resource, array $constraints, string $storedDigest, int $storedTermCount, array $storedTerms): bool'],
+    [ResourceGrantInventoryService::class, 'forEffectiveActor', 'forEffectiveActor(Qiick\Access\Data\PerimeterActorData $actor, string $resourceType, DateTimeImmutable $at): Illuminate\Support\Collection'],
+    [StepUpService::class, 'lockAccountState', 'lockAccountState(string $userId): void'],
+    [StepUpService::class, 'confirmFactorRecovery', 'confirmFactorRecovery(Illuminate\Http\Request $request, string $context, string $code): Qiick\Access\Data\StepUpResponseData'],
+    [StepUpService::class, 'consumeFactorRecovery', 'consumeFactorRecovery(Illuminate\Http\Request $request, Qiick\Access\Data\StepUpActionData $action, Closure $mutation): ?Symfony\Component\HttpFoundation\Response'],
+    [StepUpFactorRecoveryContract::class, 'factorRecovery', 'factorRecovery(Illuminate\Http\Request $request, Illuminate\Contracts\Auth\Authenticatable $user, Qiick\Access\Data\StepUpActionData $action): ?Qiick\Access\Data\StepUpFactorRecoveryData'],
+]);

@@ -7,6 +7,7 @@ namespace Qiick\Access\StepUp;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Session\Store;
+use Qiick\Access\Contracts\StepUpFactorRecoveryContract;
 use Qiick\Access\Contracts\StepUpProductContract;
 use Qiick\Access\Data\StepUpActionData;
 use Qiick\Access\Data\StepUpAttemptData;
@@ -15,6 +16,7 @@ use Qiick\Access\Data\StepUpFactorsData;
 use Qiick\Access\Data\StepUpResponseData;
 use Qiick\Access\Data\StepUpSessionData;
 use Qiick\Access\Enums\StepUpMethodEnum as Method;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Orchestrates the same attempt and verifier for local POSTs and the linked IdP callback.
@@ -222,6 +224,43 @@ final class StepUpService
     public function invalidateSession(string $userId, string $sessionId): void
     {
         $this->store->write($userId, fn (StepUpStateService $state) => $this->invalidateSessionState($state, StepUpSessionService::prefix($sessionId)));
+    }
+
+    /**
+     * Serialize session revocation with proof operations. Call before locking
+     * browser session rows in the same default-connection transaction.
+     */
+    public function lockAccountState(string $userId): void
+    {
+        $this->store->write($userId, static fn (): null => null);
+    }
+
+    /**
+     * Confirm a recovery code for one server-resolved factor replacement in
+     * the opted-in browser session. A successful response contains single-use proof.
+     */
+    public function confirmFactorRecovery(Request $request, string $context, #[\SensitiveParameter] string $code): StepUpResponseData
+    {
+        $session = $this->product instanceof StepUpFactorRecoveryContract ? $this->sessions->resolve($request) : null;
+
+        return $session === null
+            ? new StepUpResponseData(403, [])
+            : (new StepUpFactorRecoveryService($this->product, $this->store, $this->rateLimit))->confirm($request, $session, $context, $code);
+    }
+
+    /**
+     * Run the live factor replacement and consume proof atomically. Returns
+     * null when recovery does not apply and denies a terminated browser session.
+     *
+     * @param  \Closure(StepUpConfirmationData): Response  $mutation
+     */
+    public function consumeFactorRecovery(Request $request, StepUpActionData $action, \Closure $mutation): ?Response
+    {
+        $session = $this->product instanceof StepUpFactorRecoveryContract ? $this->sessions->resolve($request) : null;
+
+        return $session === null
+            ? null
+            : (new StepUpFactorRecoveryService($this->product, $this->store, $this->rateLimit))->consume($request, $session, $action, $mutation);
     }
 
     private function invalidateSessionState(StepUpStateService $state, string $prefix): void
