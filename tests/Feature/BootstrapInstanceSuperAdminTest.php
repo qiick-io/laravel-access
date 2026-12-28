@@ -3,7 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\MultipleRecordsFoundException;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
@@ -24,6 +28,8 @@ use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
 use Qiick\Access\Tests\Support\UuidTeamPermissionMigration;
 use Spatie\Permission\PermissionRegistrar;
+
+pest()->group('engines');
 
 /** Build the real group and Spatie schema for fresh installs on each engine. */
 function migrateBootstrapFixture(bool $hasTeams = true): void
@@ -113,6 +119,113 @@ it('bootstraps an instance group and publishes one audit event after the setup c
         ->and($events[0]->groupPublicId)->toBe($group->getAttribute('public_id'))
         ->and($events[0]->userPublicId)->toBe($user->getAttribute('public_id'));
 })->with([true, false]);
+
+it('reuses the single eligible instance group without changing its identity', function (string $name, bool $hasReservedRole): void {
+    migrateBootstrapFixture();
+    $role = createBootstrapRole();
+    $user = createBootstrapUser();
+    $group = new UserGroup(['name' => $name]);
+    $group->forceFill(['is_instance' => true])->save();
+
+    if ($hasReservedRole) {
+        DB::table('user_group_role')->insert(['user_group_id' => $group->getKey(), 'role_id' => $role]);
+    }
+
+    Event::fake([InstanceSuperAdminBootstrappedEvent::class]);
+    app(BootstrapInstanceSuperAdminAction::class)->execute($user);
+
+    $storedGroup = UserGroup::query()->sole();
+
+    expect($storedGroup->is($group))->toBeTrue()
+        ->and($storedGroup->getAttribute('name'))->toBe($name)
+        ->and($storedGroup->roles()->sole()->getKey())->toBe($role)
+        ->and($storedGroup->members()->sole()->is($user))->toBeTrue();
+    Event::assertDispatched(InstanceSuperAdminBootstrappedEvent::class, static fn (InstanceSuperAdminBootstrappedEvent $event): bool => $event->groupPublicId === $group->getAttribute('public_id'));
+})->with([
+    'reserved name with reserved role' => ['Instance Super Admins', true],
+    'custom name without roles' => ['Installation Administrators', false],
+]);
+
+it('refuses to turn an incompatible live instance group into the bootstrap group', function (string $groupState): void {
+    migrateBootstrapFixture();
+    $role = createBootstrapRole();
+    $candidate = createBootstrapUser();
+    $group = new UserGroup(['name' => 'Existing instance group']);
+    $group->forceFill(['is_instance' => true, 'source' => $groupState === 'managed' ? 'directory' : null])->save();
+    DB::table('user_group_role')->insert(['user_group_id' => $group->getKey(), 'role_id' => $role]);
+
+    if ($groupState === 'expired member') {
+        $holder = createBootstrapUser();
+        DB::table('user_group_user')->insert([
+            'user_group_id' => $group->getKey(),
+            'user_id' => $holder->getKey(),
+            'expires_at' => '2000-01-01 00:00:00',
+        ]);
+    }
+
+    if ($groupState === 'other role') {
+        DB::table('user_group_role')->insert(['user_group_id' => $group->getKey(), 'role_id' => createBootstrapRole('editor')]);
+    }
+
+    expect(fn () => app(BootstrapInstanceSuperAdminAction::class)->execute($candidate))
+        ->toThrow(LogicException::class, 'Bootstrap requires a local, memberless instance group with only the reserved role, if any.')
+        ->and(UserGroup::query()->sole()->is($group))->toBeTrue()
+        ->and($group->members()->whereKey($candidate->getKey())->exists())->toBeFalse();
+})->with(['managed', 'expired member', 'other role']);
+
+it('refuses bootstrap when multiple live instance groups exist', function (): void {
+    migrateBootstrapFixture();
+    createBootstrapRole();
+
+    foreach (['First instance group', 'Second instance group'] as $name) {
+        (new UserGroup(['name' => $name]))->forceFill(['is_instance' => true])->save();
+    }
+
+    expect(fn () => app(BootstrapInstanceSuperAdminAction::class)->execute(createBootstrapUser()))
+        ->toThrow(LogicException::class, 'Bootstrap requires a single live instance group at most.')
+        ->and(UserGroup::query()->count())->toBe(2)
+        ->and(DB::table('user_group_user')->count())->toBe(0);
+});
+
+it('ignores a soft-deleted instance group and its past assignment on an installation without a bootstrap record', function (): void {
+    migrateBootstrapFixture();
+    $role = createBootstrapRole();
+    $holder = createBootstrapUser();
+    $candidate = createBootstrapUser();
+    $oldGroup = new UserGroup(['name' => 'Instance Super Admins']);
+    $oldGroup->forceFill(['is_instance' => true, 'deleted_at' => now()])->save();
+    DB::table('user_group_role')->insert(['user_group_id' => $oldGroup->getKey(), 'role_id' => $role]);
+    DB::table('user_group_user')->insert(['user_group_id' => $oldGroup->getKey(), 'user_id' => $holder->getKey()]);
+
+    app(BootstrapInstanceSuperAdminAction::class)->execute($candidate);
+
+    expect(UserGroup::query()->sole()->members()->sole()->is($candidate))->toBeTrue()
+        ->and(UserGroup::onlyTrashed()->sole()->members()->sole()->is($holder))->toBeTrue();
+});
+
+it('surfaces the documented exceptions for missing or duplicate roles and a reserved name collision', function (string $configuration, string $exceptionClass): void {
+    migrateBootstrapFixture();
+
+    if ($configuration !== 'missing role') {
+        createBootstrapRole();
+    }
+
+    if ($configuration === 'duplicate role') {
+        createBootstrapRole();
+    }
+
+    if ($configuration === 'name collision') {
+        UserGroup::query()->create(['name' => 'Instance Super Admins']);
+    }
+
+    expect(fn () => app(BootstrapInstanceSuperAdminAction::class)->execute(createBootstrapUser()))
+        ->toThrow($exceptionClass)
+        ->and(DB::table('user_group_user')->count())->toBe(0);
+})->with([
+    'missing role' => ['missing role', ModelNotFoundException::class],
+    'duplicate role' => ['duplicate role', MultipleRecordsFoundException::class],
+    'name collision' => ['name collision', UniqueConstraintViolationException::class],
+]);
 
 it('refuses bootstrap while an instance super-admin assignment exists', function (string $assignment): void {
     migrateBootstrapFixture();
@@ -294,8 +407,8 @@ it('allows exactly one of two concurrent instance super-admin bootstraps', funct
     if (DB::connection()->getDriverName() === 'sqlite') {
         $databaseFile = tempnam(sys_get_temp_dir(), 'access-bootstrap-race-');
         config()->set("database.connections.{$connectionName}.database", $databaseFile);
-        config()->set("database.connections.{$connectionName}.transaction_mode", 'IMMEDIATE');
-        config()->set("database.connections.{$connectionName}.busy_timeout", 5000);
+        config()->set("database.connections.{$connectionName}.transaction_mode", 'DEFERRED');
+        config()->set("database.connections.{$connectionName}.busy_timeout", 1000);
         DB::purge($connectionName);
         (require dirname(__DIR__, 2).'/database/migrations/locks/2026_12_01_000000_create_access_locks_table.php')->up();
     }
@@ -307,8 +420,8 @@ it('allows exactly one of two concurrent instance super-admin bootstraps', funct
     $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
     expect($sockets)->not->toBeFalse();
     [$parent, $child] = $sockets;
-    stream_set_timeout($parent, 5);
-    stream_set_timeout($child, 5);
+    stream_set_timeout($parent, 10);
+    stream_set_timeout($child, 10);
     DB::purge($connectionName);
 
     $childPid = pcntl_fork();
@@ -321,21 +434,43 @@ it('allows exactly one of two concurrent instance super-admin bootstraps', funct
             exit(2);
         }
 
-        // The second call enters while the winner's outer setup still owns the lock.
-        DB::connection()->beforeExecuting(static function () use ($child): void {
-            static $hasSignalled = false;
+        $driver = DB::connection()->getDriverName();
 
-            if (! $hasSignalled) {
-                fwrite($child, 'e');
-                $hasSignalled = true;
-            }
-        });
+        match ($driver) {
+            'pgsql' => DB::statement('SET lock_timeout = 1000'),
+            'mysql', 'mariadb' => DB::statement('SET SESSION innodb_lock_wait_timeout = 1'),
+            'sqlite' => null,
+        };
 
+        // The losing process must hit a database lock error on the authority
+        // row while the winner still owns it, then retry after the commit.
         try {
             app(BootstrapInstanceSuperAdminAction::class)->execute($contender);
             exit(3);
+        } catch (QueryException $exception) {
+            $isLockError = match ($driver) {
+                'pgsql' => ($exception->errorInfo[0] ?? null) === '55P03',
+                'mysql', 'mariadb' => ($exception->errorInfo[1] ?? null) === 1205,
+                'sqlite' => ($exception->errorInfo[1] ?? null) === 5,
+            };
+
+            if (! $isLockError || ! str_contains($exception->getSql(), 'access_locks') || ! in_array('super_admin', $exception->getBindings(), true)) {
+                fwrite(STDERR, $exception->getMessage().PHP_EOL);
+                exit(4);
+            }
+        }
+
+        fwrite($child, 'b');
+
+        if (fread($child, 1) !== 'r') {
+            exit(5);
+        }
+
+        try {
+            app(BootstrapInstanceSuperAdminAction::class)->execute($contender);
+            exit(6);
         } catch (LogicException $exception) {
-            exit($exception->getMessage() === 'The first instance super-admin has already been bootstrapped.' ? 0 : 4);
+            exit($exception->getMessage() === 'The first instance super-admin has already been bootstrapped.' ? 0 : 7);
         }
     }
 
@@ -347,8 +482,9 @@ it('allows exactly one of two concurrent instance super-admin bootstraps', funct
                 app(BootstrapInstanceSuperAdminAction::class)->execute($winner);
                 fwrite($parent, 's');
 
-                expect(fread($parent, 1))->toBe('e');
+                expect(fread($parent, 1))->toBe('b');
             });
+            fwrite($parent, 'r');
         } finally {
             fclose($parent);
             pcntl_waitpid($childPid, $exitStatus);

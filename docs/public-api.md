@@ -207,17 +207,29 @@ test named in [security-checklist.md](security-checklist.md).
 ### First instance super-admin
 
 `Groups\BootstrapInstanceSuperAdminAction::execute($user)` grants the first
-instance super-admin through a dedicated `Instance Super Admins` group. Call it
-inside a verified one-time setup claim or an operator-controlled initial
-installer, before signing in the new administrator. Pass a persisted active user
-from the installation account directory. Seed the reserved global role for the
-user's guard first. The product owns setup proof and closes setup on success.
+instance super-admin through the installation's instance group. Call it inside a
+verified one-time setup claim or an operator-controlled initial installer, before
+signing in the new administrator. Pass a persisted active user from the
+installation account directory. Seed the reserved global role for the user's
+guard first. The product owns setup proof and closes setup on success.
 
 The action takes the shared authority lock, requires unattended authority and
-enforces role exclusivity. Existing assignments, including inactive, mixed and
-scheduled holders, refuse bootstrap. The successful transaction permanently
-consumes the bootstrap for that installation. Use the normal authorization and
-step-up flow for subsequent role and group management.
+enforces role exclusivity. It reuses the one live instance group if it is local,
+has no member rows and carries only the reserved global role or has no role.
+Multiple live instance groups or an ineligible group cause a `LogicException`.
+With no live instance group, the action creates `Instance Super Admins`.
+
+An existing direct or live group assignment, including an inactive, mixed or
+scheduled holder, prevents bootstrap. Soft-deleted groups are ignored. A
+successful call records a bootstrap marker that prevents another call from
+granting access even if the resulting assignment later disappears. A setup
+completed through another path has no marker from this action. Use the normal
+authorization and step-up flow for subsequent role and group management.
+
+A missing reserved role raises `ModelNotFoundException` and multiple matching
+roles raise `MultipleRecordsFoundException`. Creating the default group raises
+`UniqueConstraintViolationException` if that name is already in use at the
+instance boundary.
 
 ### Resource grants
 
