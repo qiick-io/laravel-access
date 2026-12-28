@@ -4,6 +4,8 @@ declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
 use Qiick\Access\AccessAuthorityLockService;
 use Qiick\Access\Contracts\StepUpFactorRecoveryContract;
+use Qiick\Access\Events\InstanceSuperAdminBootstrappedEvent;
+use Qiick\Access\Groups\BootstrapInstanceSuperAdminAction;
 use Qiick\Access\Groups\WriteResourceGroupAction;
 use Qiick\Access\Laravel\AccessSchema;
 use Qiick\Access\Principals\UserDeletionProtectionService;
@@ -11,6 +13,13 @@ use Qiick\Access\Resources\PerimeterEvaluatorService;
 use Qiick\Access\Resources\ResourceGrantIntegrityService;
 use Qiick\Access\Resources\ResourceGrantInventoryService;
 use Qiick\Access\StepUp\StepUpService;
+
+it('preserves the bootstrap event payload', function (): void {
+    $properties = (new ReflectionClass(InstanceSuperAdminBootstrappedEvent::class))->getProperties(ReflectionProperty::IS_PUBLIC);
+
+    expect(array_map(static fn (ReflectionProperty $property): string => $property->getType().' $'.$property->getName(), $properties))
+        ->toBe(['string $groupPublicId', '?string $userPublicId']);
+});
 
 /*
  * F12: the public API is frozen at 1.0, so every class,
@@ -161,6 +170,7 @@ it('preserves the signatures of the product integration API', function (string $
     [AccessAuthorityLockService::class, 'acquire', 'static acquire(Illuminate\Database\ConnectionInterface $connection, bool $shouldAdvance = true): void'],
     [AccessSchema::class, 'usersTable', 'static usersTable(): string'],
     [UserDeletionProtectionService::class, 'register', 'static register(): void'],
+    [BootstrapInstanceSuperAdminAction::class, 'execute', 'execute(Illuminate\Database\Eloquent\Model&Illuminate\Contracts\Auth\Authenticatable $user): void'],
     [WriteResourceGroupAction::class, 'syncMembershipAndRoles', 'syncMembershipAndRoles(Qiick\Access\Groups\UserGroup $group, array $memberKeys, array $roleKeys): void'],
     [ResourceGrantIntegrityService::class, 'matchesStoredTerms', 'matchesStoredTerms(?Qiick\Access\Data\ResourceTypeData $resource, array $constraints, string $storedDigest, int $storedTermCount, array $storedTerms): bool'],
     [ResourceGrantInventoryService::class, 'forEffectiveActor', 'forEffectiveActor(Qiick\Access\Data\PerimeterActorData $actor, string $resourceType, DateTimeImmutable $at): Illuminate\Support\Collection'],
