@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Resources;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use LogicException;
+use Qiick\Access\Data\PerimeterActorData;
 use Qiick\Access\Data\ResourceGrantData;
 use Qiick\Access\Data\ResourceGrantInventoryData;
 use Qiick\Access\Data\ResourceScopeData;
@@ -26,7 +30,12 @@ final readonly class ResourceGrantInventoryService
 {
     public const string INSTANCE_BOUNDARY = 'instance';
 
-    public function __construct(private DatabaseManager $database) {}
+    /**
+     * @internal Resolve the service from the container.
+     *
+     * @param  (Closure(): array{ResourceRegistryService, PerimeterSubjectsService})|null  $perimeter  Resolve the perimeter only for live actor reads.
+     */
+    public function __construct(private DatabaseManager $database, private ?Closure $perimeter = null) {}
 
     /** Look up a retained grant by its public UUID in one exact boundary. */
     public function find(string $publicId, string $organisationId): ?ResourceGrantInventoryData
@@ -78,6 +87,62 @@ final readonly class ResourceGrantInventoryService
     }
 
     /**
+     * List live actor-side grant rows for display at one instant and in one boundary.
+     * Subject IDs are public IDs. Use perimeter evaluation to authorize a record or
+     * intersect the actor's grants with owner or credential ceilings.
+     *
+     * @return Collection<int, ResourceGrantInventoryData>
+     */
+    public function forEffectiveActor(PerimeterActorData $actor, string $resourceType, DateTimeImmutable $at): Collection
+    {
+        if (! Str::isUuid($actor->principalId) || ($actor->ceilingPrincipalId !== null && ! Str::isUuid($actor->ceilingPrincipalId))
+            || ($actor->ceilingPrincipalId !== null) !== $actor->isCredential) {
+            return new Collection;
+        }
+
+        [$registry, $subjects] = $this->perimeter?->__invoke() ?? throw new LogicException('Resolve live grant inventory from the container.');
+
+        if ($registry->find($resourceType) === null) {
+            return new Collection;
+        }
+
+        /** @var Connection $connection */
+        $connection = $this->database->connection();
+        $instant = $at->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $chain = $subjects->chain($connection, $actor->principalId, $actor->organisationId, $instant);
+
+        if ($chain === [] || in_array('ceiling', array_column($chain, 'type'), true)) {
+            return new Collection;
+        }
+
+        $subject = $chain[0];
+        $root = $chain[array_key_last($chain)];
+        $requiresOwner = $actor->isDelegated || $subject['owner'] !== null || in_array($subject['type'], $registry->ownerRequiredTypes, true);
+
+        if ($requiresOwner && $root['type'] !== 'user') {
+            return new Collection;
+        }
+
+        $grants = $this->grants($actor->organisationId)
+            ->where('resource_grants.resource_type', $resourceType)
+            ->where('resource_grants.schema_version', 1)
+            ->where('resource_grants.effect', GrantEffectEnum::Allow->value)
+            ->whereNull('resource_grants.revoked_at')
+            ->where(fn (Builder $window): Builder => $window->whereNull('resource_grants.starts_at')->orWhere('resource_grants.starts_at', '<=', $instant))
+            ->where(fn (Builder $window): Builder => $window->whereNull('resource_grants.expires_at')->orWhere('resource_grants.expires_at', '>', $instant));
+
+        foreach ($chain as $link) {
+            $grants->whereExists($subjects->active($connection, $link['id'], $actor->organisationId, $instant)
+                ->where('owner_principal_id', $link['owner'])->where('type', $link['type'])->where('user_id', $link['user']));
+        }
+
+        $subjects->apply($grants, $actor, $subject['id'], $subject['user'], $instant, 'resource_grants');
+        $subjects->provenance($grants, $subject['id'], $actor->organisationId, 'resource_grants');
+
+        return $grants->get()->map(self::snapshot(...));
+    }
+
+    /**
      * Instance-scoped maintenance data. Source UUIDs and slots are global within one source name.
      * Returns only slot identities and high-water marks, which survive pruning.
      *
@@ -102,7 +167,7 @@ final readonly class ResourceGrantInventoryService
         return $revisions;
     }
 
-    private function grants(string $organisationId): Builder
+    private function grants(?string $organisationId): Builder
     {
         $roles = config()->string('permission.table_names.roles', 'roles');
 

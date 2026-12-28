@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Qiick\Access\Laravel\AccessSchema;
 use Qiick\Access\Laravel\MigrationSettings;
 use Qiick\Access\Tests\Support\KeyedRole;
 use Qiick\Access\Tests\Support\SpatieUser;
@@ -21,6 +22,13 @@ it('resolves the users table from access.users_table, then the auth users model,
     expect(MigrationSettings::usersTable())->toBe('users');
 
     config()->set('access.users_table', null);
+});
+
+it('lets a product migration resolve the same configured users table', function (): void {
+    config()->set('auth.providers.users.model', KeyedRole::class);
+    expect(AccessSchema::usersTable())->toBe('roles');
+    config()->set('access.users_table', 'accounts');
+    expect(AccessSchema::usersTable())->toBe('accounts');
 });
 
 it('requires organisations only for a boolean true', function (mixed $configured, bool $isRequired): void {

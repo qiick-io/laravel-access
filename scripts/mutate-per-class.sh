@@ -63,6 +63,7 @@ DECLARATION_ONLY_FILES=(
   src/Contracts/TwoFactorPolicyContract.php
   src/Contracts/TwoFactorResponderContract.php
   src/Contracts/StepUpProductContract.php
+  src/Contracts/StepUpFactorRecoveryContract.php
   src/Events/PrincipalCreatedEvent.php
   src/Events/PrincipalDeactivatedEvent.php
   src/Events/ResourceGrantCreatedEvent.php
@@ -85,6 +86,7 @@ DECLARATION_ONLY_FILES=(
   src/Data/StepUpIdentityData.php
   src/Data/StepUpResponseData.php
   src/Data/StepUpSessionData.php
+  src/Data/StepUpSignInRecoveryReceiptData.php
   src/Enums/StepUpMethodEnum.php
   src/Enums/StepUpRequirementEnum.php
   src/Data/ResourceTypeData.php

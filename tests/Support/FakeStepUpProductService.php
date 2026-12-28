@@ -6,18 +6,21 @@ namespace Qiick\Access\Tests\Support;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
-use Qiick\Access\Contracts\StepUpProductContract;
+use Qiick\Access\Contracts\StepUpFactorRecoveryContract;
 use Qiick\Access\Data\StepUpActionData;
+use Qiick\Access\Data\StepUpFactorRecoveryData;
 use Qiick\Access\Data\StepUpFactorsData;
 use Qiick\Access\Data\StepUpIdentityData;
 use Qiick\Access\Enums\StepUpMethodEnum;
 use Qiick\Access\Enums\StepUpRequirementEnum;
 
-final class FakeStepUpProductService implements StepUpProductContract
+final class FakeStepUpProductService implements StepUpFactorRecoveryContract
 {
     public StepUpActionData $action;
 
     public StepUpFactorsData $factors;
+
+    public ?StepUpFactorRecoveryData $recovery = null;
 
     public bool $isImpersonated = false;
 
@@ -63,6 +66,11 @@ final class FakeStepUpProductService implements StepUpProductContract
     public function action(Request $request, Authenticatable $user, ?string $reference): ?StepUpActionData
     {
         return ! $this->deniesAction && ($reference === null || $reference === 'context') ? $this->action : null;
+    }
+
+    public function factorRecovery(Request $request, Authenticatable $user, StepUpActionData $action): ?StepUpFactorRecoveryData
+    {
+        return $this->recovery;
     }
 
     public function factors(Request $request, Authenticatable $user): StepUpFactorsData
