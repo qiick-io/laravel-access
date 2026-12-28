@@ -26,7 +26,7 @@ it('verifies persisted grant terms against the encoded constraint', function ():
     $constraints = ['is_listed' => ['version' => 1, 'operator' => 'equals', 'value' => false]];
     $encoded = app(ResourceGrantTermsService::class)->encode($resource, $constraints);
     $digest = ResourceGrantTermsService::digest($encoded['canonical']);
-    $row = (object) [...$encoded['terms'][0], 'grant_id' => 42, 'value_boolean' => '0'];
+    $row = (object) [...array_reverse($encoded['terms'][0], preserve_keys: true), 'grant_id' => 42, 'value_boolean' => '0'];
     $integrity = app(ResourceGrantIntegrityService::class);
 
     expect($integrity->matchesStoredTerms($resource, $constraints, $digest, 1, [$row]))->toBeTrue()

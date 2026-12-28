@@ -30,6 +30,7 @@ function mutexConnection(mixed $lockedVersion, mixed $snapshotVersion, ArrayObje
     });
 
     $connection = Mockery::mock(ConnectionInterface::class);
+    $connection->shouldReceive('transactionLevel')->andReturn(1);
     $connection->shouldReceive('table')->with('access_locks')->andReturn($row);
 
     return $connection;
@@ -50,6 +51,15 @@ it('exposes the shared authority lock with separate isolation and optional advan
     expect($updates->getArrayCopy())->toBe([]);
     AccessAuthorityLockService::acquire($connection);
     expect($updates->getArrayCopy())->toBe([['version' => 6]]);
+});
+
+it('cannot take the public authority lock outside a transaction', function (): void {
+    $connection = Mockery::mock(ConnectionInterface::class);
+    $connection->shouldReceive('transactionLevel')->once()->andReturn(0);
+    $connection->shouldNotReceive('table');
+
+    expect(fn () => AccessAuthorityLockService::acquire($connection, shouldAdvance: false))
+        ->toThrow(LogicException::class, 'requires an open transaction');
 });
 
 it('fails as a retryable serialization failure when the snapshot predates the last bump', function (): void {

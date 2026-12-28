@@ -27,6 +27,7 @@ use Qiick\Access\Data\StepUpConfirmationData;
 use Qiick\Access\Data\StepUpFactorRecoveryData;
 use Qiick\Access\Data\StepUpFactorsData;
 use Qiick\Access\Data\StepUpIdentityData;
+use Qiick\Access\Data\StepUpSignInRecoveryReceiptData;
 use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Enums\StepUpMethodEnum as Method;
 use Qiick\Access\Enums\StepUpRequirementEnum as Requirement;
@@ -46,6 +47,18 @@ use Qiick\Access\Tests\Support\FakeStepUpProductService;
 function stepUpProduct(): FakeStepUpProductService
 {
     return app(FakeStepUpProductService::class);
+}
+
+function registerRecoveryBoundaryRoutes(): void
+{
+    Route::middleware('web')->post('test-recovery-boundary', static function (Request $request) {
+        $result = app(StepUpService::class)->confirmFactorRecovery($request, 'context', $request->string('code')->toString());
+
+        return response()->json($result->body, $result->status);
+    });
+    Route::middleware('web')->post('test-replacement-boundary', static function (Request $request) {
+        return app(StepUpService::class)->consumeFactorRecovery($request, stepUpProduct()->action, static fn () => response()->noContent()) ?? response()->json([], 423);
+    });
 }
 
 function stepUpAssertion(int $flags = 0x1D, string $id = 'key-id', ?string $handle = 'handle'): array
@@ -136,6 +149,7 @@ describe('step-up browser endpoints', function (): void {
     });
 
     test('factor recovery opts in via product policy and issues one live proof for the replacement', function (): void {
+        $this->freezeTime();
         Route::middleware('web')->post('test-recovery', static function (Request $request) {
             $result = app(StepUpService::class)->confirmFactorRecovery($request, 'context', $request->string('code')->toString());
 
@@ -157,7 +171,10 @@ describe('step-up browser endpoints', function (): void {
         $this->postJson('/test-recovery', $code)->assertForbidden();
         stepUpProduct()->recovery = new StepUpFactorRecoveryData(canConfirm: true);
         $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertUnprocessable();
-        $proof = $this->postJson('/test-recovery', $code)->assertOk()->assertJsonPath('method', Method::RecoveryCode->value)->json('proof');
+        $proof = $this->postJson('/test-recovery', $code)->assertOk()
+            ->assertJsonPath('method', Method::RecoveryCode->value)
+            ->assertJsonPath('expires_at', now()->getTimestamp() + StepUpService::FRESHNESS)->json('proof');
+        expect($proof)->toMatch('/^factor-recovery-[a-f0-9]{64}$/');
         $this->postJson('/test-recovery', $code)->assertUnprocessable();
 
         $headers = ['X-Step-Up-Proof' => $proof];
@@ -175,6 +192,11 @@ describe('step-up browser endpoints', function (): void {
         $this->postJson('/test-replacement', [], $headers)->assertNoContent();
         $this->postJson('/test-replacement', [], $headers)->assertStatus(423);
         expect(DB::table('step_up_test_changes')->count())->toBe(1);
+        expect(stepUpProduct()->audit)->toContain(
+            ['recovery.invalid_code', Method::RecoveryCode, null, null],
+            ['recovery.verified', Method::RecoveryCode, null, null],
+            ['recovery.factor_action', Method::RecoveryCode, null, null],
+        );
     });
 
     test('continues a sign-in factor recovery only for the opted-in replacement and credential version', function (): void {
@@ -189,12 +211,16 @@ describe('step-up browser endpoints', function (): void {
             }) ?? response()->json([], 423);
         });
         $product = stepUpProduct();
-        $product->action = new StepUpActionData('remove-factor', 'current-key', Requirement::ReplacePasskey);
-        $product->recovery = new StepUpFactorRecoveryData(canConfirm: true, replacementPurpose: 'enroll-factor', receipt: [
-            'id' => 'trusted-sign-in', 'user' => 1, 'version' => $product->factors->credentialVersion, 'verified_at' => now()->getTimestamp(),
-        ]);
+        $product->action = new StepUpActionData('remove-factor', 'current-key', Requirement::ReplacePasskey, freshness: 20);
+        $receipt = new StepUpSignInRecoveryReceiptData('trusted-sign-in', 1, $product->factors->credentialVersion, now()->getTimestamp());
+        $product->recovery = new StepUpFactorRecoveryData(canConfirm: true, replacementPurpose: 'enroll-factor', receipt: $receipt);
         $this->postJson('/test-replacement')->assertNoContent();
+        $this->travel(21)->seconds();
+        expect(app(StepUpStoreService::class)->read('1', fn (StepUpStateService $state) => $state->get('factor-recovery-used:'.hash('sha256', $receipt->id))))->toBeTrue();
+        $product->action = new StepUpActionData('remove-factor', 'current-key', Requirement::ReplacePasskey);
+        $product->factors = new StepUpFactorsData($receipt->credentialVersion, hasPassword: true);
         $this->postJson('/test-replacement')->assertStatus(423);
+        $product->factors = new StepUpFactorsData('replacement', hasPassword: true);
 
         $product->recovery = new StepUpFactorRecoveryData(canConfirm: false);
         $product->action = new StepUpActionData('other-factor', 'new-key', Requirement::ReplacePasskey);
@@ -207,6 +233,94 @@ describe('step-up browser endpoints', function (): void {
         $this->postJson('/test-replacement')->assertStatus(423);
     });
 
+    test('recovery verification uses its ten-attempt throttle and leaves the code unspent', function (): void {
+        registerRecoveryBoundaryRoutes();
+        stepUpProduct()->recovery = new StepUpFactorRecoveryData(canConfirm: true);
+        stepUpProduct()->deniesAction = true;
+        $this->postJson('/test-recovery-boundary', ['code' => 'test-recovery-code'])->assertForbidden();
+        stepUpProduct()->deniesAction = false;
+
+        foreach (range(1, 9) as $attempt) {
+            $this->postJson('/test-recovery-boundary', ['code' => 'incorrect'])->assertUnprocessable();
+        }
+
+        $this->postJson('/test-recovery-boundary', ['code' => 'test-recovery-code'])->assertTooManyRequests();
+        expect(stepUpProduct()->hasRecoveryCode)->toBeTrue();
+    });
+
+    test('terminating one browser refuses recovery confirmation and consumption in that browser', function (): void {
+        registerRecoveryBoundaryRoutes();
+        Route::middleware('web')->post('test-revoke-recovery-session', static function (Request $request) {
+            app(StepUpService::class)->invalidateSession('1', $request->session()->getId());
+
+            return response()->noContent();
+        });
+        stepUpProduct()->recovery = new StepUpFactorRecoveryData(canConfirm: true);
+        $this->postJson('/test-revoke-recovery-session')->assertNoContent();
+        $this->postJson('/test-recovery-boundary', ['code' => 'test-recovery-code'])->assertForbidden();
+        $this->postJson('/test-replacement-boundary')->assertForbidden();
+        expect(stepUpProduct()->hasRecoveryCode)->toBeTrue();
+    });
+
+    test('recovery proofs expire at the action freshness boundary even during preflight', function (int $freshness): void {
+        $this->freezeTime();
+        registerRecoveryBoundaryRoutes();
+        stepUpProduct()->action = new StepUpActionData('enroll-factor', 'lost-key', Requirement::ReplacePasskey, freshness: $freshness);
+        stepUpProduct()->recovery = new StepUpFactorRecoveryData(canConfirm: true);
+        $proof = $this->postJson('/test-recovery-boundary', ['code' => 'test-recovery-code'])->assertOk()->json('proof');
+        stepUpProduct()->recovery = new StepUpFactorRecoveryData(canConfirm: true, isPreflight: true);
+        $headers = ['X-Step-Up-Proof' => $proof];
+        $boundary = min($freshness, StepUpService::FRESHNESS);
+
+        $this->travel($boundary - 1)->seconds();
+        $this->postJson('/test-replacement-boundary', [], $headers)->assertNoContent()->assertHeader('Cache-Control', 'no-store, private');
+        $this->travel(1)->second();
+        $this->postJson('/test-replacement-boundary', [], $headers)->assertStatus(423);
+    })->with([30, 600]);
+
+    test('recovery sign-in receipts require live eligibility, the same browser account and a valid timestamp', function (bool $canConfirm, int $userId, int $clockOffset): void {
+        $this->freezeTime();
+        registerRecoveryBoundaryRoutes();
+        $version = stepUpProduct()->factors->credentialVersion;
+        stepUpProduct()->recovery = new StepUpFactorRecoveryData(
+            canConfirm: $canConfirm, receipt: new StepUpSignInRecoveryReceiptData('receipt', $userId, $version, now()->getTimestamp() + $clockOffset),
+        );
+        $this->postJson('/test-replacement-boundary')->assertStatus(423);
+    })->with([[true, 2, 0], [true, 1, 1], [false, 1, 0]]);
+
+    test('an adapter implementing only the original step-up contract does not opt in to recovery', function (): void {
+        registerRecoveryBoundaryRoutes();
+        $this->app->bind(StepUpProductContract::class, static fn () => Mockery::mock(StepUpProductContract::class));
+
+        $this->postJson('/test-recovery-boundary', ['code' => 'test-recovery-code'])->assertForbidden();
+        $this->postJson('/test-replacement-boundary')->assertStatus(423);
+    });
+
+    test('recovery requires the live route intent and a successful change before carrying assurance forward', function (): void {
+        $product = stepUpProduct();
+        $original = new StepUpActionData('remove-factor', 'current-key', Requirement::ReplacePasskey);
+        $product->action = $original;
+        $product->recovery = new StepUpFactorRecoveryData(canConfirm: true, replacementPurpose: 'enroll-factor', receipt: new StepUpSignInRecoveryReceiptData(
+            'one-sign-in', 1, $product->factors->credentialVersion, now()->getTimestamp(),
+        ));
+        registerRecoveryBoundaryRoutes();
+        Route::middleware('web')->post('test-replacement-with-intent', static function (Request $request) use ($original) {
+            return app(StepUpService::class)->consumeFactorRecovery($request, $original, static function () {
+                stepUpProduct()->factors = new StepUpFactorsData('replacement', hasPassword: true);
+
+                return response()->json([], 409);
+            }) ?? response()->json([], 423);
+        });
+
+        $product->action = new StepUpActionData('remove-factor', 'different-key', Requirement::ReplacePasskey);
+        $this->postJson('/test-replacement-with-intent')->assertStatus(423);
+        $product->action = $original;
+        $this->postJson('/test-replacement-with-intent')->assertConflict();
+        $product->action = new StepUpActionData('enroll-factor', 'new-key', Requirement::ReplacePasskey);
+        $product->recovery = new StepUpFactorRecoveryData(canConfirm: false);
+        $this->postJson('/test-replacement-boundary')->assertStatus(423);
+    });
+
     test('locks step-up account state during caller-owned browser session revocation', function (): void {
         $writes = [];
         DB::listen(static function (QueryExecuted $query) use (&$writes): void {
@@ -214,6 +328,9 @@ describe('step-up browser endpoints', function (): void {
                 $writes[] = $query->connection->transactionLevel();
             }
         });
+
+        expect(fn () => app(StepUpService::class)->lockAccountState('17'))->toThrow(LogicException::class, 'requires an open transaction')
+            ->and($writes)->toBe([]);
 
         DB::transaction(static function () use (&$writes): void {
             app(StepUpService::class)->lockAccountState('17');

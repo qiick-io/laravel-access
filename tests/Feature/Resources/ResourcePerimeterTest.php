@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -595,7 +596,7 @@ it('syncs group membership and roles together with authorization, audit and inva
     $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
     $action = app(WriteResourceGroupAction::class);
 
-    $action->syncMembershipAndRoles($group, [1], [$role]);
+    $action->syncMembershipAndRoles($group, [1, 1], [$role]);
     expect($group->members()->sole()->getKey())->toBe(1)
         ->and($group->roles()->sole()->getKey())->toBe($role)
         ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(1);
@@ -608,11 +609,145 @@ it('syncs group membership and roles together with authorization, audit and inva
 
     $governance->shouldRefuse = false;
     $action->syncMembershipAndRoles($group, [2], [$replacementRole]);
+    $audits = collect($governance->snapshots)->where('operation', 'group-member-removal')->values();
     expect($group->members()->sole()->getKey())->toBe(2)
         ->and($group->roles()->sole()->getKey())->toBe($replacementRole)
         ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(2)
-        ->and($governance->authorizations)->toContain('group-role-sync', 'group-membership', 'group-member-removal');
+        ->and($governance->authorizations)->toContain('group-role-sync', 'group-membership', 'group-member-removal')
+        ->and($audits)->toHaveCount(1)
+        ->and($audits[0]['before'])->toMatchArray(['is_provisioning' => false, 'member_public_id' => PERIMETER_USER])
+        ->and($audits[0]['after'])->toMatchArray(['is_provisioning' => false, 'membership' => null]);
 });
+
+it('syncs instance group assignments without dropping the last administrator or mixing exclusive roles', function (): void {
+    $administrator = SpatieUser::query()->findOrFail(1);
+    DB::table('users')->insert(['id' => 2, 'name' => 'Organisation reader']);
+    configurePerimeterRoleContext(null, $administrator);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $role = perimeterFixtureRole('super-admin', null);
+    $group = perimeterUserGroup(null, true);
+    $group->members()->attach($administrator);
+    $group->roles()->attach($role);
+    $action = app(WriteResourceGroupAction::class);
+
+    expect(fn () => $action->syncMembershipAndRoles($group, [], [$role]))
+        ->toThrow(LogicException::class, 'last active super-admin')
+        ->and($group->members()->sole()->getKey())->toBe(1)
+        ->and(perimeterEpoch(null, 'instance-member', 1))->toBe(0);
+
+    $reader = perimeterFixtureRole('reader');
+    DB::table('model_has_roles')->insert(['role_id' => $reader, 'model_id' => 2,
+        'model_type' => $administrator->getMorphClass(), 'organisation_id' => PERIMETER_ORGANISATION]);
+    expect(fn () => $action->syncMembershipAndRoles($group, [1, 2], [$role]))
+        ->toThrow(ExclusiveSuperAdminException::class)
+        ->and($group->members()->sole()->getKey())->toBe(1)
+        ->and(perimeterEpoch(null, 'instance-member', 2))->toBe(0);
+
+    DB::table('model_has_roles')->where('model_id', 2)->delete();
+    $action->syncMembershipAndRoles($group, [1, 2], [$role]);
+    expect($group->members()->count())->toBe(2)
+        ->and(perimeterEpoch(null, 'instance-member', 2))->toBe(1)
+        ->and(perimeterEpoch(null, 'instance-member', 1))->toBe(0)
+        ->and(DB::table('perimeter_audit_fixtures')->orderBy('id')->pluck('operation')->all())->toBe(['group-role-sync', 'group-membership']);
+});
+
+it('rejects a new group member model that cannot authenticate', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $this->app->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $group = perimeterUserGroup();
+    $unexpected = new class extends Model
+    {
+        protected $table = 'users';
+    };
+    config()->set('auth.providers.users.model', $unexpected::class);
+    expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [1], []))
+        ->toThrow(LogicException::class, 'unrecognized member model');
+});
+
+it('rejects a current group member model that hides its persisted key', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $this->app->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $group = perimeterUserGroup();
+    $group->members()->attach(1);
+    $unkeyed = new class extends SpatieUser
+    {
+        public function getKey(): null
+        {
+            return null;
+        }
+    };
+    config()->set('auth.providers.users.model', $unkeyed::class);
+    expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [], []))
+        ->toThrow(LogicException::class, 'persisted user')
+        ->and(DB::table('user_group_user')->where('user_group_id', $group->id)->count())->toBe(1);
+});
+
+it('authorizes and invalidates removal of a scope-hidden group member', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->once();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $group = perimeterUserGroup();
+    $group->members()->attach(1);
+    $scopedUser = new class extends SpatieUser {};
+    $scopedUser::addGlobalScope('hide-fixture-user', static fn (Builder $query) => $query->where('users.id', '<>', 1));
+    config()->set('auth.providers.users.model', $scopedUser::class);
+
+    expect($group->members()->get())->toBeEmpty();
+    app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [], []);
+
+    expect(DB::table('user_group_user')->where('user_group_id', $group->id)->exists())->toBeFalse()
+        ->and(perimeterEpoch(PERIMETER_ORGANISATION, 'principal', PERIMETER_PERSON))->toBe(1)
+        ->and(app(ResourceGrantGovernanceContract::class)->authorizations)->toContain('group-member-removal');
+});
+
+it('checks containment and each new member before syncing either assignment set', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    DB::table('users')->insert([['id' => 2, 'name' => 'Allowed member'], ['id' => 3, 'name' => 'Refused member']]);
+    $group = perimeterUserGroup();
+    $writer = app(WriteResourceGrantAction::class);
+    $writer->create(proposedPerimeterGrant(['subjectKind' => GrantSubjectEnum::Group, 'subject' => $group->public_id]), isProvisioning: true);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->with(Mockery::type(UserGroup::class), 'group-role-sync', null, [], null, null)->twice();
+    $delegation->shouldReceive('assertGroupChange')->withArgs(
+        static fn (UserGroup $stored, string $operation, SpatieUser $member): bool => $stored->is($group) && $operation === 'group-membership' && $member->getKey() === 2,
+    )->once();
+    $delegation->shouldReceive('assertGroupChange')->withArgs(
+        static fn (UserGroup $stored, string $operation, SpatieUser $member): bool => $stored->is($group) && $operation === 'group-membership' && $member->getKey() === 3,
+    )->once()->andThrow(new LogicException('Second member is outside the product policy.'));
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+
+    expect(fn () => $action->syncMembershipAndRoles($group, [2], []))
+        ->toThrow(LogicException::class, 'exceeds the grantor’s live delegable resource authority');
+    createPerimeterGrant();
+    expect(fn () => $action->syncMembershipAndRoles($group, [2, 3], []))
+        ->toThrow(LogicException::class, 'Second member is outside the product policy.')
+        ->and($group->members()->count())->toBe(0);
+});
+
+it('rejects malformed or unavailable compound group assignments', function (array $memberKeys, array $roleKeys, string $error): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $group = perimeterUserGroup();
+
+    expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, $memberKeys, $roleKeys))->toThrow(LogicException::class, $error);
+})->with([
+    'associative members' => [[1 => 2], [], 'lists of persisted'],
+    'associative roles' => [[], [1 => 2], 'lists of persisted'],
+    'invalid member key' => [[true], [], 'lists of persisted'],
+    'invalid role key' => [[], ['1'], 'lists of persisted'],
+    'missing user' => [[999], [], 'persisted user'],
+]);
 
 it('keeps group grant retirement and audited deletion atomic', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
@@ -2144,17 +2279,97 @@ it('inventories only live actor grants and resolves subject public keys inside A
         'source' => 'fixture.import', 'sourcePublicId' => PERIMETER_PRODUCT, 'sourceSlot' => 0, 'sourceRevision' => 1,
     ]), isProvisioning: true);
     DB::table('resource_grants')->where('public_id', $invalidSource)->update(['source' => 'unregistered']);
+    DB::table('principals')->insert(['id' => PERIMETER_PRODUCT, 'type' => 'agent', 'organisation_id' => PERIMETER_ORGANISATION,
+        'name' => 'Other subject', 'owner_principal_id' => PERIMETER_PERSON]);
+    $writer->create(proposedPerimeterGrant(['subject' => PERIMETER_PRODUCT]), isProvisioning: true);
     $inventory = app(ResourceGrantInventoryService::class);
     $instant = now()->toDateTimeImmutable();
     $records = $inventory->forEffectiveActor($actor, 'fixture.item', $instant);
 
     expect($records->pluck('publicId')->all())->toBe([$direct, $groupGrant])
         ->and($records->pluck('grant.subject')->all())->toBe([PERIMETER_PERSON, $group->public_id])
-        ->and($inventory->forEffectiveActor(new PerimeterActorData(PERIMETER_PERSON, PERIMETER_SIBLING, 'web'), 'fixture.item', $instant))->toBeEmpty();
+        ->and($inventory->forEffectiveActor(new PerimeterActorData(PERIMETER_PERSON, PERIMETER_SIBLING, 'web'), 'fixture.item', $instant))->toBeEmpty()
+        ->and($inventory->forEffectiveActor($actor, 'unknown', $instant))->toBeEmpty();
 
     DB::table('users')->where('id', 1)->update(['is_active' => false]);
     expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
+
+    DB::table('users')->where('id', 1)->update(['is_active' => true]);
+    $this->app->instance(ResourceRegistryService::class, new ResourceRegistryService([]));
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
 });
+
+it('keeps standalone retained grant reads independent of the live perimeter', function (): void {
+    $inventory = new ResourceGrantInventoryService(app(DatabaseManager::class));
+    $publicId = createPerimeterGrant();
+    $actor = new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web');
+
+    expect($inventory->find($publicId, PERIMETER_ORGANISATION)?->publicId)->toBe($publicId)
+        ->and(fn () => $inventory->forEffectiveActor($actor, 'fixture.item', now()->toDateTimeImmutable()))
+        ->toThrow(LogicException::class, 'Resolve live grant inventory from the container.');
+});
+
+it('rejects inconsistent actor identities before reading live inventory', function (PerimeterActorData $actor): void {
+    createPerimeterGrant();
+    expect(app(ResourceGrantInventoryService::class)->forEffectiveActor($actor, 'fixture.item', now()->toDateTimeImmutable()))->toBeEmpty();
+})->with([
+    'malformed principal' => [new PerimeterActorData('not-a-uuid', PERIMETER_ORGANISATION, 'web')],
+    'malformed ceiling' => [new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web', 'not-a-uuid', true)],
+    'ceiling without credential' => [new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web', PERIMETER_CEILING)],
+    'credential without ceiling' => [new PerimeterActorData(PERIMETER_PERSON, PERIMETER_ORGANISATION, 'web', isCredential: true)],
+]);
+
+it('requires a current human owner where the actor-side inventory contract requires one', function (): void {
+    DB::table('principals')->insert(['id' => PERIMETER_PRODUCT, 'type' => 'agent', 'organisation_id' => PERIMETER_ORGANISATION,
+        'name' => 'Delegated subject', 'owner_principal_id' => PERIMETER_PERSON]);
+    $publicId = createPerimeterGrant(subject: PERIMETER_PRODUCT);
+    $actor = new PerimeterActorData(PERIMETER_PRODUCT, PERIMETER_ORGANISATION, 'web');
+    $inventory = app(ResourceGrantInventoryService::class);
+    $instant = now()->toDateTimeImmutable();
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant)->pluck('publicId')->all())->toBe([$publicId]);
+
+    $principal = DB::table('principals')->where('id', PERIMETER_PRODUCT);
+    $principal->update(['owner_principal_id' => null]);
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
+
+    $principal->update(['type' => 'instance_service']);
+    $delegated = new PerimeterActorData(PERIMETER_PRODUCT, PERIMETER_ORGANISATION, 'web', isDelegated: true);
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant)->pluck('publicId')->all())->toBe([$publicId])
+        ->and($inventory->forEffectiveActor($delegated, 'fixture.item', $instant))->toBeEmpty();
+
+    $principal->update(['owner_principal_id' => PERIMETER_CEILING]);
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
+    DB::table('principals')->where('id', PERIMETER_CEILING)->update(['type' => 'instance_service', 'owner_principal_id' => null]);
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
+
+    $principal->update(['owner_principal_id' => null, 'type' => 'ceiling']);
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty();
+});
+
+it('rechecks the actor chain in the final inventory select', function (string $principal, array $update): void {
+    DB::table('users')->insert(['id' => 2, 'name' => 'Other active user']);
+    DB::table('principals')->insert(['id' => PERIMETER_PRODUCT, 'type' => 'agent', 'organisation_id' => PERIMETER_ORGANISATION,
+        'name' => 'Delegated subject', 'owner_principal_id' => PERIMETER_PERSON]);
+    $publicId = createPerimeterGrant(subject: PERIMETER_PRODUCT);
+    $actor = new PerimeterActorData(PERIMETER_PRODUCT, PERIMETER_ORGANISATION, 'web');
+    $inventory = app(ResourceGrantInventoryService::class);
+    $instant = now()->toDateTimeImmutable();
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant)->pluck('publicId')->all())->toBe([$publicId]);
+
+    $didChange = false;
+    DB::connection()->beforeExecuting(static function (string $query) use ($principal, $update, &$didChange): void {
+        if (! $didChange && str_starts_with(strtolower($query), 'select') && str_contains($query, 'resource_grants')) {
+            $didChange = true;
+            DB::table('principals')->where('id', $principal)->update($update);
+        }
+    });
+
+    expect($inventory->forEffectiveActor($actor, 'fixture.item', $instant))->toBeEmpty()->and($didChange)->toBeTrue();
+})->with([
+    'changed owner link' => [PERIMETER_PRODUCT, ['owner_principal_id' => null]],
+    'changed actor type' => [PERIMETER_PRODUCT, ['type' => 'service']],
+    'changed owner user' => [PERIMETER_PERSON, ['user_id' => 2]],
+]);
 
 it('inventories retained revisions and preserves source high-water marks after pruning', function (): void {
     $writer = app(WriteResourceGrantAction::class);

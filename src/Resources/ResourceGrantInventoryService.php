@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Resources;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\Connection;
@@ -11,6 +12,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use LogicException;
 use Qiick\Access\Data\PerimeterActorData;
 use Qiick\Access\Data\ResourceGrantData;
 use Qiick\Access\Data\ResourceGrantInventoryData;
@@ -28,7 +30,8 @@ final readonly class ResourceGrantInventoryService
 {
     public const string INSTANCE_BOUNDARY = 'instance';
 
-    public function __construct(private DatabaseManager $database) {}
+    /** @param (Closure(): array{ResourceRegistryService, PerimeterSubjectsService})|null $perimeter Resolve the perimeter only for live actor reads. */
+    public function __construct(private DatabaseManager $database, private ?Closure $perimeter = null) {}
 
     /** Look up a retained grant by its public UUID in one exact boundary. */
     public function find(string $publicId, string $organisationId): ?ResourceGrantInventoryData
@@ -88,15 +91,19 @@ final readonly class ResourceGrantInventoryService
      */
     public function forEffectiveActor(PerimeterActorData $actor, string $resourceType, DateTimeImmutable $at): Collection
     {
-        $registry = app(ResourceRegistryService::class);
+        if (! Str::isUuid($actor->principalId) || ($actor->ceilingPrincipalId !== null && ! Str::isUuid($actor->ceilingPrincipalId))
+            || ($actor->ceilingPrincipalId !== null) !== $actor->isCredential) {
+            return new Collection;
+        }
 
-        if (! Str::isUuid($actor->principalId) || $registry->find($resourceType) === null) {
+        [$registry, $subjects] = $this->perimeter?->__invoke() ?? throw new LogicException('Resolve live grant inventory from the container.');
+
+        if ($registry->find($resourceType) === null) {
             return new Collection;
         }
 
         /** @var Connection $connection */
         $connection = $this->database->connection();
-        $subjects = app(PerimeterSubjectsService::class);
         $instant = $at->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $chain = $subjects->chain($connection, $actor->principalId, $actor->organisationId, $instant);
 

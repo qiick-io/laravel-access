@@ -95,21 +95,20 @@ final readonly class StepUpFactorRecoveryService
             } elseif (is_array($continuation) && ($continuation['version'] ?? null) === $version && is_int($continuation['verified_at'] ?? null)) {
                 $key = $continuationKey;
                 $verifiedAt = $continuation['verified_at'];
-            } elseif ($policy->canConfirm && $receipt !== null && (string) $receipt['user'] === $session->userId && $receipt['version'] === $version) {
-                $key = 'factor-recovery-used:'.hash('sha256', $receipt['id']);
+            } elseif ($policy->canConfirm && $receipt !== null && (string) $receipt->userId === $session->userId && $receipt->credentialVersion === $version) {
+                $key = 'factor-recovery-used:'.hash('sha256', $receipt->id);
 
                 if ($state->get($key) === true) {
                     return null;
                 }
-                $verifiedAt = $receipt['verified_at'];
+                $verifiedAt = $receipt->verifiedAt;
             } else {
                 return null;
             }
 
-            $expires = $verifiedAt + StepUpService::FRESHNESS;
-            $now = now()->getTimestamp();
+            $age = now()->getTimestamp() - $verifiedAt;
 
-            if ($verifiedAt > $now || $expires <= $now) {
+            if ($age < 0 || $age >= min(StepUpService::FRESHNESS, $action->freshness)) {
                 return null;
             }
 
@@ -117,6 +116,8 @@ final readonly class StepUpFactorRecoveryService
                 return response()->noContent()->header('Cache-Control', 'no-store');
             }
 
+            // A consumed receipt must remain spent even on a route with longer freshness.
+            $expires = $verifiedAt + StepUpService::FRESHNESS;
             $state->put($key, true, $expires);
             $result = $mutation(new StepUpConfirmationData(StepUpMethodEnum::RecoveryCode, $version, $verifiedAt, $action));
 

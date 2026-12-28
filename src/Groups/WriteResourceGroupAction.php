@@ -173,19 +173,21 @@ final readonly class WriteResourceGroupAction
             // sync, deletion or restore moves those of every member.
             $members = $newMember === null ? [] : [$newMember];
 
-            $storedMembers = $newMember === null ? $storedGroup->members() : null;
+            if ($newMember === null) {
+                $storedMembers = $storedGroup->members();
 
-            if ($memberKeys !== null) {
-                // Sync sees every current pivot, including members hidden by a model scope.
-                $storedMembers?->getQuery()->withoutGlobalScopes();
-            }
-
-            foreach ($storedMembers?->get() ?? [] as $member) {
-                if (! $member instanceof Authenticatable) {
-                    throw new LogicException('A resource group has an unrecognized member model.');
+                if ($memberKeys !== null) {
+                    // Sync sees every current pivot, including members hidden by a model scope.
+                    $storedMembers->getQuery()->withoutGlobalScopes();
                 }
 
-                $members[] = $member;
+                foreach ($storedMembers->get() as $member) {
+                    if (! $member instanceof Authenticatable) {
+                        throw new LogicException('A resource group has an unrecognized member model.');
+                    }
+
+                    $members[] = $member;
+                }
             }
 
             [$enrolled, $removed] = $memberKeys === null ? [[], []] : $this->membershipChanges($storedGroup, $members, $memberKeys);
@@ -200,9 +202,8 @@ final readonly class WriteResourceGroupAction
                     $this->delegation->assertGroupChange($storedGroup, $operation, $newMember, $roleIds, $startsAt, $expiresAt);
                 }
 
-                $membershipGrantor = $enrolled === [] ? null : $this->containment->authorize($storedGroup->organisation_id, 'group-membership', false);
-
                 if ($enrolled !== []) {
+                    $membershipGrantor = $this->containment->authorize($storedGroup->organisation_id, 'group-membership', false);
                     $this->containment->assertGroup($connection, $storedGroup, 'group-membership', [], $membershipGrantor);
                 }
 
@@ -265,7 +266,7 @@ final readonly class WriteResourceGroupAction
      *
      * @param  list<Model&Authenticatable>  $members
      * @param  list<int|string>  $memberKeys
-     * @return array{list<Model&Authenticatable>, list<Model&Authenticatable>}
+     * @return array{list<Model&Authenticatable>, array<int, Model&Authenticatable>}
      */
     private function membershipChanges(UserGroup $group, array $members, array $memberKeys): array
     {
@@ -280,7 +281,7 @@ final readonly class WriteResourceGroupAction
 
             $existingKeys[] = $key;
         }
-        $enrolledKeys = array_values(array_unique(array_diff($memberKeys, $existingKeys)));
+        $enrolledKeys = array_unique(array_diff($memberKeys, $existingKeys));
         $enrolled = [];
 
         foreach ($group->members()->getRelated()->newQuery()->whereKey($enrolledKeys)->get() as $member) {
@@ -295,7 +296,7 @@ final readonly class WriteResourceGroupAction
             throw new LogicException('A resource group membership needs a persisted user.');
         }
 
-        $removed = array_values(array_intersect_key($members, array_diff($existingKeys, $memberKeys)));
+        $removed = array_intersect_key($members, array_diff($existingKeys, $memberKeys));
 
         return [$enrolled, $removed];
     }

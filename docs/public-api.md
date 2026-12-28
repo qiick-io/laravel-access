@@ -74,6 +74,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `StepUpFactorsData` (class)
 - `StepUpIdentityData` (class)
 - `StepUpResponseData` (class)
+- `StepUpSignInRecoveryReceiptData` (class)
 
 ### `Qiick\Access\Enums`
 
@@ -325,6 +326,7 @@ transaction on the default grants connection. Read-only previews can use
 `inspect()` directly. Repeat the inspection and all product reads that the
 confirmation depends on under `withinTransaction()` before moving the key.
 
+Resolve `ResourceGrantInventoryService` from the container for live reads.
 `ResourceGrantInventoryService::forEffectiveActor($actor, $resourceType, $at)`
 lists live actor-side allow grants in the actor's exact boundary, in issuance
 order. It checks active principal and owner links, the grant and membership
@@ -451,7 +453,7 @@ checks isolation before the transaction begins. Call
 `AccessAuthorityLockService::acquire($connection)` first inside the
 transaction, before domain locks or snapshot reads. For a check which only
 needs to serialize with writes, pass `shouldAdvance: false`. Retry the whole
-transaction on SQLSTATE `40001`.
+transaction on SQLSTATE `40001`. Acquiring the lock requires an open transaction.
 Use
 `GuardsResourcePerimeterTrait` on protected Eloquent models and attach a
 `PerimeterRequestData` with `forPerimeter()`. An unscoped read or queue
@@ -812,7 +814,8 @@ surface is `StepUpProductContract`, `StepUpService`,
 
 When revoking database-backed browser sessions, call
 `StepUpService::lockAccountState($userId)` in the same default-connection
-transaction, before locking or deleting session rows. Use
+transaction, before locking or deleting session rows. The call throws
+`LogicException` outside that transaction. Use
 `StepUpService::invalidateSession()` to terminate each confirmation state.
 Use the public browser flows and `resetAuthenticator()` or `invalidateSession()`
 to exercise step-up behavior in product tests.
@@ -820,8 +823,11 @@ to exercise step-up behavior in product tests.
 For factor replacement, the configured step-up adapter can implement
 `StepUpFactorRecoveryContract`. Its `factorRecovery()` returns null for actions
 that cannot use recovery, or `StepUpFactorRecoveryData` with the current
-factor policy, optional replacement purpose, preflight flag, and any trusted
-sign-in recovery receipt. The product owns the action and all eligibility rules.
+factor policy, optional replacement purpose, preflight flag, and an optional
+`StepUpSignInRecoveryReceiptData`. Accept a saved recovery code only to
+replace a lost factor. After a successful recovery-code sign-in, mint one
+random receipt ID and keep that ID in trusted session state for the whole
+replacement flow. The product owns the action and all eligibility rules.
 
 `StepUpService::confirmFactorRecovery($request, $context, $code)` returns a
 `StepUpResponseData` with status 200 and `proof`, `method` and `expires_at`,
@@ -831,7 +837,9 @@ Send the proof in `X-Step-Up-Proof`.
 the mutation response, a 204 for an authorized preflight, or null when recovery
 does not apply. Both methods resolve the live browser account. Proof use and
 the mutation share the account lock and transaction. A thrown mutation
-failure rolls back proof consumption. The product still applies its route
+failure rolls back proof consumption. Recovery assurance expires at the
+shorter of the action's freshness limit and the package's five-minute limit.
+The product still applies its route
 authorization and any regular step-up fallback.
 
 ## Deprecation policy

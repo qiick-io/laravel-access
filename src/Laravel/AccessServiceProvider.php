@@ -42,6 +42,9 @@ use Qiick\Access\Passwords\PwnedPasswordVerifierService;
 use Qiick\Access\Principals\EloquentPrincipalDirectory;
 use Qiick\Access\Principals\NoPrincipalNarrowingService;
 use Qiick\Access\Principals\UserDeletionProtectionService;
+use Qiick\Access\Resources\PerimeterSubjectsService;
+use Qiick\Access\Resources\ResourceGrantInventoryService;
+use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Rules\CommonPasswordRule;
 use Qiick\Access\SuperAdminGuard;
 use ReflectionClass;
@@ -82,6 +85,12 @@ final class AccessServiceProvider extends ServiceProvider
         $this->registerPrincipals();
         $this->registerGuards();
         $this->registerPasswords();
+
+        // Retained grant reads also work without the product's live perimeter bindings.
+        $this->app->bind(ResourceGrantInventoryService::class, static fn (Application $app): ResourceGrantInventoryService => new ResourceGrantInventoryService(
+            $app->make(DatabaseManager::class),
+            static fn (): array => [$app->make(ResourceRegistryService::class), $app->make(PerimeterSubjectsService::class)],
+        ));
 
         if ($this->app->make(ConfigRepository::class)->get('access.resource_grants.enabled') === true) {
             $this->app->register(ResourceAccessServiceProvider::class);

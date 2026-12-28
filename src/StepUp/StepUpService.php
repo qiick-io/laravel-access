@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Qiick\Access\StepUp;
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\Request;
 use Illuminate\Session\Store;
+use LogicException;
 use Qiick\Access\Contracts\StepUpFactorRecoveryContract;
 use Qiick\Access\Contracts\StepUpProductContract;
 use Qiick\Access\Data\StepUpActionData;
@@ -43,6 +45,7 @@ final class StepUpService
         private readonly StepUpMethodPolicy $policy,
         private readonly StepUpCredentialService $credentials,
         private readonly StepUpRateLimitService $rateLimit,
+        private readonly DatabaseManager $database,
     ) {}
 
     public function begin(Request $request): StepUpResponseData
@@ -229,9 +232,15 @@ final class StepUpService
     /**
      * Serialize session revocation with proof operations. Call before locking
      * browser session rows in the same default-connection transaction.
+     *
+     * @throws LogicException when the caller has no open transaction on that connection
      */
     public function lockAccountState(string $userId): void
     {
+        if ($this->database->connection()->transactionLevel() === 0) {
+            throw new LogicException('The step-up account state lock requires an open transaction.');
+        }
+
         $this->store->write($userId, static fn (): null => null);
     }
 

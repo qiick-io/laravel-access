@@ -18,7 +18,8 @@ interface StepUpFactorRecoveryContract extends StepUpProductContract
 {
     /**
      * Resolve policy from the actual route, account and current factors under
-     * the account lock. Return null if this action cannot use factor recovery.
+     * the account lock. Accept a saved recovery code only to replace a lost
+     * factor. Return null for actions outside that replacement flow.
      */
     public function factorRecovery(Request $request, Authenticatable $user, StepUpActionData $action): ?StepUpFactorRecoveryData;
 }
