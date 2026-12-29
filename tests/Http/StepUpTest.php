@@ -41,6 +41,7 @@ use Qiick\Access\StepUp\StepUpService;
 use Qiick\Access\StepUp\StepUpSessionService;
 use Qiick\Access\StepUp\StepUpStateService;
 use Qiick\Access\StepUp\StepUpStoreService;
+use Qiick\Access\Testing\StepUpFixtureService;
 use Qiick\Access\Tests\Support\FakeAuthenticatable;
 use Qiick\Access\Tests\Support\FakeStepUpProductService;
 
@@ -147,6 +148,143 @@ describe('step-up browser endpoints', function (): void {
         Schema::dropIfExists('step_up_test_changes');
         Schema::dropIfExists('access_step_up_states');
     });
+
+    test('step-up fixtures share the live authenticator budget and keep accounts and factors separate', function (): void {
+        $fixtures = app(StepUpFixtureService::class);
+        $fixtures->seedAuthenticatorFailures('1', Method::Password, 99);
+        $fixtures->seedAuthenticatorFailures('1', Method::Totp, 17);
+        $fixtures->seedAuthenticatorFailures('2', Method::Password, 3);
+
+        $attempt = $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertOk()->json('attempt');
+        $this->postJson('/user/step-up/verify', ['attempt' => $attempt, 'password' => 'incorrect'])->assertUnprocessable();
+        $this->postJson('/user/step-up/begin', ['method' => 'password'])->assertTooManyRequests();
+        expect($fixtures->authenticatorFailures('1', Method::Password))->toBe(100)
+            ->and($fixtures->authenticatorFailures('1', Method::Totp))->toBe(17)
+            ->and($fixtures->authenticatorFailures('2', Method::Password))->toBe(3);
+
+        app(StepUpService::class)->resetAuthenticator('1', Method::Password);
+        expect($fixtures->authenticatorFailures('1', Method::Password))->toBeNull()
+            ->and($fixtures->authenticatorFailures('1', Method::Totp))->toBe(17);
+    });
+
+    test('step-up fixtures lock and roll back with the account transaction', function (): void {
+        $fixtures = app(StepUpFixtureService::class);
+        $fixtures->seedAuthenticatorFailures('1', Method::Passkey, 100, 'other-key');
+        $lockLevels = [];
+        DB::listen(static function (QueryExecuted $query) use (&$lockLevels): void {
+            if (str_starts_with(strtolower($query->sql), 'insert') && str_contains($query->sql, StepUpStoreService::TABLE)) {
+                $lockLevels[] = $query->connection->transactionLevel();
+            }
+        });
+
+        $connection = DB::connection();
+        $connection->beginTransaction();
+
+        try {
+            $fixtures->seedAuthenticatorFailures('1', Method::Passkey, 99, 'first-key');
+            expect($fixtures->authenticatorFailures('1', Method::Passkey, 'first-key'))->toBe(99)
+                ->and($fixtures->authenticatorFailures('1', Method::Passkey, 'other-key'))->toBe(100)
+                ->and($lockLevels)->toBe([2]);
+        } finally {
+            $connection->rollBack();
+        }
+
+        expect($fixtures->authenticatorFailures('1', Method::Passkey, 'first-key'))->toBeNull()
+            ->and($fixtures->authenticatorFailures('1', Method::Passkey, 'other-key'))->toBe(100)
+            ->and($fixtures->authenticatorFailures('1', Method::Passkey))->toBeNull();
+    });
+
+    test('step-up fixtures refuse negative counts and use outside the test environment', function (): void {
+        $fixtures = app(StepUpFixtureService::class);
+        expect(fn () => $fixtures->seedAuthenticatorFailures('1', Method::Password, -1))
+            ->toThrow(LogicException::class, 'cannot be negative');
+        $fixtures->seedAuthenticatorFailures('1', Method::Password, 0);
+        expect($fixtures->authenticatorFailures('1', Method::Password))->toBe(0);
+
+        $this->app['env'] = 'production';
+
+        try {
+            expect(fn () => app(StepUpFixtureService::class))->toThrow(LogicException::class, 'is test-only')
+                ->and(fn () => $fixtures->seedAuthenticatorFailures('1', Method::Password, 100))->toThrow(LogicException::class, 'is test-only');
+        } finally {
+            $this->app['env'] = 'testing';
+        }
+
+        expect($fixtures->authenticatorFailures('1', Method::Password))->toBe(0);
+    });
+
+    test('step-up confirmation fixtures keep browser sessions separate and respect termination and expiry', function (): void {
+        $this->freezeTime();
+        $fixtures = app(StepUpFixtureService::class);
+        $product = stepUpProduct();
+        $sessionId = session()->getId();
+        $otherSession = 'other-browser-session';
+        $action = $product->action;
+        $factors = $product->factors;
+
+        expect($fixtures->seedConfirmation('1', $sessionId, $action, $factors))->toBeNull()
+            ->and($fixtures->hasRecentConfirmation('1', $sessionId))->toBeTrue()
+            ->and($fixtures->hasRecentConfirmation('1', $otherSession))->toBeFalse()
+            ->and($fixtures->hasRecentConfirmation('2', $sessionId))->toBeFalse()
+            ->and($fixtures->isSessionTerminated('1', $sessionId))->toBeFalse();
+        $this->get('/test-security')->assertNoContent();
+        $fixtures->seedConfirmation('1', $otherSession, $action, $factors);
+
+        app(StepUpService::class)->invalidateSession('1', $sessionId);
+        expect($fixtures->hasRecentConfirmation('1', $sessionId))->toBeFalse()
+            ->and($fixtures->hasRecentConfirmation('1', $otherSession))->toBeTrue()
+            ->and($fixtures->isSessionTerminated('1', $sessionId))->toBeTrue()
+            ->and($fixtures->isSessionTerminated('1', $otherSession))->toBeFalse()
+            ->and(fn () => $fixtures->seedConfirmation('1', $sessionId, $action, $factors))
+            ->toThrow(LogicException::class, 'terminated session');
+
+        $this->travel(StepUpService::FRESHNESS)->seconds();
+        expect($fixtures->hasRecentConfirmation('1', $otherSession))->toBeFalse()
+            ->and($fixtures->isSessionTerminated('1', $sessionId))->toBeFalse();
+    });
+
+    test('step-up confirmation fixtures issue a single-use proof for the exact action', function (): void {
+        $fixtures = app(StepUpFixtureService::class);
+        $product = stepUpProduct();
+        $action = new StepUpActionData('personal-data', 'draft:1', Requirement::Recent, requiresSingleUse: true);
+        $product->action = $action;
+        $proof = $fixtures->seedConfirmation('1', session()->getId(), $action, $product->factors);
+
+        expect($proof)->toBeString()->toHaveLength(64)
+            ->and($fixtures->hasRecentConfirmation('1', session()->getId()))->toBeFalse();
+
+        $product->action = new StepUpActionData('personal-data', 'draft:2', Requirement::Recent, requiresSingleUse: true);
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
+        $product->action = $action;
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertNoContent();
+        $this->postJson('/test-mutation', ['proof' => $proof])->assertStatus(423);
+    });
+
+    test('step-up confirmation fixtures need an eligible local factor', function (StepUpFactorsData $factors): void {
+        expect(fn () => app(StepUpFixtureService::class)->seedConfirmation('1', session()->getId(), stepUpProduct()->action, $factors))
+            ->toThrow(LogicException::class, 'requires an eligible local method');
+    })->with([
+        'no factors' => [new StepUpFactorsData('initial', hasPassword: false)],
+        'identity provider only' => [new StepUpFactorsData('initial', hasPassword: false, issuer: 'https://idp.example.test', subject: 'linked')],
+    ]);
+
+    test('step-up confirmation fixtures store a proof only up to the action freshness limit', function (int $actionFreshness, int $storedFreshness): void {
+        $this->freezeTime();
+        $product = stepUpProduct();
+        $sessionId = session()->getId();
+        $action = new StepUpActionData('personal-data', 'draft:1', Requirement::Recent, requiresSingleUse: true, freshness: $actionFreshness);
+        $proof = app(StepUpFixtureService::class)->seedConfirmation('1', $sessionId, $action, $product->factors);
+        $key = StepUpSessionService::prefix($sessionId).'proof:'.hash('sha256', $proof);
+        $read = static fn (): mixed => app(StepUpStoreService::class)->read('1', static fn (StepUpStateService $state): mixed => $state->get($key));
+
+        $this->travel($storedFreshness - 1)->seconds();
+        expect($read())->toBeInstanceOf(StepUpConfirmationData::class);
+        $this->travel(1)->seconds();
+        expect($read())->toBeNull();
+    })->with([
+        'shorter action window' => [30, 30],
+        'package freshness ceiling' => [600, StepUpService::FRESHNESS],
+    ]);
 
     test('factor recovery opts in via product policy and issues one live proof for the replacement', function (): void {
         $this->freezeTime();

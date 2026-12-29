@@ -13,6 +13,7 @@ use Qiick\Access\Resources\PerimeterEvaluatorService;
 use Qiick\Access\Resources\ResourceGrantIntegrityService;
 use Qiick\Access\Resources\ResourceGrantInventoryService;
 use Qiick\Access\StepUp\StepUpService;
+use Qiick\Access\Testing\StepUpFixtureService;
 
 it('preserves the bootstrap event payload', function (): void {
     $properties = (new ReflectionClass(InstanceSuperAdminBootstrappedEvent::class))->getProperties(ReflectionProperty::IS_PUBLIC);
@@ -178,4 +179,9 @@ it('preserves the signatures of the product integration API', function (string $
     [StepUpService::class, 'confirmFactorRecovery', 'confirmFactorRecovery(Illuminate\Http\Request $request, string $context, string $code): Qiick\Access\Data\StepUpResponseData'],
     [StepUpService::class, 'consumeFactorRecovery', 'consumeFactorRecovery(Illuminate\Http\Request $request, Qiick\Access\Data\StepUpActionData $action, Closure $mutation): ?Symfony\Component\HttpFoundation\Response'],
     [StepUpFactorRecoveryContract::class, 'factorRecovery', 'factorRecovery(Illuminate\Http\Request $request, Illuminate\Contracts\Auth\Authenticatable $user, Qiick\Access\Data\StepUpActionData $action): ?Qiick\Access\Data\StepUpFactorRecoveryData'],
+    [StepUpFixtureService::class, 'seedAuthenticatorFailures', 'seedAuthenticatorFailures(string $userId, Qiick\Access\Enums\StepUpMethodEnum $method, int $failures, ?string $credentialId = NULL): void'],
+    [StepUpFixtureService::class, 'authenticatorFailures', 'authenticatorFailures(string $userId, Qiick\Access\Enums\StepUpMethodEnum $method, ?string $credentialId = NULL): ?int'],
+    [StepUpFixtureService::class, 'seedConfirmation', 'seedConfirmation(string $userId, string $sessionId, Qiick\Access\Data\StepUpActionData $action, Qiick\Access\Data\StepUpFactorsData $factors): ?string'],
+    [StepUpFixtureService::class, 'hasRecentConfirmation', 'hasRecentConfirmation(string $userId, string $sessionId): bool'],
+    [StepUpFixtureService::class, 'isSessionTerminated', 'isSessionTerminated(string $userId, string $sessionId): bool'],
 ]);

@@ -192,12 +192,36 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `PerimeterConformanceService` (class)
 - `ProbeAbility` (class)
 - `ResourcePerimeterScanner` (class)
+- `StepUpFixtureService` (class)
 - `TrustApiGuardInConsole` (class)
 
 The four fakes implement the app-provided authorization, role catalogue and
 two-factor contracts for Testbench and product tests. Test code binds them
 explicitly. Constructing one in a Laravel application outside a unit-test run
 (`APP_ENV=testing`) throws a `LogicException`.
+
+#### Step-up test fixtures
+
+Resolve `StepUpFixtureService` from the container in a Laravel test with the
+step-up state migration applied. Construction and use outside a Laravel
+unit-test run throw `LogicException`. Use the real begin, verify and reset
+flows when the test covers authentication itself.
+
+- `seedAuthenticatorFailures(string $userId, StepUpMethodEnum $method, int $failures, ?string $credentialId = null): void`
+  seeds one durable authenticator failure counter under the account lock.
+  Pass the login identifier and an individual authenticator method. For a
+  passkey, pass its credential ID. To exercise lockout, seed 100 failures.
+- `authenticatorFailures(string $userId, StepUpMethodEnum $method, ?string $credentialId = null): ?int`
+  reads that counter. It returns `null` when the counter is absent or has been cleared.
+- `seedConfirmation(string $userId, string $sessionId, StepUpActionData $action, StepUpFactorsData $factors): ?string`
+  prepares reusable confirmation or returns a single-use proof for the supplied
+  action. Pass the product-resolved action and current factors. The fixture
+  requires an eligible local method and refuses a terminated session.
+- `hasRecentConfirmation(string $userId, string $sessionId): bool` and
+  `isSessionTerminated(string $userId, string $sessionId): bool` inspect the
+  stored reusable confirmation and session invalidation marker during their
+  lifetimes. To check authorization against live route and factor policy, use
+  `StepUpProtectionService`.
 
 ## Behaviour frozen at 1.0
 
