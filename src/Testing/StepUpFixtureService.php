@@ -37,14 +37,14 @@ final readonly class StepUpFixtureService
             throw new LogicException('An authenticator failure count cannot be negative.');
         }
 
-        $key = StepUpStateService::factorKey($method, $credentialId);
+        $key = self::authenticatorKey($method, $credentialId);
         $this->store()->write($userId, static fn (StepUpStateService $state) => $state->put($key, $failures));
     }
 
     /** Null identifies a budget with no stored failures, including one cleared by sign-in. */
     public function authenticatorFailures(string $userId, StepUpMethodEnum $method, ?string $credentialId = null): ?int
     {
-        $key = StepUpStateService::factorKey($method, $credentialId);
+        $key = self::authenticatorKey($method, $credentialId);
 
         return $this->store()->read($userId, static function (StepUpStateService $state) use ($key): ?int {
             $failures = $state->get($key);
@@ -105,6 +105,15 @@ final readonly class StepUpFixtureService
         $key = StepUpSessionService::prefix($sessionId).'terminated';
 
         return $this->store()->read($userId, static fn (StepUpStateService $state): bool => $state->get($key) === true);
+    }
+
+    private static function authenticatorKey(StepUpMethodEnum $method, ?string $credentialId): string
+    {
+        if ($method === StepUpMethodEnum::PasswordAndTotp) {
+            throw new LogicException('Use Password or Totp for their separate failure counters.');
+        }
+
+        return StepUpStateService::factorKey($method, $credentialId);
     }
 
     private function store(): StepUpStoreService

@@ -213,6 +213,8 @@ flows when the test covers authentication itself.
   passkey, pass its credential ID. To exercise lockout, seed 100 failures.
 - `authenticatorFailures(string $userId, StepUpMethodEnum $method, ?string $credentialId = null): ?int`
   reads that counter. It returns `null` when the counter is absent or has been cleared.
+  Both counter methods throw `LogicException` for `PasswordAndTotp`. Use
+  `Password` and `Totp` to seed or read the individual counters.
 - `seedConfirmation(string $userId, string $sessionId, StepUpActionData $action, StepUpFactorsData $factors): ?string`
   prepares reusable confirmation or returns a single-use proof for the supplied
   action. Pass the product-resolved action and current factors. The fixture

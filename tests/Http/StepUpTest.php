@@ -213,6 +213,15 @@ describe('step-up browser endpoints', function (): void {
         expect($fixtures->authenticatorFailures('1', Method::Password))->toBe(0);
     });
 
+    test('step-up fixtures reject the combined password and TOTP method for failure counters', function (Closure $operation): void {
+        $fixtures = app(StepUpFixtureService::class);
+
+        expect(fn () => $operation($fixtures))->toThrow(LogicException::class, 'Use Password or Totp for their separate failure counters.');
+    })->with([
+        'seed' => [static fn (StepUpFixtureService $fixtures) => $fixtures->seedAuthenticatorFailures('1', Method::PasswordAndTotp, 100)],
+        'read' => [static fn (StepUpFixtureService $fixtures) => $fixtures->authenticatorFailures('1', Method::PasswordAndTotp)],
+    ]);
+
     test('step-up confirmation fixtures keep browser sessions separate and respect termination and expiry', function (): void {
         $this->freezeTime();
         $fixtures = app(StepUpFixtureService::class);
