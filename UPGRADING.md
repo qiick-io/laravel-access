@@ -8,6 +8,31 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.11 to 1.0.0-rc.12
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.12
+php artisan access:check
+```
+
+The update uses the existing schema, configuration and routes. Products need
+no integration changes unless they adopt the first-admin bootstrap API.
+
+- **Installers.** Resolve `Qiick\Access\Groups\BootstrapInstanceSuperAdminAction`
+  from the container and call `execute($user)` for the persisted active user
+  before signing them in. Keep the product's one-time setup claim verification
+  or use an operator-controlled installer. Seed the reserved global role for
+  the user's guard first. The action claims bootstrap and writes the group
+  assignment atomically. If a surrounding setup transaction receives SQLSTATE
+  `40001`, retry that whole transaction. Continue to use the normal authorization
+  and step-up flow for subsequent changes.
+- **Audit.** Listen for `Qiick\Access\Events\InstanceSuperAdminBootstrappedEvent`
+  if the product records the grant. It fires after the outer transaction
+  commits and carries the `groupPublicId` and nullable `userPublicId`.
+
+See the [bootstrap contract](docs/public-api.md#first-instance-super-admin)
+for group eligibility and refusal conditions.
+
 ## From 1.0.0-rc.10 to 1.0.0-rc.11
 
 ```bash
