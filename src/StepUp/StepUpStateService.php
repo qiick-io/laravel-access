@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\Access\StepUp;
 
+use Qiick\Access\Enums\StepUpMethodEnum;
+
 /**
  * State can only be changed inside its account's transaction.
  *
@@ -11,6 +13,14 @@ namespace Qiick\Access\StepUp;
  */
 final class StepUpStateService
 {
+    /** A passkey failure belongs to the individual credential. */
+    public static function factorKey(StepUpMethodEnum $method, ?string $credentialId = null): string
+    {
+        $key = 'factor:'.$method->value;
+
+        return $method === StepUpMethodEnum::Passkey && $credentialId !== null ? $key.':'.hash('sha256', $credentialId) : $key;
+    }
+
     /** @param array<string, array{expires: ?int, value: mixed}> $entries */
     public function __construct(public array $entries)
     {
