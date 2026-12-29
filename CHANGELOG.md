@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.13] - 2026-12-29
+
+### Added
+
+- Product tests can use `Testing\StepUpFixtureService` to seed and inspect authenticator lockout counters, prepare local confirmation and inspect session invalidation (#233).
+
+### Upgrade notes
+
+- Replace direct step-up store, state and session access in product tests with the fixture service. The release uses the existing schema, configuration and routes. See [Upgrading](UPGRADING.md#from-100-rc12-to-100-rc13).
+
 ## [1.0.0-rc.12] - 2026-12-29
 
 ### Added
@@ -885,7 +895,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.12...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.13...HEAD
+[1.0.0-rc.13]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.9...v1.0.0-rc.10
