@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.12] - 2026-12-29
+
+### Added
+
+- **Installation.** Use `BootstrapInstanceSuperAdminAction` to assign the first instance super-admin in a verified setup flow. `InstanceSuperAdminBootstrappedEvent` provides the group and user public IDs for auditing after commit (#230).
+
+### Upgrade notes
+
+- The package uses the existing schema, configuration and routes. See [UPGRADING](UPGRADING.md#from-100-rc11-to-100-rc12) to adopt the bootstrap action and its audit event.
+
 ## [1.0.0-rc.11] - 2026-12-28
 
 ### Added
@@ -875,7 +885,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.11...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.12...HEAD
+[1.0.0-rc.12]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.8...v1.0.0-rc.9

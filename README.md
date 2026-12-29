@@ -107,6 +107,16 @@ traffic. Use it as a deploy gate.
 
 In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-access-add-permission/SKILL.md).
 
+### First instance super-admin
+
+For group-backed installations, resolve `BootstrapInstanceSuperAdminAction`
+from the container. Call `execute($user)` after verifying the product's
+one-time setup claim or from an operator-controlled installer, before signing
+in the new administrator. Seed the reserved global role for the user's guard
+first and pass the persisted, active account. Close setup after the
+transaction commits. Listen for `InstanceSuperAdminBootstrappedEvent` to record
+the grant in the product audit log. See the [bootstrap contract](docs/public-api.md#first-instance-super-admin).
+
 ## Configuration
 
 The package reads `config/access.php`. Copy it by hand during the install (step 1), or publish it later with
@@ -295,6 +305,7 @@ supported models and invalidation rules.
 | Threat | Mitigation |
 | --- | --- |
 | Super-admin elevation through a key, grant or public door | `Gate::before` step 2 abstains for API actors; Spatie's permission callback off |
+| Replayed or concurrent first super-admin setup | The product verifies its setup claim. The bootstrap action requires unattended authority and checks for existing assignments under the shared authority lock. The one-time marker commits with the grant. |
 | Future model-less check on an API path | Step 2 unconditional; `permission:` middleware and trait give API actors only scopes ∩ the owner ceiling (assigned permissions, the vocabulary for a super-admin owner), never the Gate bypass, and deny them when no `ApiActorScopeCheckContract` is bound; Policies use the resolver, never `$actor->can(<permission>)` |
 | Forged actor kind | Context bound only after verification; resolver never reads request input; either-signal rule |
 | Job escaping the key's limits | `CarriesActorContext` job middleware |
@@ -307,7 +318,7 @@ supported models and invalidation rules.
 | 2FA skipped | API actors exempt but get no Gate pass; exempt list minimal |
 | Missing binding failing open | Boot check |
 | Domain logic leaking into the package | Arch test against `App\`; no domain hook |
-| A deleted user keeping a principal, or erasure leaving a principal behind | `principals.user_id` is `ON DELETE RESTRICT`, so the database refuses any hard delete of a user with principals; `AccessEraser`, run by the product's erasure orchestrator, erases and unlinks them before the user row goes; `UserDeletionGuard` turns an Eloquent hard delete into `UserHasPrincipalsException` (a soft delete keeps the row and passes) |
+| A deleted user keeping a principal, or erasure leaving a principal behind | `principals.user_id` is `ON DELETE RESTRICT`. Run `AccessEraser` from the product's erasure orchestrator to erase and unlink principals before deleting the user row. The Eloquent deletion listener raises `UserHasPrincipalsException` on a hard delete while principals are linked. A soft delete keeps the row. |
 | A principal owned across organisations, or a deactivated owner still counting | Owners must be active and in the same organisation; `isActive()` walks the owner chain uncached and counts a chain longer than eight (a cycle included) as inactive; deactivation cascades to every owned principal in one transaction and `PrincipalDeactivatedEvent` fires after commit |
 | Two principals for one membership, two instance principals of one type, or an organisation-less member | Membership unique index on every engine; with `access.principals.organisation_required`, the instance singleton index and the organisation CHECK (triggers on SQLite); race-safe `forMember()` and `instance()` |
 | Principals config drifting from the schema | `Testing\AssertsPrincipalsSchema` proves the refusals on the product's migrated database |
