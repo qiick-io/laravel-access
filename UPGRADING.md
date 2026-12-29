@@ -8,13 +8,27 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## After 1.0.0-rc.12
+## From 1.0.0-rc.12 to 1.0.0-rc.13
 
-In product tests, replace calls to the step-up store, state and session
-internals with [`Testing\StepUpFixtureService`](docs/public-api.md#step-up-test-fixtures).
-Pass the account's login identifier, the factor enum and the passkey
-credential ID when applicable. Use the fixture's session methods for tests
-that arrange confirmation or inspect state after revoking browser sessions.
+```bash
+composer require qiick/laravel-access:1.0.0-rc.13
+php artisan access:check
+```
+
+This update uses the existing schema, configuration and routes. Products
+only need to change tests that access the internal step-up store, state or
+session services. Resolve [`Testing\StepUpFixtureService`](docs/public-api.md#step-up-test-fixtures)
+from the container in a Laravel test with the step-up state migration applied.
+
+- Use `seedAuthenticatorFailures()` and `authenticatorFailures()` to set and
+  read a counter for an account's login identifier and individual factor.
+  Use `Password` and `Totp` separately for a combined step-up and pass the
+  credential ID for passkey-specific counters.
+- Use `seedConfirmation()` with the account's login identifier, browser
+  session ID, product-resolved action and current factors. It returns a proof
+  for a single-use action and `null` for reusable confirmation.
+- Use `hasRecentConfirmation()` and `isSessionTerminated()` to inspect the
+  stored confirmation and invalidation marker after session revocation.
 
 ## From 1.0.0-rc.11 to 1.0.0-rc.12
 
