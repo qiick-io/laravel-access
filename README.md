@@ -146,6 +146,8 @@ and audit integrations. Use the [step-up integration guide](docs/step-up.md)
 to wire those bindings and configure assurance for linked identity providers.
 Products that let users replace a lost factor can opt in through
 [`StepUpFactorRecoveryContract`](docs/public-api.md#step-up-confirmation).
+Product tests that need a preset failure counter or confirmation can use
+[`Testing\StepUpFixtureService`](docs/public-api.md#step-up-test-fixtures).
 
 Actions using `StrongOrPasswordOnly`, including local password changes, email
 changes and account deletion, require strong confirmation when the user signs

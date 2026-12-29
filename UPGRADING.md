@@ -8,6 +8,14 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## After 1.0.0-rc.12
+
+In product tests, replace calls to the step-up store, state and session
+internals with [`Testing\StepUpFixtureService`](docs/public-api.md#step-up-test-fixtures).
+Pass the account's login identifier, the factor enum and the passkey
+credential ID when applicable. Use the fixture's session methods for tests
+that arrange confirmation or inspect state after revoking browser sessions.
+
 ## From 1.0.0-rc.11 to 1.0.0-rc.12
 
 ```bash

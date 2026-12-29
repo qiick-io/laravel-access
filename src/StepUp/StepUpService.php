@@ -89,7 +89,7 @@ final class StepUpService
             if ($state->get($session->prefix.'terminated') === true) {
                 return $this->reject($request, 'begin.caller_denied', 403);
             }
-            $passkeys = array_values(array_filter($factors->passkeyIds, fn (string $id): bool => $this->failures($state, $this->factorKey(Method::Passkey, $id)) < self::AUTHENTICATOR_FAILURE_LIMIT));
+            $passkeys = array_values(array_filter($factors->passkeyIds, fn (string $id): bool => $this->failures($state, StepUpStateService::factorKey(Method::Passkey, $id)) < self::AUTHENTICATOR_FAILURE_LIMIT));
             $methods = array_filter($methods, fn (Method $option): bool => $option === Method::Passkey
                 ? $passkeys !== []
                 : $this->canVerifyAuthenticator($state, $option));
@@ -218,7 +218,7 @@ final class StepUpService
     {
         $this->store->write($userId, function (StepUpStateService $state) use ($method, $credentialId): void {
             foreach ($this->authenticators($method) as $authenticator) {
-                $state->take($this->factorKey($authenticator, $credentialId));
+                $state->take(StepUpStateService::factorKey($authenticator, $credentialId));
             }
         });
     }
@@ -371,14 +371,14 @@ final class StepUpService
             $failedAuthenticator = $method === Method::PasswordAndTotp ? ($hasVerifiedPassword ? Method::Totp : Method::Password) : $method;
 
             if ($method === Method::PasswordAndTotp && $hasVerifiedPassword) {
-                $state->take($this->factorKey(Method::Password));
+                $state->take(StepUpStateService::factorKey(Method::Password));
             }
 
-            return $this->failure($request, $state, $session, $method, $totp === false ? 'verify.otp_replay' : 'verify.validation_failed', $this->factorKey($failedAuthenticator, $passkeyId));
+            return $this->failure($request, $state, $session, $method, $totp === false ? 'verify.otp_replay' : 'verify.validation_failed', StepUpStateService::factorKey($failedAuthenticator, $passkeyId));
         }
 
         foreach ($this->authenticators($method) as $authenticator) {
-            $state->take($this->factorKey($authenticator, $passkeyId));
+            $state->take(StepUpStateService::factorKey($authenticator, $passkeyId));
         }
         $verifiedAt = $identity === null ? now()->getTimestamp() : min(now()->getTimestamp(), $identity->authenticatedAt);
         $freshness = min(self::FRESHNESS, $action->freshness);
@@ -436,19 +436,12 @@ final class StepUpService
     private function canVerifyAuthenticator(StepUpStateService $state, Method $method, ?string $credentialId = null): bool
     {
         foreach ($this->authenticators($method) as $authenticator) {
-            if ($this->failures($state, $this->factorKey($authenticator, $credentialId)) >= self::AUTHENTICATOR_FAILURE_LIMIT) {
+            if ($this->failures($state, StepUpStateService::factorKey($authenticator, $credentialId)) >= self::AUTHENTICATOR_FAILURE_LIMIT) {
                 return false;
             }
         }
 
         return true;
-    }
-
-    private function factorKey(Method $method, ?string $credentialId = null): string
-    {
-        $key = 'factor:'.$method->value;
-
-        return $method === Method::Passkey && $credentialId !== null ? $key.':'.hash('sha256', $credentialId) : $key;
     }
 
     private function rejectUnboundVerification(Request $request, bool $isCallback, ?string $userId, bool $isCallerDenied = false): StepUpResponseData
