@@ -651,6 +651,36 @@ it('accepts only canonical member keys in a combined sync and stores the users i
     'null' => [null],
 ]);
 
+it('refuses a combined sync when the loaded users differ from the requested keys', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert([['id' => 2, 'name' => 'Joined twice'], ['id' => 3, 'name' => 'Not joined']]);
+    Schema::create('perimeter_user_tags', static function (Blueprint $table): void {
+        $table->foreignId('user_id');
+    });
+    DB::table('perimeter_user_tags')->insert([['user_id' => 2], ['user_id' => 2]]);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    // A product scope that joins a one-to-many relation returns user 2 twice and hides user 3.
+    SpatieUser::addGlobalScope('tagged', static fn ($query) => $query->join('perimeter_user_tags', 'perimeter_user_tags.user_id', '=', 'users.id'));
+
+    try {
+        expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [2, 3], [$role]))
+            ->toThrow(LogicException::class, 'persisted user')
+            ->and($group->members()->count())->toBe(0);
+
+        app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [2], [$role]);
+        expect($group->members()->withoutGlobalScopes()->pluck('users.id')->all())->toBe([2])
+            ->and(collect(app(ResourceGrantGovernanceContract::class)->snapshots)->where('operation', 'group-membership'))->toHaveCount(1);
+    } finally {
+        SpatieUser::clearBootedModels();
+    }
+});
+
 it('proves a new member of a combined sync with the new role set', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
     config()->set('access.resource_grants.enabled', true);

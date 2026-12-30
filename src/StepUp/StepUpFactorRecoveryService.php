@@ -45,7 +45,10 @@ final readonly class StepUpFactorRecoveryService
             }
 
             if (! $this->product->consumeRecoveryCode($session->user, $code)) {
-                return $failure($state);
+                $result = $failure($state);
+
+                // The endpoint keeps its empty 422 body; only the terminating response differs.
+                return $result->isSessionTerminated ? $result : new StepUpResponseData(422, []);
             }
 
             $proof = self::PROOF_PREFIX.bin2hex(random_bytes(32));

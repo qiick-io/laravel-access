@@ -358,7 +358,7 @@ describe('step-up browser endpoints', function (): void {
         $sessionId = session()->getId();
 
         foreach (range(1, 4) as $ignored) {
-            $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertUnprocessable();
+            $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertUnprocessable()->assertExactJson([]);
         }
 
         $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertStatus(401)->assertExactJson(['code' => 'step_up_session_terminated']);

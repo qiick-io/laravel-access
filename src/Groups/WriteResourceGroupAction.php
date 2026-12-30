@@ -332,12 +332,19 @@ final readonly class WriteResourceGroupAction
                 throw new LogicException('A resource group membership needs a persisted user.');
             }
 
-            $enrolled[] = $member;
+            // A product scope that joins rows can return one user twice: keep one model per key.
+            $enrolled[(string) $loadedKey] ??= $member;
         }
 
-        if (count($enrolled) !== count($enrolledKeys)) {
+        $loadedKeys = array_map(strval(...), array_keys($enrolled));
+        sort($loadedKeys);
+        sort($requestedKeys);
+
+        if ($loadedKeys !== $requestedKeys) {
             throw new LogicException('A resource group membership needs a persisted user.');
         }
+
+        $enrolled = array_values($enrolled);
 
         $removed = array_intersect_key($members, array_diff($existingKeys, $memberKeys));
 
