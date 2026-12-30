@@ -11,9 +11,9 @@ See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 ## Unreleased
 
 - **Group assignments.** `WriteResourceGroupAction::syncMembershipAndRoles()`
-  now validates member keys strictly. Pass persisted keys in their canonical
-  form, for example the `int` key of the loaded user; other keys throw a
-  `LogicException`. The product delegation hook now receives the new role set
+  now validates member keys strictly. Pass the persisted keys as stored, for
+  example the `int` key of the loaded user; a key that does not match exactly
+  one user throws a `LogicException`. The product delegation hook now receives the new role set
   for each new member of a combined sync.
 - **Factor recovery.** A rejected code in `confirmFactorRecovery()` now counts
   toward the step-up session failure limit. At the limit the response is 401

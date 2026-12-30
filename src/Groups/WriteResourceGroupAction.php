@@ -89,8 +89,8 @@ final readonly class WriteResourceGroupAction
      * Replace the member and role sets in one guarded transaction. Existing
      * memberships retain their windows and new memberships start immediately.
      *
-     * Member keys must be canonical: a positive int or digit string for an
-     * integer key, the exact stored value for a string key. The delegation
+     * Each member key must equal the stored key exactly, compared as a
+     * string, so `2` and `'2'` match but `'02'` and `'2.9'` do not. The delegation
      * hook receives the new role set for each new member.
      *
      * @param  list<int|string>  $memberKeys  Persisted keys of product users.
@@ -99,11 +99,10 @@ final readonly class WriteResourceGroupAction
     public function syncMembershipAndRoles(UserGroup $group, array $memberKeys, array $roleKeys): void
     {
         if (! array_is_list($memberKeys) || ! array_is_list($roleKeys)
+            || ! array_all($memberKeys, static fn (mixed $key): bool => is_int($key) || is_string($key))
             || ! array_all($roleKeys, static fn (mixed $key): bool => is_int($key))) {
             throw new LogicException('Group assignments require lists of persisted member and role keys.');
         }
-
-        $memberKeys = self::canonicalMemberKeys($group, $memberKeys);
 
         $this->change($group, 'group-role-sync', null, $roleKeys, static function (UserGroup $storedGroup, array $memberChanges) use ($roleKeys): void {
             if ($memberChanges['detach'] !== []) {
@@ -116,30 +115,6 @@ final readonly class WriteResourceGroupAction
 
             $storedGroup->roles()->sync($roleKeys);
         }, memberKeys: $memberKeys);
-    }
-
-    /**
-     * The database may convert a key it is given differently from the query
-     * that loads the user, so only keys in their canonical form are accepted.
-     *
-     * @param  list<mixed>  $memberKeys
-     * @return list<int|string>
-     */
-    private static function canonicalMemberKeys(UserGroup $group, array $memberKeys): array
-    {
-        $isIntegerKey = in_array($group->members()->getRelated()->getKeyType(), ['int', 'integer'], true);
-        $canonical = [];
-
-        foreach ($memberKeys as $key) {
-            $canonical[] = match (true) {
-                $isIntegerKey && is_int($key) && $key > 0 => $key,
-                $isIntegerKey && is_string($key) && preg_match('/\A[1-9][0-9]*\z/', $key) === 1 && is_int($id = filter_var($key, FILTER_VALIDATE_INT)) => $id,
-                ! $isIntegerKey && is_string($key) && $key !== '' => $key,
-                default => throw new LogicException('Group assignments require lists of persisted member and role keys.'),
-            };
-        }
-
-        return $canonical;
     }
 
     /** @api */
@@ -174,7 +149,7 @@ final readonly class WriteResourceGroupAction
     }
 
     /** @param list<int> $roleIds
-     * @param  Closure(UserGroup, array{attach: list<mixed>, detach: list<mixed>}): void  $apply
+     * @param  Closure(UserGroup, array{attach: list<Model&Authenticatable>, detach: array<int, Model&Authenticatable>}): void  $apply
      * @param  list<int|string>|null  $memberKeys
      */
     private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false, ?array $memberKeys = null): void
@@ -230,10 +205,7 @@ final readonly class WriteResourceGroupAction
             $members = [...$members, ...$enrolled];
             // The pivot changes only by the users loaded and checked above. Laravel's sync()
             // compares keys loosely, so a text key such as `1` could be skipped after `01`.
-            $memberChanges = [
-                'attach' => array_map(static fn (Model $member): mixed => $member->getKey(), $enrolled),
-                'detach' => array_values(array_map(static fn (Model $member): mixed => $member->getKey(), $removed)),
-            ];
+            $memberChanges = ['attach' => $enrolled, 'detach' => $removed];
 
             $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning, $enrolled, $removed, $memberChanges): void {
                 if ($isEnrolment) {
@@ -325,7 +297,7 @@ final readonly class WriteResourceGroupAction
             $existingKeys[] = $key;
         }
         $enrolledKeys = array_unique(array_diff($memberKeys, $existingKeys));
-        $requestedKeys = array_map(strval(...), array_values($enrolledKeys));
+        $requestedKeys = array_map(strval(...), $enrolledKeys);
         $loadedKeys = [];
         $enrolled = [];
 
@@ -334,15 +306,9 @@ final readonly class WriteResourceGroupAction
                 throw new LogicException('A resource group has an unrecognized member model.');
             }
 
-            // A collation can match a key that differs from the stored one, for example in case.
             $loadedKey = $member->getKey();
 
-            if (! (is_int($loadedKey) || is_string($loadedKey)) || ! in_array((string) $loadedKey, $requestedKeys, true)) {
-                throw new LogicException('A resource group membership needs a persisted user.');
-            }
-
-            // A product scope that joins rows can return one user twice; that query is not trusted.
-            if (in_array((string) $loadedKey, $loadedKeys, true)) {
+            if (! is_int($loadedKey) && ! is_string($loadedKey)) {
                 throw new LogicException('A resource group membership needs a persisted user.');
             }
 
@@ -350,11 +316,9 @@ final readonly class WriteResourceGroupAction
             $enrolled[] = $member;
         }
 
-        // Default sorting compares numeric strings as numbers, so `1` and `01` would tie.
-        sort($loadedKeys, SORT_STRING);
-        sort($requestedKeys, SORT_STRING);
-
-        if ($loadedKeys !== $requestedKeys) {
+        // The query can match a key other than the one requested (an integer cast, a collation),
+        // and a joining scope can return one user twice: the loaded keys must equal the request exactly.
+        if (count($loadedKeys) !== count($requestedKeys) || array_diff($requestedKeys, $loadedKeys) !== []) {
             throw new LogicException('A resource group membership needs a persisted user.');
         }
 

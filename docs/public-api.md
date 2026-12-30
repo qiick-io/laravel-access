@@ -833,10 +833,9 @@ When resource grants are enabled, use `WriteResourceGroupAction::addMember()`,
 for their corresponding group operations. Use
 `WriteResourceGroupAction::syncMembershipAndRoles($group, $memberKeys, $roleKeys)`
 to replace both sets atomically with the normal group authorization, audit and
-invalidation. Pass lists of persisted model keys in their canonical form:
-for an integer key a positive `int` or a digit string without sign, padding or
-leading zero, for a string key the exact stored value. Any other key throws a
-`LogicException`. Existing memberships retain their windows. The delegation
+invalidation. Pass lists of persisted model keys, each equal to the stored
+key when both are compared as strings: `2` and `'2'` match user 2, `'02'` does
+not. A key that does not match exactly one user throws a `LogicException`. Existing memberships retain their windows. The delegation
 hook receives the new role set for each new member. The group
 builder guards lifecycle and boundary columns in updates, upserts and
 counter operations. Membership and role relationships
