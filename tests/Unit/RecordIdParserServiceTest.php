@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Foundation\Http\Middleware\TrimStrings;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Qiick\Access\RecordIdParserService;
@@ -74,7 +77,6 @@ it('refuses values that are not canonical uuids', function (mixed $value): void 
 
 it('reads a list of ids in order', function (): void {
     expect(RecordIdParserService::integerList(['3', 1, '2'], 'user_ids'))->toBe([3, 1, 2])
-        ->and(RecordIdParserService::integerList(['a' => '5'], 'user_ids'))->toBe([5])
         ->and(RecordIdParserService::integerList([], 'user_ids'))->toBe([])
         ->and(RecordIdParserService::uuidList([CANONICAL_UUID], 'group_ids'))->toBe([CANONICAL_UUID]);
 });
@@ -101,7 +103,7 @@ it('names the field when the input is not a list', function (mixed $values): voi
         ->toThrow(function (ValidationException $exception): void {
             expect(array_keys($exception->errors()))->toBe(['group_ids']);
         });
-})->with([['1'], [null], [CANONICAL_UUID]]);
+})->with([['1'], [null], [CANONICAL_UUID], [['a' => '5']], [[1 => '5']]]);
 
 /** @return list<string> */
 function recordIdErrors(mixed $value, RecordIdRule $rule): array
@@ -133,4 +135,54 @@ it('validates every entry of a list with a wildcard', function (): void {
     $errors = Validator::make(['ids' => ['1', '01', 2.0, '3']], ['ids.*' => [RecordIdRule::integer()]])->errors();
 
     expect($errors->keys())->toBe(['ids.1', 'ids.2']);
+});
+
+/** The README's FormRequest rules, through the HTTP kernel and its global TrimStrings middleware. */
+function registerRecordIdRoute(): void
+{
+    Route::post('test-record-ids', static function (Request $request) {
+        $validated = $request->validate([
+            'user_ids' => ['required', 'list'],
+            'user_ids.*' => [RecordIdRule::integer()],
+            'group_id' => [RecordIdRule::uuid()],
+        ]);
+
+        return response()->json([
+            'user_ids' => RecordIdParserService::integerList($validated['user_ids'], 'user_ids'),
+            'group_id' => RecordIdParserService::uuid($validated['group_id']),
+        ]);
+    });
+}
+
+it('reads canonical ids from a request', function (): void {
+    registerRecordIdRoute();
+
+    $this->postJson('/test-record-ids', ['user_ids' => ['2', 3], 'group_id' => CANONICAL_UUID])
+        ->assertOk()->assertExactJson(['user_ids' => [2, 3], 'group_id' => CANONICAL_UUID]);
+});
+
+it('refuses a scalar or keyed id list in a request', function (mixed $userIds): void {
+    registerRecordIdRoute();
+
+    $this->postJson('/test-record-ids', ['user_ids' => $userIds, 'group_id' => CANONICAL_UUID])
+        ->assertUnprocessable()->assertOnlyJsonValidationErrors(['user_ids']);
+})->with([
+    'scalar' => ['5'],
+    'keyed' => [['a' => '5']],
+    'skipped index' => [[1 => '5']],
+]);
+
+it('refuses padded ids in a request only when they are exempt from trimming', function (): void {
+    registerRecordIdRoute();
+    $padded = ['user_ids' => [' 2'], 'group_id' => ' '.CANONICAL_UUID];
+
+    $this->postJson('/test-record-ids', $padded)->assertOk()->assertExactJson(['user_ids' => [2], 'group_id' => CANONICAL_UUID]);
+
+    TrimStrings::except(['group_id', 'user_ids.*']);
+
+    try {
+        $this->postJson('/test-record-ids', $padded)->assertUnprocessable()->assertOnlyJsonValidationErrors(['user_ids.0', 'group_id']);
+    } finally {
+        TrimStrings::flushState();
+    }
 });

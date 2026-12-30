@@ -319,16 +319,26 @@ decimal point or an exponent.
 
 `integer()` and `uuid()` return `null` for a value that is none. The list
 methods throw a `ValidationException` that names the field when it is not a
-list, else its first wrong entry (`user_ids.2`). In a FormRequest, validate
-with the same check: `'user_ids.*' => [RecordIdRule::integer()]` or
-`'group_id' => [RecordIdRule::uuid()]` (`Qiick\Access\Rules\RecordIdRule`).
-The rule is implicit, so an empty string fails; add `sometimes` for an
-optional field. Then read the validated values with the parser and pass those
-IDs to every check and the write, never the raw input.
+list (also a keyed array), else its first wrong entry (`user_ids.2`). In a
+FormRequest, validate with the same check (`Qiick\Access\Rules\RecordIdRule`):
+
+```php
+'user_ids' => ['required', 'list'],
+'user_ids.*' => [RecordIdRule::integer()],
+'group_id' => [RecordIdRule::uuid()],
+```
+
+A wildcard rule alone never runs on a scalar such as `user_ids=5`, so keep
+the `list` rule on the parent. The record ID rule is implicit, so an empty
+string fails; add `sometimes` for an optional field. Then read the validated
+values with the parser and pass those IDs to every check and the write, never
+the raw input.
 
 Laravel's global `TrimStrings` middleware trims input before validation, so
-`" 1 "` arrives as `"1"`. To refuse padded IDs, exempt the fields:
-`$middleware->trimStrings(except: ['user_ids.*'])` in `bootstrap/app.php`.
+`" 1 "` arrives as `"1"`. To refuse padded IDs, exempt every ID field, the
+scalar ones and the list entries:
+`$middleware->trimStrings(except: ['group_id', 'user_ids.*'])` in
+`bootstrap/app.php`.
 
 ## Threat model (short)
 

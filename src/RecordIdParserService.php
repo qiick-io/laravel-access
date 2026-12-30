@@ -54,7 +54,7 @@ final class RecordIdParserService
      *
      * @return list<int>
      *
-     * @throws ValidationException naming the list or its first entry that is not an ID
+     * @throws ValidationException naming the field when it is not a list, else its first entry that is not an ID
      */
     public static function integerList(mixed $values, string $field): array
     {
@@ -66,7 +66,7 @@ final class RecordIdParserService
      *
      * @return list<string>
      *
-     * @throws ValidationException naming the list or its first entry that is not an ID
+     * @throws ValidationException naming the field when it is not a list, else its first entry that is not an ID
      */
     public static function uuidList(mixed $values, string $field): array
     {
@@ -81,7 +81,8 @@ final class RecordIdParserService
      */
     private static function parseList(mixed $values, string $field, callable $parse, string $message): array
     {
-        if (! is_array($values)) {
+        // A keyed array would be renumbered silently, so only a list is read.
+        if (! is_array($values) || ! array_is_list($values)) {
             throw ValidationException::withMessages([$field => __('access::record_ids.list', ['attribute' => $field])]);
         }
 
