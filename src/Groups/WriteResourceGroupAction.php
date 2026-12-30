@@ -317,7 +317,8 @@ final readonly class WriteResourceGroupAction
             $existingKeys[] = $key;
         }
         $enrolledKeys = array_unique(array_diff($memberKeys, $existingKeys));
-        $requestedKeys = array_map(strval(...), $enrolledKeys);
+        $requestedKeys = array_map(strval(...), array_values($enrolledKeys));
+        $loadedKeys = [];
         $enrolled = [];
 
         foreach ($group->members()->getRelated()->newQuery()->whereKey($enrolledKeys)->get() as $member) {
@@ -332,19 +333,22 @@ final readonly class WriteResourceGroupAction
                 throw new LogicException('A resource group membership needs a persisted user.');
             }
 
-            // A product scope that joins rows can return one user twice: keep one model per key.
-            $enrolled[(string) $loadedKey] ??= $member;
+            // A product scope that joins rows can return one user twice; that query is not trusted.
+            if (in_array((string) $loadedKey, $loadedKeys, true)) {
+                throw new LogicException('A resource group membership needs a persisted user.');
+            }
+
+            $loadedKeys[] = (string) $loadedKey;
+            $enrolled[] = $member;
         }
 
-        $loadedKeys = array_map(strval(...), array_keys($enrolled));
-        sort($loadedKeys);
-        sort($requestedKeys);
+        // Default sorting compares numeric strings as numbers, so `1` and `01` would tie.
+        sort($loadedKeys, SORT_STRING);
+        sort($requestedKeys, SORT_STRING);
 
         if ($loadedKeys !== $requestedKeys) {
             throw new LogicException('A resource group membership needs a persisted user.');
         }
-
-        $enrolled = array_values($enrolled);
 
         $removed = array_intersect_key($members, array_diff($existingKeys, $memberKeys));
 

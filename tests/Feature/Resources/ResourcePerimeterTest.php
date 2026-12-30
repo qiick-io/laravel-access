@@ -673,12 +673,43 @@ it('refuses a combined sync when the loaded users differ from the requested keys
             ->toThrow(LogicException::class, 'persisted user')
             ->and($group->members()->count())->toBe(0);
 
-        app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [2], [$role]);
-        expect($group->members()->withoutGlobalScopes()->pluck('users.id')->all())->toBe([2])
-            ->and(collect(app(ResourceGrantGovernanceContract::class)->snapshots)->where('operation', 'group-membership'))->toHaveCount(1);
+        // All requested users are present, but one of them comes back twice.
+        expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [2], [$role]))
+            ->toThrow(LogicException::class, 'persisted user')
+            ->and($group->members()->withoutGlobalScopes()->count())->toBe(0)
+            ->and(collect(app(ResourceGrantGovernanceContract::class)->snapshots)->where('operation', 'group-membership'))->toHaveCount(0);
     } finally {
         SpatieUser::clearBootedModels();
     }
+});
+
+/** A users model with text keys, where `1` and `01` are different users. */
+final class PerimeterTextKeyUser extends LaravelUser
+{
+    protected $table = 'perimeter_text_users';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+}
+
+it('compares string member keys exactly, whatever order the database returns them in', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    Schema::create('perimeter_text_users', static function (Blueprint $table): void {
+        $table->string('id')->primary();
+    });
+    DB::table('perimeter_text_users')->insert([['id' => '01'], ['id' => '1']]);
+    config()->set('auth.providers.users.model', PerimeterTextKeyUser::class);
+    $this->app->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $action = app(WriteResourceGroupAction::class);
+    $changes = Closure::bind(fn (array $keys): array => $this->membershipChanges(perimeterUserGroup(), [], $keys), $action, WriteResourceGroupAction::class);
+
+    [$enrolled] = $changes(['1', '01']);
+
+    expect(array_map(static fn (Model $member): mixed => $member->getKey(), $enrolled))->toEqualCanonicalizing(['01', '1'])
+        ->and(fn () => $changes(['1', '001']))->toThrow(LogicException::class, 'persisted user');
 });
 
 it('proves a new member of a combined sync with the new role set', function (): void {
