@@ -116,7 +116,7 @@ const PERIMETER_PRODUCT = 'e791c038-670c-4a46-9967-f6160aef638a';
 
 beforeEach(function (): void {
     foreach (['resource_grant_registry', 'resource_grant_epochs', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
-        'user_groups', 'model_has_roles', 'roles', 'users', 'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields'] as $table) {
+        'user_groups', 'model_has_roles', 'roles', 'users', 'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields', 'perimeter_text_users', 'perimeter_user_tags'] as $table) {
         Schema::dropIfExists($table);
     }
 
@@ -199,7 +199,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     foreach (['resource_grant_registry', 'resource_grant_epochs', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
         'user_groups', 'model_has_permissions', 'role_has_permissions', 'permissions', 'model_has_roles', 'roles', 'users',
-        'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields', 'perimeter_relations', 'perimeter_sources'] as $table) {
+        'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields', 'perimeter_relations', 'perimeter_sources', 'perimeter_text_users', 'perimeter_user_tags'] as $table) {
         if ($table === 'principals' && Schema::hasTable($table)) {
             DB::table($table)->update(['owner_principal_id' => null]);
         }
