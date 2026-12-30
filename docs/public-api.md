@@ -833,8 +833,11 @@ When resource grants are enabled, use `WriteResourceGroupAction::addMember()`,
 for their corresponding group operations. Use
 `WriteResourceGroupAction::syncMembershipAndRoles($group, $memberKeys, $roleKeys)`
 to replace both sets atomically with the normal group authorization, audit and
-invalidation. Pass lists of persisted model keys. Existing memberships retain
-their windows. The group
+invalidation. Pass lists of persisted model keys in their canonical form:
+for an integer key a positive `int` or a digit string without sign, padding or
+leading zero, for a string key the exact stored value. Any other key throws a
+`LogicException`. Existing memberships retain their windows. The delegation
+hook receives the new role set for each new member. The group
 builder guards lifecycle and boundary columns in updates, upserts and
 counter operations. Membership and role relationships
 guard their pivot mutators and direct pivot model saves and deletes.
@@ -889,6 +892,9 @@ replacement flow. The product owns the action and all eligibility rules.
 `StepUpService::confirmFactorRecovery($request, $context, $code)` returns a
 `StepUpResponseData` with status 200 and `proof`, `method` and `expires_at`,
 or 403 for denied requests, 422 for rejected codes and 429 when throttled.
+A rejected code counts toward the same session failure limit as `verify()`; at
+the limit the response is 401 with `step_up_session_terminated` and the
+browser session ends.
 Send the proof in `X-Step-Up-Proof`.
 `StepUpService::consumeFactorRecovery($request, $action, $mutation)` returns
 the mutation response, a 204 for an authorized preflight, or null when recovery

@@ -89,21 +89,50 @@ final readonly class WriteResourceGroupAction
      * Replace the member and role sets in one guarded transaction. Existing
      * memberships retain their windows and new memberships start immediately.
      *
+     * Member keys must be canonical: a positive int or digit string for an
+     * integer key, the exact stored value for a string key. The delegation
+     * hook receives the new role set for each new member.
+     *
      * @param  list<int|string>  $memberKeys  Persisted keys of product users.
      * @param  list<int>  $roleKeys  Persisted keys of assignable roles.
      */
     public function syncMembershipAndRoles(UserGroup $group, array $memberKeys, array $roleKeys): void
     {
         if (! array_is_list($memberKeys) || ! array_is_list($roleKeys)
-            || ! array_all($memberKeys, static fn (mixed $key): bool => is_int($key) || is_string($key))
             || ! array_all($roleKeys, static fn (mixed $key): bool => is_int($key))) {
             throw new LogicException('Group assignments require lists of persisted member and role keys.');
         }
 
-        $this->change($group, 'group-role-sync', null, $roleKeys, static function (UserGroup $storedGroup) use ($memberKeys, $roleKeys): void {
-            $storedGroup->members()->sync($memberKeys);
+        $memberKeys = self::canonicalMemberKeys($group, $memberKeys);
+
+        $this->change($group, 'group-role-sync', null, $roleKeys, static function (UserGroup $storedGroup, array $loadedMemberKeys) use ($roleKeys): void {
+            $storedGroup->members()->sync($loadedMemberKeys);
             $storedGroup->roles()->sync($roleKeys);
         }, memberKeys: $memberKeys);
+    }
+
+    /**
+     * The database may convert a key it is given differently from the query
+     * that loads the user, so only keys in their canonical form are accepted.
+     *
+     * @param  list<mixed>  $memberKeys
+     * @return list<int|string>
+     */
+    private static function canonicalMemberKeys(UserGroup $group, array $memberKeys): array
+    {
+        $isIntegerKey = in_array($group->members()->getRelated()->getKeyType(), ['int', 'integer'], true);
+        $canonical = [];
+
+        foreach ($memberKeys as $key) {
+            $canonical[] = match (true) {
+                $isIntegerKey && is_int($key) && $key > 0 => $key,
+                $isIntegerKey && is_string($key) && preg_match('/\A[1-9][0-9]*\z/', $key) === 1 && is_int($id = filter_var($key, FILTER_VALIDATE_INT)) => $id,
+                ! $isIntegerKey && is_string($key) && $key !== '' => $key,
+                default => throw new LogicException('Group assignments require lists of persisted member and role keys.'),
+            };
+        }
+
+        return $canonical;
     }
 
     /** @api */
@@ -138,7 +167,7 @@ final readonly class WriteResourceGroupAction
     }
 
     /** @param list<int> $roleIds
-     * @param  Closure(UserGroup): void  $apply
+     * @param  Closure(UserGroup, list<mixed>): void  $apply
      * @param  list<int|string>|null  $memberKeys
      */
     private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false, ?array $memberKeys = null): void
@@ -192,8 +221,13 @@ final readonly class WriteResourceGroupAction
 
             [$enrolled, $removed] = $memberKeys === null ? [[], []] : $this->membershipChanges($storedGroup, $members, $memberKeys);
             $members = [...$members, ...$enrolled];
+            // The pivot takes only keys of users loaded and checked above.
+            $loadedMemberKeys = array_values(array_map(
+                static fn (Model $member): mixed => $member->getKey(),
+                array_filter($members, static fn (Model $member): bool => ! in_array($member, $removed, true)),
+            ));
 
-            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning, $enrolled, $removed): void {
+            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning, $enrolled, $removed, $loadedMemberKeys): void {
                 if ($isEnrolment) {
                     if (! $isProvisioning) {
                         $this->containment->assertGroup($connection, $storedGroup, $operation, $roleIds, $grantor);
@@ -216,14 +250,15 @@ final readonly class WriteResourceGroupAction
                 foreach (['group-membership' => $enrolled, 'group-member-removal' => $removed] as $membershipOperation => $affectedMembers) {
                     foreach ($affectedMembers as $member) {
                         if ($membershipOperation === 'group-membership') {
-                            $this->delegation->assertGroupChange($storedGroup, $membershipOperation, $member, [], null, null);
+                            // The pivots change only after these hooks, so a new member is proved with the new role set.
+                            $this->delegation->assertGroupChange($storedGroup, $membershipOperation, $member, $roleIds, null, null);
                         }
                         $membershipChanges[] = [$membershipOperation, $member, $this->snapshot($storedGroup, $member, false)];
                     }
                 }
 
                 $before = $this->snapshot($storedGroup, $newMember, $isProvisioning);
-                $this->roles->run($storedGroup, static fn () => $apply($storedGroup));
+                $this->roles->run($storedGroup, static fn () => $apply($storedGroup, $loadedMemberKeys));
                 $after = $storedGroup->exists ? $this->snapshot($storedGroup, $newMember, $isProvisioning) : null;
 
                 if ($before !== $after) {
@@ -282,11 +317,19 @@ final readonly class WriteResourceGroupAction
             $existingKeys[] = $key;
         }
         $enrolledKeys = array_unique(array_diff($memberKeys, $existingKeys));
+        $requestedKeys = array_map(strval(...), $enrolledKeys);
         $enrolled = [];
 
         foreach ($group->members()->getRelated()->newQuery()->whereKey($enrolledKeys)->get() as $member) {
             if (! $member instanceof Authenticatable) {
                 throw new LogicException('A resource group has an unrecognized member model.');
+            }
+
+            // A collation can match a key that differs from the stored one, for example in case.
+            $loadedKey = $member->getKey();
+
+            if (! (is_int($loadedKey) || is_string($loadedKey)) || ! in_array((string) $loadedKey, $requestedKeys, true)) {
+                throw new LogicException('A resource group membership needs a persisted user.');
             }
 
             $enrolled[] = $member;

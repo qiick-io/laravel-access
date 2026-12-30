@@ -346,6 +346,30 @@ describe('step-up browser endpoints', function (): void {
         );
     });
 
+    test('wrong factor recovery codes count toward the session failure limit', function (): void {
+        $this->freezeTime();
+        Route::middleware('web')->post('test-recovery', static function (Request $request) {
+            $result = app(StepUpService::class)->confirmFactorRecovery($request, 'context', $request->string('code')->toString());
+
+            return response()->json($result->body, $result->status);
+        });
+        $fixture = stepUpProduct();
+        $fixture->recovery = new StepUpFactorRecoveryData(canConfirm: true);
+        $sessionId = session()->getId();
+
+        foreach (range(1, 4) as $ignored) {
+            $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertUnprocessable();
+        }
+
+        $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertStatus(401)->assertExactJson(['code' => 'step_up_session_terminated']);
+        $prefix = StepUpSessionService::prefix($sessionId);
+        expect($fixture->notifications)->toBe(1)
+            ->and($fixture->audit)->toContain(['recovery.invalid_code', Method::RecoveryCode, null, null], ['verify.session_terminated', Method::RecoveryCode, null, null])
+            ->and(app(StepUpStoreService::class)->write('1', static fn (StepUpStateService $state): ?bool => $state->get($prefix.'terminated')))->toBeTrue()
+            ->and($fixture->hasRecoveryCode)->toBeTrue();
+        $this->assertGuest('web');
+    });
+
     test('continues a sign-in factor recovery only for the opted-in replacement and credential version', function (): void {
         $this->freezeTime();
         Route::middleware('web')->post('test-replacement', static function (Request $request) {
@@ -387,7 +411,13 @@ describe('step-up browser endpoints', function (): void {
         $this->postJson('/test-recovery-boundary', ['code' => 'test-recovery-code'])->assertForbidden();
         stepUpProduct()->deniesAction = false;
 
+        // The account throttle spans sessions; each session ends at its fifth wrong code.
         foreach (range(1, 9) as $attempt) {
+            if ($attempt % 4 === 1) {
+                $prefix = StepUpSessionService::prefix(session()->getId());
+                app(StepUpStoreService::class)->write('1', static fn (StepUpStateService $state) => $state->forgetSession($prefix));
+            }
+
             $this->postJson('/test-recovery-boundary', ['code' => 'incorrect'])->assertUnprocessable();
         }
 

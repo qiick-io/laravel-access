@@ -619,6 +619,63 @@ it('syncs group membership and roles together with authorization, audit and inva
         ->and($audits[0]['after'])->toMatchArray(['is_provisioning' => false, 'membership' => null]);
 });
 
+it('accepts only canonical member keys in a combined sync and stores the users it checked', function (mixed $memberKey): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert([['id' => 2, 'name' => 'Checked member'], ['id' => 3, 'name' => 'Other member']]);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+
+    expect(fn () => $action->syncMembershipAndRoles($group, [$memberKey], [$role]))->toThrow(LogicException::class)
+        ->and($group->members()->count())->toBe(0);
+
+    $action->syncMembershipAndRoles($group, ['2'], [$role]);
+    expect($group->members()->pluck('users.id')->all())->toBe([2]);
+})->with([
+    'decimal string' => ['2.9'],
+    'leading zero' => ['02'],
+    'padded' => [' 2'],
+    'trailing newline' => ["2\n"],
+    'signed' => ['+2'],
+    'exponent' => ['2e0'],
+    'float' => [2.0],
+    'boolean' => [true],
+    'empty string' => [''],
+    'zero' => [0],
+    'negative' => [-2],
+    'null' => [null],
+]);
+
+it('proves a new member of a combined sync with the new role set', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert(['id' => 2, 'name' => 'New group member']);
+    $group = perimeterUserGroup();
+    $oldRole = perimeterFixtureRole('editor');
+    $newRole = perimeterFixtureRole('reviewer');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $setup = Mockery::mock(ResourceRoleDelegationContract::class);
+    $setup->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $setup);
+    app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [1], [$oldRole]);
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->with(Mockery::type(UserGroup::class), 'group-role-sync', null, [$newRole], null, null)->once();
+    $delegation->shouldReceive('assertGroupChange')->withArgs(
+        static fn (UserGroup $stored, string $operation, SpatieUser $member, array $roleIds): bool => $operation === 'group-membership' && $member->getKey() === 2 && $roleIds === [$newRole],
+    )->once();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+
+    app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [1, 2], [$newRole]);
+
+    expect($group->members()->pluck('users.id')->sort()->values()->all())->toBe([1, 2])
+        ->and($group->roles()->sole()->getKey())->toBe($newRole);
+});
+
 it('syncs instance group assignments without dropping the last administrator or mixing exclusive roles', function (): void {
     $administrator = SpatieUser::query()->findOrFail(1);
     DB::table('users')->insert(['id' => 2, 'name' => 'Organisation reader']);

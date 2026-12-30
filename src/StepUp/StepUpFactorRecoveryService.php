@@ -29,13 +29,14 @@ final readonly class StepUpFactorRecoveryService
         private StepUpRateLimitService $rateLimit,
     ) {}
 
-    public function confirm(Request $request, StepUpSessionData $session, string $context, #[\SensitiveParameter] string $code): StepUpResponseData
+    /** @param Closure(StepUpStateService): StepUpResponseData $failure counts a wrong code toward the session failure limit */
+    public function confirm(Request $request, StepUpSessionData $session, string $context, #[\SensitiveParameter] string $code, Closure $failure): StepUpResponseData
     {
         if (! $this->rateLimit->allows($request, $session->userId, isVerify: true)) {
             return new StepUpResponseData(429, []);
         }
 
-        return $this->store->write($session->userId, function (StepUpStateService $state) use ($session, $request, $context, $code): StepUpResponseData {
+        return $this->store->write($session->userId, function (StepUpStateService $state) use ($session, $request, $context, $code, $failure): StepUpResponseData {
             $action = $this->product->action($request, $session->user, $context);
 
             if ($state->get($session->prefix.'terminated') === true || $action === null
@@ -44,9 +45,7 @@ final readonly class StepUpFactorRecoveryService
             }
 
             if (! $this->product->consumeRecoveryCode($session->user, $code)) {
-                $this->product->audit($request, 'recovery.invalid_code', StepUpMethodEnum::RecoveryCode);
-
-                return new StepUpResponseData(422, []);
+                return $failure($state);
             }
 
             $proof = self::PROOF_PREFIX.bin2hex(random_bytes(32));
