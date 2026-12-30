@@ -105,8 +105,15 @@ final readonly class WriteResourceGroupAction
 
         $memberKeys = self::canonicalMemberKeys($group, $memberKeys);
 
-        $this->change($group, 'group-role-sync', null, $roleKeys, static function (UserGroup $storedGroup, array $loadedMemberKeys) use ($roleKeys): void {
-            $storedGroup->members()->sync($loadedMemberKeys);
+        $this->change($group, 'group-role-sync', null, $roleKeys, static function (UserGroup $storedGroup, array $memberChanges) use ($roleKeys): void {
+            if ($memberChanges['detach'] !== []) {
+                $storedGroup->members()->detach($memberChanges['detach']);
+            }
+
+            if ($memberChanges['attach'] !== []) {
+                $storedGroup->members()->attach($memberChanges['attach']);
+            }
+
             $storedGroup->roles()->sync($roleKeys);
         }, memberKeys: $memberKeys);
     }
@@ -167,7 +174,7 @@ final readonly class WriteResourceGroupAction
     }
 
     /** @param list<int> $roleIds
-     * @param  Closure(UserGroup, list<mixed>): void  $apply
+     * @param  Closure(UserGroup, array{attach: list<mixed>, detach: list<mixed>}): void  $apply
      * @param  list<int|string>|null  $memberKeys
      */
     private function change(UserGroup $group, string $operation, (Model&Authenticatable)|null $newMember, array $roleIds, Closure $apply, ?DateTimeImmutable $startsAt = null, ?DateTimeImmutable $expiresAt = null, bool $isProvisioning = false, ?array $memberKeys = null): void
@@ -221,13 +228,14 @@ final readonly class WriteResourceGroupAction
 
             [$enrolled, $removed] = $memberKeys === null ? [[], []] : $this->membershipChanges($storedGroup, $members, $memberKeys);
             $members = [...$members, ...$enrolled];
-            // The pivot takes only keys of users loaded and checked above.
-            $loadedMemberKeys = array_values(array_map(
-                static fn (Model $member): mixed => $member->getKey(),
-                array_filter($members, static fn (Model $member): bool => ! in_array($member, $removed, true)),
-            ));
+            // The pivot changes only by the users loaded and checked above. Laravel's sync()
+            // compares keys loosely, so a text key such as `1` could be skipped after `01`.
+            $memberChanges = [
+                'attach' => array_map(static fn (Model $member): mixed => $member->getKey(), $enrolled),
+                'detach' => array_values(array_map(static fn (Model $member): mixed => $member->getKey(), $removed)),
+            ];
 
-            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning, $enrolled, $removed, $loadedMemberKeys): void {
+            $applyAndAudit = function () use ($storedGroup, $operation, $newMember, $roleIds, $apply, $connection, $startsAt, $expiresAt, $isEnrolment, $grantor, $isProvisioning, $enrolled, $removed, $memberChanges): void {
                 if ($isEnrolment) {
                     if (! $isProvisioning) {
                         $this->containment->assertGroup($connection, $storedGroup, $operation, $roleIds, $grantor);
@@ -258,7 +266,7 @@ final readonly class WriteResourceGroupAction
                 }
 
                 $before = $this->snapshot($storedGroup, $newMember, $isProvisioning);
-                $this->roles->run($storedGroup, static fn () => $apply($storedGroup, $loadedMemberKeys));
+                $this->roles->run($storedGroup, static fn () => $apply($storedGroup, $memberChanges));
                 $after = $storedGroup->exists ? $this->snapshot($storedGroup, $newMember, $isProvisioning) : null;
 
                 if ($before !== $after) {

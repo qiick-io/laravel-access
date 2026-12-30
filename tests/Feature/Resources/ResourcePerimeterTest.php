@@ -712,6 +712,42 @@ it('compares string member keys exactly, whatever order the database returns the
         ->and(fn () => $changes(['1', '001']))->toThrow(LogicException::class, 'persisted user');
 });
 
+it('replaces a text-keyed member with a key that differs only as a string', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    Schema::create('perimeter_text_users', static function (Blueprint $table): void {
+        $table->string('id')->primary();
+    });
+    DB::table('perimeter_text_users')->insert([['id' => '01'], ['id' => '1']]);
+    // A product with text user keys stores them as text in the pivot as well.
+    Schema::drop('user_group_user');
+    Schema::create('user_group_user', static function (Blueprint $table): void {
+        $table->foreignId('user_group_id');
+        $table->string('user_id');
+        $table->dateTime('starts_at')->nullable();
+        $table->dateTime('expires_at')->nullable();
+        $table->string('source', 96)->nullable();
+        $table->foreignId('granted_by')->nullable();
+        $table->datetimes();
+        $table->primary(['user_group_id', 'user_id']);
+    });
+    config()->set('auth.providers.users.model', PerimeterTextKeyUser::class);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $pivotKeys = static fn (): array => DB::table('user_group_user')->where('user_group_id', $group->id)->pluck('user_id')->all();
+
+    $action->syncMembershipAndRoles($group, ['01'], [$role]);
+    expect($pivotKeys())->toBe(['01']);
+
+    $action->syncMembershipAndRoles($group, ['1'], [$role]);
+    expect($pivotKeys())->toBe(['1']);
+});
+
 it('proves a new member of a combined sync with the new role set', function (): void {
     configurePerimeterRoleContext(PERIMETER_ORGANISATION);
     config()->set('access.resource_grants.enabled', true);
