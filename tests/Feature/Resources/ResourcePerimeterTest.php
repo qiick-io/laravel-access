@@ -116,7 +116,7 @@ const PERIMETER_PRODUCT = 'e791c038-670c-4a46-9967-f6160aef638a';
 
 beforeEach(function (): void {
     foreach (['resource_grant_registry', 'resource_grant_epochs', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
-        'user_groups', 'model_has_roles', 'roles', 'users', 'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields'] as $table) {
+        'user_groups', 'model_has_roles', 'roles', 'users', 'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields', 'perimeter_text_users', 'perimeter_user_tags'] as $table) {
         Schema::dropIfExists($table);
     }
 
@@ -199,7 +199,7 @@ beforeEach(function (): void {
 afterEach(function (): void {
     foreach (['resource_grant_registry', 'resource_grant_epochs', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grants', 'principals', 'user_group_role', 'user_group_user',
         'user_groups', 'model_has_permissions', 'role_has_permissions', 'permissions', 'model_has_roles', 'roles', 'users',
-        'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields', 'perimeter_relations', 'perimeter_sources'] as $table) {
+        'perimeter_fixtures', 'perimeter_audit_fixtures', 'perimeter_keys', 'perimeter_fields', 'perimeter_relations', 'perimeter_sources', 'perimeter_text_users', 'perimeter_user_tags'] as $table) {
         if ($table === 'principals' && Schema::hasTable($table)) {
             DB::table($table)->update(['owner_principal_id' => null]);
         }
@@ -617,6 +617,160 @@ it('syncs group membership and roles together with authorization, audit and inva
         ->and($audits)->toHaveCount(1)
         ->and($audits[0]['before'])->toMatchArray(['is_provisioning' => false, 'member_public_id' => PERIMETER_USER])
         ->and($audits[0]['after'])->toMatchArray(['is_provisioning' => false, 'membership' => null]);
+});
+
+it('accepts only canonical member keys in a combined sync and stores the users it checked', function (mixed $memberKey): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert([['id' => 2, 'name' => 'Checked member'], ['id' => 3, 'name' => 'Other member']]);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+
+    expect(fn () => $action->syncMembershipAndRoles($group, [$memberKey], [$role]))->toThrow(LogicException::class)
+        ->and($group->members()->count())->toBe(0);
+
+    $action->syncMembershipAndRoles($group, ['2'], [$role]);
+    expect($group->members()->pluck('users.id')->all())->toBe([2]);
+})->with([
+    'decimal string' => ['2.9'],
+    'leading zero' => ['02'],
+    'padded' => [' 2'],
+    'trailing newline' => ["2\n"],
+    'signed' => ['+2'],
+    'exponent' => ['2e0'],
+    'float' => [2.0],
+    'boolean' => [true],
+    'empty string' => [''],
+    'zero' => [0],
+    'negative' => [-2],
+    'null' => [null],
+]);
+
+it('refuses a combined sync when the loaded users differ from the requested keys', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert([['id' => 2, 'name' => 'Joined twice'], ['id' => 3, 'name' => 'Not joined']]);
+    Schema::create('perimeter_user_tags', static function (Blueprint $table): void {
+        $table->foreignId('user_id');
+    });
+    DB::table('perimeter_user_tags')->insert([['user_id' => 2], ['user_id' => 2]]);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    // A product scope that joins a one-to-many relation returns user 2 twice and hides user 3.
+    SpatieUser::addGlobalScope('tagged', static fn ($query) => $query->join('perimeter_user_tags', 'perimeter_user_tags.user_id', '=', 'users.id'));
+
+    try {
+        expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [2, 3], [$role]))
+            ->toThrow(LogicException::class, 'persisted user')
+            ->and($group->members()->count())->toBe(0);
+
+        // All requested users are present, but one of them comes back twice.
+        expect(fn () => app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [2], [$role]))
+            ->toThrow(LogicException::class, 'persisted user')
+            ->and($group->members()->withoutGlobalScopes()->count())->toBe(0)
+            ->and(collect(app(ResourceGrantGovernanceContract::class)->snapshots)->where('operation', 'group-membership'))->toHaveCount(0);
+    } finally {
+        SpatieUser::clearBootedModels();
+    }
+});
+
+/** A users model with text keys, where `1` and `01` are different users. */
+final class PerimeterTextKeyUser extends LaravelUser
+{
+    protected $table = 'perimeter_text_users';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+}
+
+it('compares string member keys exactly, whatever order the database returns them in', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    Schema::create('perimeter_text_users', static function (Blueprint $table): void {
+        $table->string('id')->primary();
+    });
+    DB::table('perimeter_text_users')->insert([['id' => '01'], ['id' => '1']]);
+    config()->set('auth.providers.users.model', PerimeterTextKeyUser::class);
+    $this->app->instance(ResourceRoleDelegationContract::class, Mockery::mock(ResourceRoleDelegationContract::class));
+    $action = app(WriteResourceGroupAction::class);
+    $changes = Closure::bind(fn (array $keys): array => $this->membershipChanges(perimeterUserGroup(), [], $keys), $action, WriteResourceGroupAction::class);
+
+    [$enrolled] = $changes(['1', '01']);
+
+    expect(array_map(static fn (Model $member): mixed => $member->getKey(), $enrolled))->toEqualCanonicalizing(['01', '1'])
+        ->and(fn () => $changes(['1', '001']))->toThrow(LogicException::class, 'persisted user');
+});
+
+it('replaces a text-keyed member with a key that differs only as a string', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    Schema::create('perimeter_text_users', static function (Blueprint $table): void {
+        $table->string('id')->primary();
+    });
+    DB::table('perimeter_text_users')->insert([['id' => '01'], ['id' => '1']]);
+    // A product with text user keys stores them as text in the pivot as well.
+    Schema::drop('user_group_user');
+    Schema::create('user_group_user', static function (Blueprint $table): void {
+        $table->foreignId('user_group_id');
+        $table->string('user_id');
+        $table->dateTime('starts_at')->nullable();
+        $table->dateTime('expires_at')->nullable();
+        $table->string('source', 96)->nullable();
+        $table->foreignId('granted_by')->nullable();
+        $table->datetimes();
+        $table->primary(['user_group_id', 'user_id']);
+    });
+    config()->set('auth.providers.users.model', PerimeterTextKeyUser::class);
+    $group = perimeterUserGroup();
+    $role = perimeterFixtureRole('editor');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+    $action = app(WriteResourceGroupAction::class);
+    $pivotKeys = static fn (): array => DB::table('user_group_user')->where('user_group_id', $group->id)->pluck('user_id')->all();
+
+    $action->syncMembershipAndRoles($group, ['01'], [$role]);
+    expect($pivotKeys())->toBe(['01']);
+
+    $action->syncMembershipAndRoles($group, ['1'], [$role]);
+    expect($pivotKeys())->toBe(['1']);
+});
+
+it('proves a new member of a combined sync with the new role set', function (): void {
+    configurePerimeterRoleContext(PERIMETER_ORGANISATION);
+    config()->set('access.resource_grants.enabled', true);
+    DB::table('users')->insert(['id' => 2, 'name' => 'New group member']);
+    $group = perimeterUserGroup();
+    $oldRole = perimeterFixtureRole('editor');
+    $newRole = perimeterFixtureRole('reviewer');
+    app(ResourceGrantGovernanceContract::class)->grantor = 1;
+    $setup = Mockery::mock(ResourceRoleDelegationContract::class);
+    $setup->shouldReceive('assertGroupChange')->byDefault();
+    $this->app->instance(ResourceRoleDelegationContract::class, $setup);
+    app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [1], [$oldRole]);
+    $delegation = Mockery::mock(ResourceRoleDelegationContract::class);
+    $delegation->shouldReceive('assertGroupChange')->with(Mockery::type(UserGroup::class), 'group-role-sync', null, [$newRole], null, null)->once();
+    $delegation->shouldReceive('assertGroupChange')->withArgs(
+        static fn (UserGroup $stored, string $operation, SpatieUser $member, array $roleIds): bool => $operation === 'group-membership' && $member->getKey() === 2 && $roleIds === [$newRole],
+    )->once();
+    $this->app->instance(ResourceRoleDelegationContract::class, $delegation);
+
+    app(WriteResourceGroupAction::class)->syncMembershipAndRoles($group, [1, 2], [$newRole]);
+
+    expect($group->members()->pluck('users.id')->sort()->values()->all())->toBe([1, 2])
+        ->and($group->roles()->sole()->getKey())->toBe($newRole);
 });
 
 it('syncs instance group assignments without dropping the last administrator or mixing exclusive roles', function (): void {

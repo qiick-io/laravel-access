@@ -17,6 +17,7 @@ use Qiick\Access\Resources\ResourceRegistryService;
 use Qiick\Access\Tests\Support\Resources\PerimeterRoleFixtureUser;
 
 it('keeps published migration identities across a mixed install and subsequent publishes', function (): void {
+    // A directory of its own: a file left in the shared Testbench app would break every later test process.
     $previousDatabasePath = database_path();
     $publishPath = sys_get_temp_dir().'/access-publish-'.Str::uuid();
     $this->app->useDatabasePath($publishPath);
@@ -56,7 +57,8 @@ it('keeps published migration identities across a mixed install and subsequent p
         ]);
 
         $this->artisan('vendor:publish', ['--tag' => 'access-migrations'])->assertSuccessful();
-        expect($publishedNames())->toBe($core);
+        expect($publishedNames())->toBe($core)
+            ->and($previousDatabasePath.'/migrations/.gitkeep')->toBeFile();
 
         // The resource migration still comes from the package and has foreign
         // keys to the published group and principal tables.

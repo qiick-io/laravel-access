@@ -8,6 +8,35 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## From 1.0.0-rc.13 to 1.0.0-rc.14
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.14
+php artisan access:check
+```
+
+This update includes the fix for GHSA-5gcw-2cqh-mxcp and uses the existing
+schema, configuration and routes.
+
+- **Record IDs.** Resolve `Qiick\Access\RecordIdParserService` or validate with
+  `Qiick\Access\Rules\RecordIdRule::integer()` and `uuid()` in FormRequests.
+  Integer IDs are a positive `int` or a digit string without sign, padding or
+  leading zero within PHP's `int` range. UUIDs are the canonical lowercase form.
+  Refuse booleans, floats (including `1.0`), keyed arrays, null and empty
+  values. List endpoints need a `list` rule on the parent field and the record
+  ID rule on each entry. Read parsed IDs from the parser after validation and
+  pass those values to authorization and writes, not raw request input. See
+  [Record IDs](README.md#record-ids).
+- **Group assignments.** `WriteResourceGroupAction::syncMembershipAndRoles()`
+  validates member keys strictly. Pass the persisted keys as stored, for
+  example the `int` key of the loaded user; a key that does not match exactly
+  one user throws a `LogicException`. The product delegation hook receives the
+  new role set for each new member of a combined sync.
+- **Factor recovery.** A rejected code in `confirmFactorRecovery()` counts
+  toward the step-up session failure limit. At the limit the response is 401
+  with `step_up_session_terminated` and the browser session ends, as in
+  `verify()`.
+
 ## From 1.0.0-rc.12 to 1.0.0-rc.13
 
 ```bash

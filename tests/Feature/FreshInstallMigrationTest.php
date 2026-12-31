@@ -20,16 +20,29 @@ pest()->group('engines');
 const ROLES_GUARD_MIGRATION = '2026_11_22_115900_require_roles_table_for_user_groups';
 
 beforeEach(function (): void {
+    // A directory of its own: cleanup must delete this path, never database_path().
+    // Pest still runs afterEach when Testbench setup fails, and database_path()
+    // is then the shared app, whose migrations directory every later mutant needs.
     $this->previousDatabasePath = database_path();
-    $this->app->useDatabasePath(sys_get_temp_dir().'/access-install-'.Str::uuid());
+    $this->publishPath = sys_get_temp_dir().'/access-install-'.Str::uuid();
+    $this->app->useDatabasePath($this->publishPath);
     File::ensureDirectoryExists(database_path('migrations'));
+    (new AccessServiceProvider($this->app))->boot();
     Schema::dropIfExists('access_locks');
     Schema::create('users', static fn (Blueprint $table) => $table->id());
 });
 
 afterEach(function (): void {
-    File::deleteDirectory(database_path());
-    $this->app->useDatabasePath($this->previousDatabasePath);
+    $publishPath = $this->publishPath ?? null;
+    $previousDatabasePath = $this->previousDatabasePath ?? null;
+
+    if (is_string($previousDatabasePath) && isset($this->app)) {
+        $this->app->useDatabasePath($previousDatabasePath);
+    }
+
+    if (is_string($publishPath)) {
+        File::deleteDirectory($publishPath);
+    }
 
     foreach (['principals', 'user_group_role', 'user_group_user', 'user_groups', 'access_locks', 'model_has_permissions',
         'model_has_roles', 'role_has_permissions', 'permissions', 'roles', 'users', 'migrations'] as $table) {
@@ -47,7 +60,8 @@ it('installs on every engine with the permission migration published by the pack
     $this->artisan('vendor:publish', ['--tag' => 'access-permission-migrations'])->assertSuccessful();
 
     expect(array_map(basename(...), File::glob(database_path('migrations/*'))))->toBe(['2026_11_22_000000_create_permission_tables.php'])
-        ->and(file_get_contents(database_path('migrations/2026_11_22_000000_create_permission_tables.php')))->toBe(file_get_contents(permissionMigrationStub()));
+        ->and(file_get_contents(database_path('migrations/2026_11_22_000000_create_permission_tables.php')))->toBe(file_get_contents(permissionMigrationStub()))
+        ->and($this->previousDatabasePath.'/migrations/.gitkeep')->toBeFile();
 
     $this->artisan('migrate')->assertSuccessful();
 
@@ -64,7 +78,8 @@ it('keeps a permission migration the product already published', function (): vo
     (new AccessServiceProvider($this->app))->boot();
     $this->artisan('vendor:publish', ['--tag' => 'access-permission-migrations'])->assertSuccessful();
 
-    expect(array_map(basename(...), File::glob(database_path('migrations/*'))))->toBe(['2026_08_01_000001_create_permission_tables.php']);
+    expect(array_map(basename(...), File::glob(database_path('migrations/*'))))->toBe(['2026_08_01_000001_create_permission_tables.php'])
+        ->and($this->previousDatabasePath.'/migrations/.gitkeep')->toBeFile();
 });
 
 it('leaves the permission migration to Spatie when everything is published at once', function (): void {
