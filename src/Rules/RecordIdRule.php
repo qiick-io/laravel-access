@@ -22,9 +22,12 @@ use Qiick\Access\RecordIdParserService;
 final class RecordIdRule implements ValidationRule
 {
     /** Laravel runs implicit rules on empty values too. */
-    public bool $implicit = true;
+    public readonly bool $implicit;
 
-    private function __construct(private readonly bool $isUuid) {}
+    private function __construct(private readonly bool $isUuid)
+    {
+        $this->implicit = true;
+    }
 
     public static function integer(): self
     {
