@@ -28,6 +28,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `ExclusiveSuperAdmin` (class)
 - `ExclusiveSuperAdminException` (class)
 - `GateBefore` (class)
+- `RecordIdParserService` (class)
 - `SuperAdminGuard` (class)
 
 ### `Qiick\Access\Contracts`
@@ -172,6 +173,7 @@ parameter name is supported: `app()->makeWith(PerimeterEvaluatorService::class,
 - `CommonPasswordRule` (class)
 - `ContextSpecificPasswordRule` (class)
 - `ExclusiveSuperAdminRoleRule` (class)
+- `RecordIdRule` (class)
 
 ### `Qiick\Access\StepUp`
 
@@ -704,6 +706,7 @@ Set guard classifications and the permission enum in the product's
 | Probe ability `qiick-access-probe` | `ProbeAbility::NAME`, for tests |
 | Translation keys `access::passwords.common`, `access::passwords.context_specific`, `access::passwords.hashed`, `access::passwords.guidance` | The blocklist and context-word messages and the length guidance (`:min`, `:max`), shipped in en, de and it |
 | Translation keys `access::roles.names_required`, `access::roles.super_admin_exclusive` | Role-list validation messages in en, de and it |
+| Translation keys `access::record_ids.integer`, `access::record_ids.uuid`, `access::record_ids.list` | Record ID validation messages (`:attribute`) in en, de and it |
 | `hashing.driver` = `argon2id` | The provider hashes NFKC-normalised passwords and verifies eligible legacy bcrypt and raw Argon2id hashes. A successful sign-in upgrades a legacy match when `hashing.rehash_on_login` is enabled. |
 | `Passwords\PasswordSignInTimeboxService` | `authenticate()` runs a custom password sign-in callback returning a user or `null`. Pads failures and exceptions to the `auth.timebox_duration` budget when the callback completes within it. The budget defaults to 500 ms and is bounded to 500 ms–5 s. See [Password sign-in](adoption.md#password-sign-in). |
 
@@ -718,6 +721,7 @@ themselves (see [adoption.md](adoption.md)).
 | `Http\Middleware\EnsureTwoFactorIsEnabledMiddleware` | On the web stack; skips `access.two_factor.exempt_route_names` |
 | `Http\Concerns\AuthorizesWithPermissionTrait` | FormRequest `authorize()` with the same decision |
 | `Rules\ExclusiveSuperAdminRoleRule` | Role list validation: super-admin never combined with another role |
+| `Rules\RecordIdRule` | `RecordIdRule::integer()` / `uuid()`: one submitted record ID, accepted exactly as `RecordIdParserService` reads it (see [Record IDs](../README.md#record-ids)) |
 | `Rules\CommonPasswordRule` | Rejects a password in the shipped blocklist; part of `PasswordPolicyService::rule()` |
 | `Rules\ContextSpecificPasswordRule` | Rejects a password that as a whole is a context-specific word (`app.name`, `access.passwords.context_words`, the words a product passes to `rule()`, and the account's email, whole and its local part, name and username) plus separators, digits, symbols and common substitutions; the account is the signed-in user and the validated data, or the owner given to `forAccount()`; part of `PasswordPolicyService::rule()` |
 
