@@ -176,11 +176,7 @@ final class StepUpService
         });
 
         if ($result->isSessionTerminated) {
-            $this->product->audit($request, 'verify.session_terminated', $attempt->method);
-            $session->guard->logout();
-            $session->session->invalidate();
-            $session->session->regenerateToken();
-            $this->product->notifySessionTerminated($session->user);
+            $this->endTerminatedSession($request, $session, $attempt->method);
         } elseif ($result->status === 200) {
             if (isset($result->body['proof'])) {
                 if ($isCallback) {
@@ -252,9 +248,24 @@ final class StepUpService
     {
         $session = $this->product instanceof StepUpFactorRecoveryContract ? $this->sessions->resolve($request) : null;
 
-        return $session === null
-            ? new StepUpResponseData(403, [])
-            : (new StepUpFactorRecoveryService($this->product, $this->store, $this->rateLimit))->confirm($request, $session, $context, $code);
+        if ($session === null) {
+            return new StepUpResponseData(403, []);
+        }
+
+        // A wrong recovery code counts toward the same session failure limit as verify().
+        $result = (new StepUpFactorRecoveryService($this->product, $this->store, $this->rateLimit))->confirm(
+            $request,
+            $session,
+            $context,
+            $code,
+            fn (StepUpStateService $state): StepUpResponseData => $this->failure($request, $state, $session, Method::RecoveryCode, 'recovery.invalid_code'),
+        );
+
+        if ($result->isSessionTerminated) {
+            $this->endTerminatedSession($request, $session, Method::RecoveryCode);
+        }
+
+        return $result;
     }
 
     /**
@@ -270,6 +281,15 @@ final class StepUpService
         return $session === null
             ? null
             : (new StepUpFactorRecoveryService($this->product, $this->store, $this->rateLimit))->consume($request, $session, $action, $mutation);
+    }
+
+    private function endTerminatedSession(Request $request, StepUpSessionData $session, Method $method): void
+    {
+        $this->product->audit($request, 'verify.session_terminated', $method);
+        $session->guard->logout();
+        $session->session->invalidate();
+        $session->session->regenerateToken();
+        $this->product->notifySessionTerminated($session->user);
     }
 
     private function invalidateSessionState(StepUpStateService $state, string $prefix): void
