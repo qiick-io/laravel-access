@@ -30,7 +30,8 @@ interface ResourceGrantGovernanceContract
      * Persist durable evidence and any required narrowing mirror with these
      * writes. An exception rolls back the complete operation.
      * Grant `create` and `revoke` run after the row change. `prune`, `erase`
-     * and `group-grant-removal` run before deletion. Use the supplied connection.
+     * and `group-grant-removal` run before deletion. `instance-super-admin-bootstrap`
+     * runs after the first super-admin's instance membership is written. Use the supplied connection.
      * Snapshot subjects and user attribution use public identifiers.
      *
      * @param  array<array-key, mixed>|null  $before

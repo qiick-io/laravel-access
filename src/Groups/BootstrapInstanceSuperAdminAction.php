@@ -13,12 +13,15 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use LogicException;
 use Qiick\Access\Contracts\ActiveUsersContract;
+use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Events\InstanceSuperAdminBootstrappedEvent;
 use Qiick\Access\ExclusiveSuperAdmin;
 use Qiick\Access\ExclusiveSuperAdminException;
 use Qiick\Access\Laravel\MigrationSettings;
+use Qiick\Access\Resources\ResourceEpochService;
+use Qiick\Access\Resources\ResourceGrantSnapshotService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 use Spatie\Permission\Guard;
 use Spatie\Permission\PermissionRegistrar;
@@ -34,6 +37,9 @@ final readonly class BootstrapInstanceSuperAdminAction
     private const string BOOTSTRAP_MARKER = 'instance_super_admin_bootstrapped';
 
     private const string GROUP_NAME = 'Instance Super Admins';
+
+    /** Governance record operation of a successful bootstrap. */
+    private const string GOVERNANCE_OPERATION = 'instance-super-admin-bootstrap';
 
     /** @internal Resolve through the container. */
     public function __construct(
@@ -116,6 +122,10 @@ final readonly class BootstrapInstanceSuperAdminAction
                 $group->members()->attach($user);
             });
 
+            if (config('access.resource_grants.enabled') === true) {
+                $this->recordResourceChange($group, $user);
+            }
+
             if (! $this->permissions->holdsSuperAdminRole($user)) {
                 throw new LogicException('The configured role source does not recognize the bootstrap assignment.');
             }
@@ -152,12 +162,32 @@ final readonly class BootstrapInstanceSuperAdminAction
             return $newGroup;
         }
 
-        if ($group->source !== null
+        $hasGrant = config('access.resource_grants.enabled') === true
+            && $group->getConnection()->table('resource_grants')->where('user_group_id', $group->getKey())->lockForUpdate()->exists();
+
+        if ($group->source !== null || $hasGrant
             || $group->members()->newPivotQuery()->lockForUpdate()->first() !== null
             || $group->roles()->newPivotQuery()->where('role_id', '<>', $globalRole->getKey())->lockForUpdate()->first() !== null) {
-            throw new LogicException('Bootstrap requires a local, memberless instance group with only the reserved role, if any.');
+            throw new LogicException('Bootstrap requires a local, memberless instance group without grants and with only the reserved role, if any.');
         }
 
         return $group;
+    }
+
+    /**
+     * Cached perimeters of the new member must refresh, and the product's
+     * governance sink sees the bootstrap like any other instance membership.
+     */
+    private function recordResourceChange(UserGroup $group, Model&Authenticatable $user): void
+    {
+        $identity = $user->getAuthIdentifier();
+
+        if (! is_int($identity) && ! is_string($identity)) {
+            throw new LogicException('Bootstrap requires a persisted user identifier.');
+        }
+
+        $connection = $group->getConnection();
+        ResourceEpochService::advance($connection, null, 'instance-member', $identity);
+        app(ResourceGrantGovernanceContract::class)->record($connection, self::GOVERNANCE_OPERATION, null, ResourceGrantSnapshotService::group($group, $user, false));
     }
 }

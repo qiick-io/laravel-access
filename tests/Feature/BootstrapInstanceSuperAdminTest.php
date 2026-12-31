@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\Access\Contracts\ActiveUsersContract;
 use Qiick\Access\Contracts\GroupRoleSourceContract;
+use Qiick\Access\Contracts\ResourceGrantGovernanceContract;
 use Qiick\Access\Data\ActorContextData;
 use Qiick\Access\EffectivePermissionResolver;
 use Qiick\Access\Enums\ActorKindEnum;
@@ -22,8 +23,10 @@ use Qiick\Access\ExclusiveSuperAdminException;
 use Qiick\Access\Groups\BootstrapInstanceSuperAdminAction;
 use Qiick\Access\Groups\UserGroup;
 use Qiick\Access\Laravel\AccessContext;
+use Qiick\Access\Resources\ResourceEpochService;
 use Qiick\Access\Resources\ResourceRoleWriteContextService;
 use Qiick\Access\Tests\Support\OtherTableUser;
+use Qiick\Access\Tests\Support\Resources\PerimeterFixtureGovernance;
 use Qiick\Access\Tests\Support\SpatieUser;
 use Qiick\Access\Tests\Support\StiAdminUser;
 use Qiick\Access\Tests\Support\UuidTeamPermissionMigration;
@@ -47,7 +50,15 @@ function migrateBootstrapFixture(bool $hasTeams = true): void
     });
 
     UuidTeamPermissionMigration::make()->up();
-    (require dirname(__DIR__, 2).'/database/migrations/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    $migrations = dirname(__DIR__, 2).'/database/migrations';
+    (require $migrations.'/groups/2026_11_22_120000_create_user_groups_tables.php')->up();
+    (require $migrations.'/principals/2026_11_24_100000_create_principals_table.php')->up();
+    (require $migrations.'/resources/2026_12_02_000000_create_resource_grants_tables.php')->up();
+    Schema::create('perimeter_audit_fixtures', static function (Blueprint $table): void {
+        $table->id();
+        $table->string('operation');
+    });
+    app()->instance(ResourceGrantGovernanceContract::class, new PerimeterFixtureGovernance);
 
     $registrar = app(PermissionRegistrar::class);
     $registrar->teams = $hasTeams;
@@ -73,12 +84,13 @@ function createBootstrapRole(string $name = 'super-admin', ?string $organisation
     return (int) DB::table('roles')->insertGetId([
         'name' => $name,
         'guard_name' => 'web',
+        'public_id' => (string) Str::uuid7(),
         ...(config('permission.teams') === true ? ['organisation_id' => $organisationId] : []),
     ]);
 }
 
 afterEach(function (): void {
-    foreach (['user_group_user', 'user_group_role', 'user_groups', 'model_has_roles', 'model_has_permissions', 'role_has_permissions', 'roles', 'permissions', 'users'] as $table) {
+    foreach (['perimeter_audit_fixtures', 'resource_grant_terms', 'resource_grant_source_slots', 'resource_grant_epochs', 'resource_grant_registry', 'resource_grants', 'principals', 'user_group_user', 'user_group_role', 'user_groups', 'model_has_roles', 'model_has_permissions', 'role_has_permissions', 'roles', 'permissions', 'users'] as $table) {
         Schema::dropIfExists($table);
     }
 
@@ -167,11 +179,60 @@ it('refuses to turn an incompatible live instance group into the bootstrap group
         DB::table('user_group_role')->insert(['user_group_id' => $group->getKey(), 'role_id' => createBootstrapRole('editor')]);
     }
 
+    if ($groupState === 'resource grant') {
+        DB::table('resource_grants')->insert([
+            'public_id' => (string) Str::uuid7(), 'subject_kind' => 'group', 'user_group_id' => $group->getKey(),
+            'resource_type' => 'fixture.item', 'scope_kind' => 'boundary', 'action_kind' => 'single', 'action_key' => 'read',
+            'action_version' => 1, 'effect' => 'allow', 'constraints' => '[]', 'term_count' => 0, 'predicate_digest' => 'fixture',
+            'source' => 'manual', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
     expect(fn () => app(BootstrapInstanceSuperAdminAction::class)->execute($candidate))
-        ->toThrow(LogicException::class, 'Bootstrap requires a local, memberless instance group with only the reserved role, if any.')
+        ->toThrow(LogicException::class, 'Bootstrap requires a local, memberless instance group without grants and with only the reserved role, if any.')
         ->and(UserGroup::query()->sole()->is($group))->toBeTrue()
         ->and($group->members()->whereKey($candidate->getKey())->exists())->toBeFalse();
-})->with(['managed', 'expired member', 'other role']);
+})->with(['managed', 'expired member', 'other role', 'resource grant']);
+
+it('records the bootstrap with governance and refreshes the member perimeter epoch', function (): void {
+    migrateBootstrapFixture();
+    createBootstrapRole();
+    $user = createBootstrapUser();
+    Event::fake([InstanceSuperAdminBootstrappedEvent::class]);
+
+    app(BootstrapInstanceSuperAdminAction::class)->execute($user);
+
+    $group = UserGroup::query()->sole();
+    $snapshots = app(ResourceGrantGovernanceContract::class)->snapshots;
+    expect($snapshots)->toHaveCount(1)
+        ->and($snapshots[0]['operation'])->toBe('instance-super-admin-bootstrap')
+        ->and($snapshots[0]['before'])->toBeNull()
+        ->and($snapshots[0]['after'])->toMatchArray([
+            'public_id' => $group->getAttribute('public_id'),
+            'organisation_id' => null,
+            'is_deleted' => false,
+            'role_public_ids' => [$group->roles()->sole()->getAttribute('public_id')],
+            'member_public_id' => $user->getAttribute('public_id'),
+            'is_provisioning' => false,
+        ])
+        ->and(DB::table('resource_grant_epochs')->where([
+            'boundary_key' => 'instance',
+            'subject_key' => ResourceEpochService::subject('instance-member', $user->getKey()),
+        ])->value('version'))->toEqual(1);
+});
+
+it('neither records governance nor advances epochs without resource grants', function (): void {
+    migrateBootstrapFixture();
+    config()->set('access.resource_grants.enabled', false);
+    createBootstrapRole();
+    Event::fake([InstanceSuperAdminBootstrappedEvent::class]);
+
+    app(BootstrapInstanceSuperAdminAction::class)->execute(createBootstrapUser());
+
+    expect(app(ResourceGrantGovernanceContract::class)->snapshots)->toBe([])
+        ->and(DB::table('resource_grant_epochs')->count())->toBe(0)
+        ->and(UserGroup::query()->sole()->members()->count())->toBe(1);
+});
 
 it('refuses bootstrap when multiple live instance groups exist', function (): void {
     migrateBootstrapFixture();

@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.15] - 2026-12-31
+
+### Changed
+
+- **Docs.** The recovery guide tells products that their recovery mutation must revoke the person's own API keys and OAuth grants and end their other sessions, and warns against a `replacementPurpose` equal to the consumed purpose. `ResourceRoleDelegationContract::assertGroupChange()` documents what `$roleIds` means for `group-membership`.
+
+### Fixed
+
+- **Instance super-admin bootstrap.** With resource grants enabled, `BootstrapInstanceSuperAdminAction` refuses an instance group that has resource grants, advances the new member's `instance-member` epoch and records the new governance operation `instance-super-admin-bootstrap`.
+
+### Security
+
+- **Factor recovery.** A wrong code at `confirmFactorRecovery()` now counts toward the recovery-code authenticator limit, and confirmation is refused with `429` at 100 stored failures, as in `verify()`. A correct code clears the counter.
+
+### Upgrade notes
+
+- Make the product's `ResourceGrantGovernanceContract::record()` accept the `instance-super-admin-bootstrap` operation.
+
 ## [1.0.0-rc.14] - 2026-12-31
 
 ### Added
@@ -921,7 +939,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.14...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.15...HEAD
+[1.0.0-rc.15]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.14...v1.0.0-rc.15
 [1.0.0-rc.14]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.13...v1.0.0-rc.14
 [1.0.0-rc.13]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.11...v1.0.0-rc.12
