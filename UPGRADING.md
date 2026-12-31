@@ -8,7 +8,14 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Unreleased
+## From 1.0.0-rc.14 to 1.0.0-rc.15
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.15
+php artisan access:check
+```
+
+This update uses the existing schema, configuration and routes.
 
 - **Factor recovery.** `confirmFactorRecovery()` now counts a wrong code on the
   account's recovery-code authenticator and returns `429` with
