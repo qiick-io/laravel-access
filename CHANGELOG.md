@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0-rc.14] - 2026-12-31
 
+### Added
+
+- **Record IDs.** `RecordIdParserService` reads record IDs from request input and `Rules\RecordIdRule::integer()` / `uuid()` validates them in FormRequests. Integer IDs are a positive `int` or a digit string without sign, padding or leading zero within the `int` range. UUIDs are the canonical lowercase form. Booleans, floats (also `1.0`), arrays, null and empty values are refused, and the list methods accept only lists. See [Record IDs](README.md#record-ids).
+
 ### Changed
 
 - **Project governance.** The governance and contribution guides document maintainer responsibilities and private reporting. The code of conduct includes the full Contributor Covenant 2.1.
@@ -28,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
-- The release uses the existing schema, configuration and routes. See [Upgrading](UPGRADING.md#from-100-rc13-to-100-rc14) for stricter group member keys and step-up recovery failure counting.
+- The release uses the existing schema, configuration and routes. See [Upgrading](UPGRADING.md#from-100-rc13-to-100-rc14) for record ID validation, stricter group member keys and step-up recovery failure counting.
 
 ## [1.0.0-rc.13] - 2026-12-29
 
