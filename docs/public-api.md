@@ -895,15 +895,19 @@ replacement flow. The product owns the action and all eligibility rules.
 `StepUpService::confirmFactorRecovery($request, $context, $code)` returns a
 `StepUpResponseData` with status 200 and `proof`, `method` and `expires_at`,
 or 403 for denied requests, 422 for rejected codes and 429 when throttled.
-A rejected code counts toward the same session failure limit as `verify()`; at
-the limit the response is 401 with `step_up_session_terminated` and the
-browser session ends.
+A rejected code counts toward the same session and recovery-code
+authenticator failure limits as `verify()`. At the session limit the response
+is 401 with `step_up_session_terminated` and the browser session ends; at the
+authenticator limit it is 429 with `step_up_verify_authenticator_locked`. A
+correct code clears the authenticator counter.
 Send the proof in `X-Step-Up-Proof`.
 `StepUpService::consumeFactorRecovery($request, $action, $mutation)` returns
 the mutation response, a 204 for an authorized preflight, or null when recovery
 does not apply. Both methods resolve the live browser account. Proof use and
 the mutation share the account lock and transaction. A thrown mutation
-failure rolls back proof consumption. Recovery assurance expires at the
+failure rolls back proof consumption. The mutation also revokes the person's
+own API keys and OAuth grants and ends their other sessions; organisation,
+service and agent credentials stay valid. Recovery assurance expires at the
 shorter of the action's freshness limit and the package's five-minute limit.
 The product still applies its route
 authorization and any regular step-up fallback.

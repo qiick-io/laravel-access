@@ -29,19 +29,28 @@ final readonly class StepUpFactorRecoveryService
         private StepUpRateLimitService $rateLimit,
     ) {}
 
-    /** @param Closure(StepUpStateService): StepUpResponseData $failure counts a wrong code toward the session failure limit */
-    public function confirm(Request $request, StepUpSessionData $session, string $context, #[\SensitiveParameter] string $code, Closure $failure): StepUpResponseData
+    /**
+     * @param  Closure(StepUpStateService): StepUpResponseData  $failure  counts a wrong code toward the session and authenticator limits
+     * @param  Closure(StepUpStateService): ?StepUpResponseData  $locked  refuses a recovery-code authenticator at its failure ceiling
+     */
+    public function confirm(Request $request, StepUpSessionData $session, string $context, #[\SensitiveParameter] string $code, Closure $failure, Closure $locked): StepUpResponseData
     {
         if (! $this->rateLimit->allows($request, $session->userId, isVerify: true)) {
             return new StepUpResponseData(429, []);
         }
 
-        return $this->store->write($session->userId, function (StepUpStateService $state) use ($session, $request, $context, $code, $failure): StepUpResponseData {
+        return $this->store->write($session->userId, function (StepUpStateService $state) use ($session, $request, $context, $code, $failure, $locked): StepUpResponseData {
             $action = $this->product->action($request, $session->user, $context);
 
             if ($state->get($session->prefix.'terminated') === true || $action === null
                 || $this->product->factorRecovery($request, $session->user, $action)?->canConfirm !== true) {
                 return new StepUpResponseData(403, []);
+            }
+
+            $lockedResult = $locked($state);
+
+            if ($lockedResult !== null) {
+                return $lockedResult;
             }
 
             if (! $this->product->consumeRecoveryCode($session->user, $code)) {
@@ -51,6 +60,7 @@ final readonly class StepUpFactorRecoveryService
                 return $result->isSessionTerminated ? $result : new StepUpResponseData(422, []);
             }
 
+            $state->take(StepUpStateService::factorKey(StepUpMethodEnum::RecoveryCode));
             $proof = self::PROOF_PREFIX.bin2hex(random_bytes(32));
             $verifiedAt = now()->getTimestamp();
             $expires = $verifiedAt + StepUpService::FRESHNESS;
