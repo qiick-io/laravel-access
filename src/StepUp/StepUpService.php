@@ -252,13 +252,16 @@ final class StepUpService
             return new StepUpResponseData(403, []);
         }
 
-        // A wrong recovery code counts toward the same session failure limit as verify().
+        // A wrong recovery code counts toward the same session and authenticator limits as verify().
         $result = (new StepUpFactorRecoveryService($this->product, $this->store, $this->rateLimit))->confirm(
             $request,
             $session,
             $context,
             $code,
-            fn (StepUpStateService $state): StepUpResponseData => $this->failure($request, $state, $session, Method::RecoveryCode, 'recovery.invalid_code'),
+            fn (StepUpStateService $state): StepUpResponseData => $this->failure($request, $state, $session, Method::RecoveryCode, 'recovery.invalid_code', StepUpStateService::factorKey(Method::RecoveryCode)),
+            fn (StepUpStateService $state): ?StepUpResponseData => $this->canVerifyAuthenticator($state, Method::RecoveryCode)
+                ? null
+                : $this->reject($request, 'verify.authenticator_locked', 429, Method::RecoveryCode),
         );
 
         if ($result->isSessionTerminated) {

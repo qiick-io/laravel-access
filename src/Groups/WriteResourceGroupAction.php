@@ -233,13 +233,13 @@ final readonly class WriteResourceGroupAction
                             // The pivots change only after these hooks, so a new member is proved with the new role set.
                             $this->delegation->assertGroupChange($storedGroup, $membershipOperation, $member, $roleIds, null, null);
                         }
-                        $membershipChanges[] = [$membershipOperation, $member, $this->snapshot($storedGroup, $member, false)];
+                        $membershipChanges[] = [$membershipOperation, $member, ResourceGrantSnapshotService::group($storedGroup, $member, false)];
                     }
                 }
 
-                $before = $this->snapshot($storedGroup, $newMember, $isProvisioning);
+                $before = ResourceGrantSnapshotService::group($storedGroup, $newMember, $isProvisioning);
                 $this->roles->run($storedGroup, static fn () => $apply($storedGroup, $memberChanges));
-                $after = $storedGroup->exists ? $this->snapshot($storedGroup, $newMember, $isProvisioning) : null;
+                $after = $storedGroup->exists ? ResourceGrantSnapshotService::group($storedGroup, $newMember, $isProvisioning) : null;
 
                 if ($before !== $after) {
                     if ($newMember === null) {
@@ -253,7 +253,7 @@ final readonly class WriteResourceGroupAction
 
                 foreach ($membershipChanges as [$membershipOperation, $member, $beforeMembership]) {
                     $this->advanceMembershipEpoch($storedGroup, $member);
-                    $this->governance->record($connection, $membershipOperation, $beforeMembership, $this->snapshot($storedGroup, $member, false));
+                    $this->governance->record($connection, $membershipOperation, $beforeMembership, ResourceGrantSnapshotService::group($storedGroup, $member, false));
                 }
             };
             $applyWithExclusivity = function () use ($members, $applyAndAudit, $actor, $isEnrolment): void {
@@ -344,29 +344,5 @@ final readonly class WriteResourceGroupAction
         }
 
         ResourceEpochService::advance($connection, null, 'instance-member', $memberIdentity);
-    }
-
-    /**
-     * Only authorization-relevant facts go to the restricted audit sink.
-     * Public identifiers keep database keys out of audit records.
-     *
-     * @return array<string, mixed>
-     */
-    private function snapshot(UserGroup $group, (Model&Authenticatable)|null $member, bool $isProvisioning): array
-    {
-        $roles = $group->roles();
-        $roleId = $roles->getRelated()->qualifyColumn('public_id');
-        $membership = $member === null ? null : $group->getConnection()->table('user_group_user')
-            ->where('user_group_id', $group->getKey())->where('user_id', $member->getKey())->first(['starts_at', 'expires_at']);
-
-        return [
-            'public_id' => $group->getAttribute('public_id'),
-            'organisation_id' => $group->organisation_id,
-            'is_deleted' => $group->trashed(),
-            'role_public_ids' => $roles->orderBy($roleId)->pluck($roleId)->all(),
-            'member_public_id' => ResourceGrantSnapshotService::userPublicId($group->getConnection(), $member?->getKey()),
-            'membership' => $membership === null ? null : (array) $membership,
-            'is_provisioning' => $isProvisioning,
-        ];
     }
 }

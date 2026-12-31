@@ -370,6 +370,33 @@ describe('step-up browser endpoints', function (): void {
         $this->assertGuest('web');
     });
 
+    test('factor recovery counts wrong codes toward the recovery-code authenticator ceiling', function (): void {
+        Route::middleware('web')->post('test-recovery', static function (Request $request) {
+            $result = app(StepUpService::class)->confirmFactorRecovery($request, 'context', $request->string('code')->toString());
+
+            return response()->json($result->body, $result->status);
+        });
+        $fixture = stepUpProduct();
+        $fixture->recovery = new StepUpFactorRecoveryData(canConfirm: true);
+        $fixtures = app(StepUpFixtureService::class);
+
+        $this->postJson('/test-recovery', ['code' => 'incorrect'])->assertUnprocessable()->assertExactJson([]);
+        expect($fixtures->authenticatorFailures('1', Method::RecoveryCode))->toBe(1);
+
+        $this->postJson('/test-recovery', ['code' => 'test-recovery-code'])->assertOk();
+        expect($fixtures->authenticatorFailures('1', Method::RecoveryCode))->toBeNull();
+
+        $fixture->hasRecoveryCode = true;
+        $fixtures->seedAuthenticatorFailures('1', Method::RecoveryCode, 100);
+        $this->postJson('/test-recovery', ['code' => 'test-recovery-code'])->assertStatus(429)
+            ->assertExactJson(['code' => 'step_up_verify_authenticator_locked']);
+        expect($fixture->hasRecoveryCode)->toBeTrue()
+            ->and($fixture->audit)->toContain(['verify.authenticator_locked', Method::RecoveryCode, null, null]);
+
+        $fixtures->seedAuthenticatorFailures('1', Method::RecoveryCode, 99);
+        $this->postJson('/test-recovery', ['code' => 'test-recovery-code'])->assertOk()->assertJsonStructure(['proof']);
+    });
+
     test('continues a sign-in factor recovery only for the opted-in replacement and credential version', function (): void {
         $this->freezeTime();
         Route::middleware('web')->post('test-replacement', static function (Request $request) {

@@ -8,6 +8,23 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
+## Unreleased
+
+- **Factor recovery.** `confirmFactorRecovery()` now counts a wrong code on the
+  account's recovery-code authenticator and returns `429` with
+  `step_up_verify_authenticator_locked` once 100 failures are stored, as
+  `verify()` does. A correct code clears that counter. Inside the
+  `consumeFactorRecovery()` mutation, revoke the person's own API keys and
+  OAuth grants and end their other sessions; organisation, service and agent
+  credentials stay valid. See [Step-up](docs/step-up.md).
+- **Instance super-admin bootstrap.** With resource grants enabled,
+  `BootstrapInstanceSuperAdminAction` now refuses to reuse an instance group
+  that has resource grant rows, advances the member's `instance-member` epoch
+  and calls `ResourceGrantGovernanceContract::record()` with the new operation
+  `instance-super-admin-bootstrap` (null before, group snapshot after). Make the
+  product's `record()` accept that operation. See
+  [First instance super-admin](docs/public-api.md#first-instance-super-admin).
+
 ## From 1.0.0-rc.13 to 1.0.0-rc.14
 
 ```bash

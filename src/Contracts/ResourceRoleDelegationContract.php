@@ -20,7 +20,11 @@ interface ResourceRoleDelegationContract
 
     /**
      * Prove each affected direct and role-derived grant, including scheduled
-     * memberships, before adding authority through a group.
+     * memberships, before adding authority through a group. The hook runs
+     * before any pivot changes, so the stored members and roles are still the
+     * old ones. For `group-membership`, a non-empty `$roleIds` is the complete
+     * role set the member will hold; `[]` means the roles stored at that moment,
+     * including after a combined sync to an empty role set.
      *
      * @param  list<int>  $roleIds
      */

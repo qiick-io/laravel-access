@@ -243,7 +243,8 @@ guard first. The product owns setup proof and closes setup on success.
 
 The action takes the shared authority lock, requires unattended authority and
 enforces role exclusivity. It reuses the one live instance group if it is local,
-has no member rows and carries only the reserved global role or has no role.
+has no member rows, has no resource grant rows (when resource grants are
+enabled) and carries only the reserved global role or has no role.
 Multiple live instance groups or an ineligible group cause a `LogicException`.
 With no live instance group, the action creates `Instance Super Admins`.
 
@@ -253,6 +254,11 @@ successful call records a bootstrap marker that prevents another call from
 granting access even if the resulting assignment later disappears. A setup
 completed through another path has no marker from this action. Use the normal
 authorization and step-up flow for subsequent role and group management.
+
+With resource grants enabled, the action advances the new member's
+`instance-member` epoch and calls `ResourceGrantGovernanceContract::record()`
+with `instance-super-admin-bootstrap` in the same transaction. It does not call
+`authorize()`, because the product's setup claim is the authorization.
 
 A missing reserved role raises `ModelNotFoundException` and multiple matching
 roles raise `MultipleRecordsFoundException`. Creating the default group raises
@@ -448,6 +454,9 @@ after writing. A role snapshot has `organisation_id`, `subject_public_id`,
 deletion has a null after snapshot. `activate-registry` records before and
 after `revision` values after switching. `bypass` records a null before and
 `organisation_id`, `resource_type` and `reason` after, before maintenance runs.
+`instance-super-admin-bootstrap` records a null before and the group snapshot
+of the new member after, once the instance group, its reserved role and the
+membership are written and the member's epoch advances.
 `principal-activation` records after the member principal is created or reactivated
 and its epoch advances. The before snapshot is null on creation or contains
 `public_id`, `organisation_id` and the prior `deactivated_at` on reactivation.
@@ -895,15 +904,20 @@ replacement flow. The product owns the action and all eligibility rules.
 `StepUpService::confirmFactorRecovery($request, $context, $code)` returns a
 `StepUpResponseData` with status 200 and `proof`, `method` and `expires_at`,
 or 403 for denied requests, 422 for rejected codes and 429 when throttled.
-A rejected code counts toward the same session failure limit as `verify()`; at
-the limit the response is 401 with `step_up_session_terminated` and the
-browser session ends.
+A rejected code counts toward the same session and recovery-code
+authenticator failure limits as `verify()`. At the session limit the response
+is 401 with `step_up_session_terminated` and the browser session ends; at the
+authenticator limit it is 429 with `step_up_verify_authenticator_locked`. A
+correct code clears the authenticator counter.
 Send the proof in `X-Step-Up-Proof`.
 `StepUpService::consumeFactorRecovery($request, $action, $mutation)` returns
 the mutation response, a 204 for an authorized preflight, or null when recovery
 does not apply. Both methods resolve the live browser account. Proof use and
 the mutation share the account lock and transaction. A thrown mutation
-failure rolls back proof consumption. Recovery assurance expires at the
+failure rolls back proof consumption. The package revokes no credentials:
+the product's mutation must revoke the person's own API keys and OAuth grants
+and end their other sessions. Organisation, service and agent credentials stay
+valid. Recovery assurance expires at the
 shorter of the action's freshness limit and the package's five-minute limit.
 The product still applies its route
 authorization and any regular step-up fallback.
