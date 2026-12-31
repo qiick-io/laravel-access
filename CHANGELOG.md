@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.14] - 2026-12-31
+
+### Changed
+
+- **Project governance.** The governance and contribution guides document maintainer responsibilities and private reporting. The code of conduct includes the full Contributor Covenant 2.1.
+
+- **Standards sync.** Pin app-ui to `191068cc` (visible Markdown markers instead of hidden HTML comments, app-ui #526). Aligns with qiick-io/externa-core #1161 and qiick-io/signaculum-core #578.
+
+### Fixed
+
+- **Mutation.** Publish tests write into a directory of their own and clean up that path, so a mutant can no longer delete Testbench's shared migrations directory (#237, #239).
+
+### Security
+
+- Security fixes, see the published advisory GHSA-5gcw-2cqh-mxcp.
+- **Group assignments.** `WriteResourceGroupAction::syncMembershipAndRoles()` validates member keys strictly and writes only the keys of the users it checked. The delegation hook receives the new role set for each new member. See [UPGRADING.md](UPGRADING.md#from-100-rc13-to-100-rc14).
+- **Factor recovery.** Rejected codes in `StepUpService::confirmFactorRecovery()` count toward the step-up session failure limit.
+
+### Upgrade notes
+
+- The release uses the existing schema, configuration and routes. See [Upgrading](UPGRADING.md#from-100-rc13-to-100-rc14) for stricter group member keys and step-up recovery failure counting.
+
 ## [1.0.0-rc.13] - 2026-12-29
 
 ### Added
@@ -895,7 +917,8 @@ first-install requirements (details in `docs/adoption.md` and `UPGRADING.md`):
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.13...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.14...HEAD
+[1.0.0-rc.14]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.13...v1.0.0-rc.14
 [1.0.0-rc.13]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-access/compare/v1.0.0-rc.10...v1.0.0-rc.11

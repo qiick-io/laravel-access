@@ -8,14 +8,22 @@ betas.
 
 See [docs/public-api.md](docs/public-api.md#deprecation-policy).
 
-## Unreleased
+## From 1.0.0-rc.13 to 1.0.0-rc.14
+
+```bash
+composer require qiick/laravel-access:1.0.0-rc.14
+php artisan access:check
+```
+
+This update includes the fix for GHSA-5gcw-2cqh-mxcp and uses the existing
+schema, configuration and routes.
 
 - **Group assignments.** `WriteResourceGroupAction::syncMembershipAndRoles()`
-  now validates member keys strictly. Pass the persisted keys as stored, for
+  validates member keys strictly. Pass the persisted keys as stored, for
   example the `int` key of the loaded user; a key that does not match exactly
-  one user throws a `LogicException`. The product delegation hook now receives the new role set
-  for each new member of a combined sync.
-- **Factor recovery.** A rejected code in `confirmFactorRecovery()` now counts
+  one user throws a `LogicException`. The product delegation hook receives the
+  new role set for each new member of a combined sync.
+- **Factor recovery.** A rejected code in `confirmFactorRecovery()` counts
   toward the step-up session failure limit. At the limit the response is 401
   with `step_up_session_terminated` and the browser session ends, as in
   `verify()`.
