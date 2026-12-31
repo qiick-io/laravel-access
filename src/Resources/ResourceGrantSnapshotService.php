@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\Access\Resources;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Qiick\Access\Enums\GrantSubjectEnum;
+use Qiick\Access\Groups\UserGroup;
 use Qiick\Access\Laravel\MigrationSettings;
 use UnexpectedValueException;
 
@@ -72,6 +75,30 @@ final class ResourceGrantSnapshotService
             'subject' => $subject,
             'created_by_public_id' => $createdBy,
             'revoked_by_public_id' => $revokedBy,
+        ];
+    }
+
+    /**
+     * Only authorization-relevant facts go to the restricted audit sink.
+     * Public identifiers keep database keys out of audit records.
+     *
+     * @return array<string, mixed>
+     */
+    public static function group(UserGroup $group, (Model&Authenticatable)|null $member, bool $isProvisioning): array
+    {
+        $roles = $group->roles();
+        $roleId = $roles->getRelated()->qualifyColumn('public_id');
+        $membership = $member === null ? null : $group->getConnection()->table('user_group_user')
+            ->where('user_group_id', $group->getKey())->where('user_id', $member->getKey())->first(['starts_at', 'expires_at']);
+
+        return [
+            'public_id' => $group->getAttribute('public_id'),
+            'organisation_id' => $group->organisation_id,
+            'is_deleted' => $group->trashed(),
+            'role_public_ids' => $roles->orderBy($roleId)->pluck($roleId)->all(),
+            'member_public_id' => self::userPublicId($group->getConnection(), $member?->getKey()),
+            'membership' => $membership === null ? null : (array) $membership,
+            'is_provisioning' => $isProvisioning,
         ];
     }
 }
