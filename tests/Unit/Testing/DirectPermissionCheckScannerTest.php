@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Filesystem\Filesystem;
 use Qiick\Access\Contracts\RoleCatalogContract;
 use Qiick\Access\Testing\DirectPermissionCheckScanner;
 use Qiick\Access\Tests\Support\FakeIntPermissionEnum;
@@ -15,7 +16,7 @@ use Qiick\Access\Tests\Support\FakeUnitPermissionEnum;
  */
 
 /**
- * Writes a throwaway product tree and returns its root.
+ * Writes a throwaway product tree owned by the current test.
  *
  * @param  array<string, string>  $files  relative path => PHP source
  * @param  list<array<string, string>>|null  $directChecks  null writes no access key
@@ -23,8 +24,18 @@ use Qiick\Access\Tests\Support\FakeUnitPermissionEnum;
 function productTree(array $files, ?array $directChecks = []): string
 {
     $root = sys_get_temp_dir().'/qiick-access-scan-'.bin2hex(random_bytes(6));
-    @mkdir("{$root}/app", 0777, true);
-    @mkdir("{$root}/routes", 0777, true);
+
+    if (! mkdir($root, 0700)) {
+        throw new RuntimeException('Could not create scanner fixture '.$root);
+    }
+
+    // Register before writing the fixture so partial setup is cleaned up too.
+    test()->beforeApplicationDestroyed(static function () use ($root): void {
+        (new Filesystem)->deleteDirectory($root);
+    });
+
+    mkdir("{$root}/app");
+    mkdir("{$root}/routes");
 
     foreach ($files as $relativePath => $source) {
         $path = "{$root}/{$relativePath}";
@@ -69,6 +80,19 @@ namespace App\Policies;
 use Qiick\Access\Tests\Support\FakePermissionEnum;
 
 PHP;
+
+it('removes nested scanner fixtures during teardown', function (): void {
+    $root = null;
+
+    // Testbench runs teardown callbacks in reverse order of registration.
+    $this->beforeApplicationDestroyed(static function () use (&$root): void {
+        expect($root)->not->toBeDirectory();
+    });
+
+    $root = productTree(['app/Nested/Tool.php' => '<?php']);
+
+    expect("{$root}/app/Nested/Tool.php")->toBeFile();
+});
 
 it('accepts a clean product', function (): void {
     expect(scanProduct([
